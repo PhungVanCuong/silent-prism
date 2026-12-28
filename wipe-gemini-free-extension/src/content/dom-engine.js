@@ -1,4 +1,5 @@
 import { buildTextBatches } from "../shared/batching.js";
+import { sendMessageSafe } from "../shared/runtime-bridge.js";
 
 const SKIP_TAGS = new Set([
   "SCRIPT",
@@ -366,7 +367,7 @@ export class UniversalDomEngine {
           }
         }
 
-        const res = await chrome.runtime.sendMessage({
+        const res = await sendMessageSafe({
           type: "TRANSLATE_TEXT_BATCH",
           texts: batch.map((b) => b.text),
           pageTitle: document.title,

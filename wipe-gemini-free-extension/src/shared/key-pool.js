@@ -210,6 +210,13 @@ export class GeminiKeyPool {
   }
 }
 
+export function computeAdaptiveConcurrency(apiKeyCount, userSetting = 2) {
+  const keys = Math.max(1, Number(apiKeyCount) || 1);
+  const keyCap = Math.min(4, keys * 2);
+  const requested = Math.max(1, Math.min(6, Number(userSetting) || 2));
+  return keys === 1 ? Math.min(requested, 2) : Math.min(4, Math.max(requested, keyCap));
+}
+
 export function maskApiKey(key) {
   const s = String(key || "").trim();
   if (s.length <= 10) return "••••••••";

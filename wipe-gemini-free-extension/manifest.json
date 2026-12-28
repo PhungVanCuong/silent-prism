@@ -32,7 +32,8 @@
     "activeTab",
     "scripting",
     "contextMenus",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "<all_urls>",
@@ -51,6 +52,7 @@
       "resources": [
         "src/content/*.js",
         "src/shared/*.js",
+        "assets/fonts/*.woff2",
         "icons/*.png"
       ],
       "matches": ["<all_urls>"]

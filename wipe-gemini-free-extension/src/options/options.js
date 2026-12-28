@@ -1,8 +1,10 @@
 import {
+  DEFAULT_MODEL,
   MODEL_PRESETS,
   OVERLAY_MODES,
   COMIC_FONTS
 } from "../shared/constants.js";
+import { sendMessageSafe } from "../shared/runtime-bridge.js";
 
 let settings = null;
 const $ = (id) => document.getElementById(id);
@@ -36,6 +38,51 @@ function formatBytes(bytes) {
   if (!bytes) return "0 KB";
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildModelOptionsList() {
+  const dynamic = Array.isArray(settings?.cachedModels) ? settings.cachedModels : [];
+  if (dynamic.length === 0) return MODEL_PRESETS;
+  const seen = new Set();
+  const list = [];
+  for (const m of dynamic) {
+    if (!m?.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    const badge = m.id === DEFAULT_MODEL ? " (Mặc định)" : m.id.includes("flash-lite") ? " (Flash Lite)" : m.id.includes("flash") ? " (Flash)" : "";
+    list.push({ id: m.id, label: `${m.id}${badge}` });
+  }
+  if (settings?.model && settings.model !== "custom" && !seen.has(settings.model)) {
+    list.unshift({ id: settings.model, label: `${settings.model} (Đang chọn)` });
+  }
+  list.push({ id: "custom", label: "Tùy chỉnh tên model..." });
+  return list;
+}
+
+function renderModelSelect() {
+  const list = buildModelOptionsList();
+  const currentVal = list.some((m) => m.id === settings.model) ? settings.model : DEFAULT_MODEL;
+  populateSelect($("opt-model"), list, currentVal, (m) => m.label, (m) => m.id);
+  $("custom-model-wrap").hidden = $("opt-model").value !== "custom";
+  const count = (settings.cachedModels || []).length;
+  $("model-load-status").textContent = count > 0
+    ? `Đã đồng bộ ${count} model từ API.`
+    : "Chưa tải danh sách động — đang dùng preset.";
+}
+
+async function loadDynamicModels(apiKey = "") {
+  const statusEl = $("model-load-status");
+  statusEl.textContent = "Đang tải danh sách model từ Google API…";
+  const res = await sendMessageSafe({
+    type: "LIST_MODELS",
+    apiKey: apiKey || (settings.apiKeys || []).find(Boolean) || ""
+  });
+  if (!res?.ok) {
+    statusEl.textContent = `⚠ ${res?.error || "Không tải được danh sách model"}`;
+    return;
+  }
+  settings.cachedModels = res.models || [];
+  renderModelSelect();
+  showToast(`Đã tải ${settings.cachedModels.length} model từ Gemini API ✓`);
 }
 
 function renderApiKeys() {
@@ -97,16 +144,25 @@ function renderApiKeys() {
       status.textContent = "Đang kiểm tra kết nối Gemini…";
       const model =
         $("opt-model").value === "custom"
-          ? $("opt-custom-model").value.trim() || "gemini-2.5-flash"
+          ? $("opt-custom-model").value.trim() || DEFAULT_MODEL
           : $("opt-model").value;
-      const res = await chrome.runtime.sendMessage({
+      const res = await sendMessageSafe({
         type: "TEST_API_KEY",
         apiKey: input.value.trim(),
         model
       });
       if (res?.ok) {
         status.className = "key-status ok";
-        status.textContent = `✓ Hoạt động tốt (${res.latencyMs} ms) — reply: "${res.reply}"`;
+        const switchNote = res.autoSwitched ? ` · đã tự đổi sang ${res.model}` : ` · model: ${res.model}`;
+        status.textContent = `✓ Hoạt động tốt (${res.latencyMs} ms${switchNote}) — reply: "${res.reply}"`;
+        if (res.autoSwitched) {
+          settings.model = res.model;
+          settings.customModel = "";
+        }
+        if (Array.isArray(res.models) && res.models.length > 0) {
+          settings.cachedModels = res.models;
+        }
+        renderModelSelect();
       } else {
         status.className = "key-status err";
         status.textContent = `✕ Lỗi (${res?.latencyMs || 0} ms): ${res?.error || "Không xác định"}`;
@@ -184,7 +240,7 @@ function renderProfiles() {
     del.type = "button";
     del.textContent = "Xóa";
     del.addEventListener("click", async () => {
-      const res = await chrome.runtime.sendMessage({
+      const res = await sendMessageSafe({
         type: "DELETE_SERIES_PROFILE",
         seriesId
       });
@@ -215,13 +271,13 @@ function parseLines(text) {
 }
 
 async function saveSettings(partial) {
-  const res = await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", partial });
+  const res = await sendMessageSafe({ type: "SAVE_SETTINGS", partial });
   if (res?.ok) settings = res.settings;
   return res;
 }
 
 async function refreshCacheStats() {
-  const res = await chrome.runtime.sendMessage({ type: "GET_CACHE_STATS" });
+  const res = await sendMessageSafe({ type: "GET_CACHE_STATS" });
   if (!res?.ok) return;
   const st = res.stats;
   $("cache-stats-text").textContent =
@@ -272,21 +328,20 @@ function populateForm() {
   applyTheme(settings.theme);
   renderApiKeys();
 
-  populateSelect($("opt-model"), MODEL_PRESETS, settings.model, (m) => m.label, (m) => m.id);
   $("opt-custom-model").value = settings.customModel || "";
-  $("custom-model-wrap").hidden = settings.model !== "custom";
+  renderModelSelect();
 
   $("opt-concurrency").value = settings.concurrency ?? 2;
   $("val-concurrency").textContent = String(settings.concurrency ?? 2);
-  $("opt-preload").value = settings.preloadCount ?? 2;
-  $("val-preload").textContent = String(settings.preloadCount ?? 2);
+  $("opt-preload").value = settings.preloadCount ?? 3;
+  $("val-preload").textContent = String(settings.preloadCount ?? 3);
 
   populateSelect($("opt-overlay-mode"), OVERLAY_MODES, settings.overlayMode, (m) => m.label, (m) => m.id);
   populateSelect($("opt-comic-font"), COMIC_FONTS, settings.comicFont, (f) => f.label, (f) => f.id);
-  $("opt-max-width").value = settings.maxImageWidth ?? 1200;
-  $("val-max-width").textContent = String(settings.maxImageWidth ?? 1200);
-  $("opt-quality").value = settings.jpegQuality ?? 0.82;
-  $("val-quality").textContent = String(settings.jpegQuality ?? 0.82);
+  $("opt-max-width").value = settings.maxImageWidth ?? 900;
+  $("val-max-width").textContent = String(settings.maxImageWidth ?? 900);
+  $("opt-quality").value = settings.jpegQuality ?? 0.75;
+  $("val-quality").textContent = String(settings.jpegQuality ?? 0.75);
   $("opt-min-size").value = settings.minImageSize ?? 250;
   $("opt-include-sfx").checked = settings.includeSfx !== false;
 
@@ -308,7 +363,7 @@ function populateForm() {
 }
 
 async function init() {
-  const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
+  const res = await sendMessageSafe({ type: "GET_SETTINGS" });
   settings = res.settings;
   populateForm();
   await refreshCacheStats();
@@ -350,6 +405,7 @@ async function init() {
   $("opt-model").addEventListener("change", () => {
     $("custom-model-wrap").hidden = $("opt-model").value !== "custom";
   });
+  $("btn-load-models").addEventListener("click", () => loadDynamicModels());
   $("opt-concurrency").addEventListener("input", (e) => ($("val-concurrency").textContent = e.target.value));
   $("opt-preload").addEventListener("input", (e) => ($("val-preload").textContent = e.target.value));
   $("opt-max-width").addEventListener("input", (e) => ($("val-max-width").textContent = e.target.value));
@@ -370,7 +426,7 @@ async function init() {
 
   $("btn-refresh-cache").addEventListener("click", refreshCacheStats);
   $("btn-clear-cache").addEventListener("click", async () => {
-    await chrome.runtime.sendMessage({ type: "CLEAR_CACHE" });
+    await sendMessageSafe({ type: "CLEAR_CACHE" });
     await refreshCacheStats();
     showToast("Đã xóa toàn bộ Cache IndexedDB");
   });

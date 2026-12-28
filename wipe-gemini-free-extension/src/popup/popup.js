@@ -7,6 +7,7 @@ import {
   getEffectiveModel
 } from "../shared/constants.js";
 import { deriveSeriesId } from "../shared/hash.js";
+import { sendMessageSafe } from "../shared/runtime-bridge.js";
 
 let settings = null;
 let activeTab = null;
@@ -138,9 +139,15 @@ async function refreshTabState() {
     if (!res?.ok) return;
     $("toggle-comic").checked = Boolean(res.comicEnabled);
     const st = res.comicStats || { total: 0, translated: 0, loading: 0 };
-    $("comic-progress").textContent = res.comicEnabled
-      ? `Đã dịch ${st.translated}/${st.total} ảnh${st.loading ? ` (${st.loading} đang xử lý…)` : ""}`
-      : `Sẵn sàng · lướt tới đâu dịch tới đó`;
+    if (!res.comicEnabled) {
+      $("comic-progress").textContent = "Bật để dịch toàn chương ngay lập tức (⚡ SSE Streaming)";
+    } else if (st.total > 0 && st.translated >= st.total && st.loading === 0) {
+      $("comic-progress").textContent = `✓ Đã dịch xong ${st.translated}/${st.total} ảnh`;
+    } else if (st.loading > 0) {
+      $("comic-progress").textContent = `Đang dịch: ${st.translated}/${st.total} ảnh • ⚡ Streaming`;
+    } else {
+      $("comic-progress").textContent = `Đã dịch ${st.translated}/${st.total} ảnh`;
+    }
     $("web-status").textContent = res.webEnabled
       ? "Đang dịch trang web theo vùng nhìn…"
       : "Sẵn sàng dịch toàn trang hoặc tiểu thuyết";
@@ -151,7 +158,7 @@ async function refreshTabState() {
 }
 
 async function savePartial(partial) {
-  const res = await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", partial });
+  const res = await sendMessageSafe({ type: "SAVE_SETTINGS", partial });
   if (res?.ok) {
     settings = res.settings;
     updateStatusHeader(res.keyPoolStatus);
@@ -189,7 +196,7 @@ async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tab || null;
 
-  const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
+  const res = await sendMessageSafe({ type: "GET_SETTINGS" });
   settings = res.settings;
   applyTheme(settings.theme);
   updateStatusHeader(res.keyPoolStatus || []);
@@ -313,7 +320,7 @@ async function init() {
       })
       .filter((c) => c.name || c.pronoun);
 
-    const r = await chrome.runtime.sendMessage({
+    const r = await sendMessageSafe({
       type: "UPSERT_SERIES_PROFILE",
       seriesId: id,
       profile: { title, notes, characters }

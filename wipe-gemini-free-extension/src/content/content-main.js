@@ -1,4 +1,5 @@
 import { matchesDomainRule, deriveSeriesId } from "../shared/hash.js";
+import { sendMessageSafe, CONTEXT_INVALIDATED_MESSAGE } from "../shared/runtime-bridge.js";
 import { ComicVisionEngine } from "./comic-engine.js";
 import { UniversalDomEngine } from "./dom-engine.js";
 import { FloatingComicDock } from "./floating-dock.js";
@@ -14,7 +15,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
 
   async function getSettings(force = false) {
     if (!force && cachedSettings) return cachedSettings;
-    const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
+    const res = await sendMessageSafe({ type: "GET_SETTINGS" }, { retries: 3, timeoutMs: 12000 });
     if (res?.ok && res.settings) {
       cachedSettings = res.settings;
     }
@@ -32,11 +33,15 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
     },
     onOverlayModeChange: async (mode) => {
       await comicEngine.setOverlayMode(mode);
-      await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", partial: { overlayMode: mode } });
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { overlayMode: mode } });
     },
     onRetryCurrent: async () => {
       const ok = await comicEngine.retranslateCurrentVisible();
       quickTools.showToast(ok ? "Đang dịch lại tấm ảnh hiện tại…" : "Không thấy ảnh truyện trong màn hình");
+    },
+    onRetryFailed: () => {
+      const count = comicEngine.retryFailedImages({ slowSweep: false });
+      quickTools.showToast(count > 0 ? `Đang dịch tiếp ${count} ảnh lỗi…` : "Không còn ảnh lỗi nào");
     },
     onLoadSeriesContext: async () => {
       const settings = await getSettings(true);
@@ -47,7 +52,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
       };
     },
     onSaveSeriesContext: async (seriesId, profile) => {
-      const res = await chrome.runtime.sendMessage({
+      const res = await sendMessageSafe({
         type: "UPSERT_SERIES_PROFILE",
         seriesId,
         profile
@@ -56,14 +61,19 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
       quickTools.showToast("Đã lưu hồ sơ xưng hô bộ truyện ✓");
     },
     onDockPrefs: async (partial) => {
-      await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", partial });
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial }).catch(() => {});
     }
   });
 
+  let warnedInvalidated = false;
   const comicEngine = new ComicVisionEngine(
     () => getSettings(),
     (stats) => {
       dock.update({ comicEnabled, stats });
+      if (stats.contextInvalidated && !warnedInvalidated) {
+        warnedInvalidated = true;
+        quickTools.showToast(CONTEXT_INVALIDATED_MESSAGE, 5000);
+      }
     }
   );
 
@@ -74,7 +84,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
       const s = await getSettings(true);
       await dock.mount(s);
       await comicEngine.start();
-      quickTools.showToast("Đã bật Dịch Ảnh Truyện (lướt tới đâu dịch tới đó)");
+      quickTools.showToast("Đã bật Dịch Truyện — ⚡ Streaming toàn chương");
     } else {
       comicEngine.stop({ removeOverlays: true });
       quickTools.showToast("Đã tắt lớp dịch ảnh truyện");

@@ -8,13 +8,13 @@ Chrome Extension **Manifest V3** hoàn toàn miễn phí, **không cần đăng 
 
 ## Tính năng nổi bật
 
-1. **Dịch ảnh truyện tranh siêu tốc ("lướt tới đâu dịch tới đó")**
-   - Hỗ trợ **Manga, Manhwa, Manhua, Webtoon, Comic** trên mọi trang web (kể cả ảnh lazy-load `data-src`, `data-original`, `srcset`, `<canvas>`).
-   - **Viewport-First + Smart Preloading**: ưu tiên dịch ngay ảnh đang hiển thị và âm thầm tải trước 1–3 ảnh kế dưới; tự hủy/hạ ưu tiên nếu bạn cuộn lướt nhanh qua.
-   - **Webtoon Smart Slicing**: tự cắt lát ảnh dài (`height > 1800px` hoặc tỷ lệ `> 2.2`) có vùng gối `overlap 120px`, ghép tọa độ `box_2d` chuẩn xác và lọc trùng bóng thoại ở mép cắt.
-   - **Smart Wipe giữ nguyên viền bong bóng**: tự lấy mẫu màu nền, giữ đường viền răng cưa/đuôi thoại cho Manga đen trắng, dùng nền mềm cho Manhwa/Webtoon màu, và viền chữ đậm (`stroke + shadow`) cho hiệu ứng âm thanh `SFX`.
-   - **Khóa xưng hô xuyên suốt bộ truyện**: Rolling Context Buffer (14 câu thoại gần nhất) + Hồ sơ nhân vật/xưng hô lưu cục bộ theo từng bộ truyện (`ta/ngươi`, `anh/em`, `mày/tao`…).
-   - **Cache IndexedDB không giới hạn (`unlimitedStorage`)**: cuộn ngược lại hoặc F5 hiển thị bản dịch tức thì (`0ms`, `0 API call`).
+1. **Dịch ảnh truyện tranh siêu tốc (⚡ SSE Streaming + Dịch sạch cả chương)**
+   - Hỗ trợ **Content-Script-First** trích xuất trực tiếp `<canvas>` và `<img>` `blob:`/`data:` (tương thích MangaPlus, Webtoons, ảnh lazy-load `data-src`, `data-original`, `srcset`) — chỉ fallback sang Service Worker (`declarativeNetRequestWithHostAccess`) khi gặp `SecurityError` cross-origin.
+   - **SSE Streaming (`streamGenerateContent?alt=sse` + NDJSON gọn)**: tắt thinking overhead (`thinkingBudget: 0`), nén 900px Grayscale JPEG `0.72` cho Manga đen trắng / WebP `0.75` cho truyện màu — dịch xong bóng thoại nào là tẩy chữ cũ & hiện chữ mới **tức thì từng bóng thoại** qua `chrome.runtime.Port`.
+   - **Khóa cứng 1:1 vào DOM ảnh (Zero-Lag khi cuộn)**: neo `<canvas>` Retina trực tiếp vào container của ảnh với `getPaintedImageRect` (chuẩn xác `object-fit: contain/cover/padding`), không trôi lệch khi cuộn nhanh hay zoom.
+   - **Tẩy sạch 100% chữ cũ (Smart Pixel-Aware Inpainting)**: Bounded Flood-Fill / Contour Masking xóa sạch chữ trong bóng thoại nhưng giữ nguyên viền đen/gai nhọn; Edge-Color Patch + viền chữ dày `3.5–4.5px` cho chữ nổi/`SFX` trên nền tranh.
+   - **Ấn dịch là dịch hết toàn chương**: tự kích nạp ảnh lazy-load, chạy song song đa luồng (`3–6` luồng tự mở rộng theo số API Key), ưu tiên trang đang xem và tự đẩy ưu tiên khi bạn cuộn nhảy trang.
+   - **Thoại tự nhiên chuẩn nhóm dịch & Font tiếng Việt nhúng sẵn (`Nunito` + `Mali`)**: thuật toán ngắt dòng cân bằng oval (không bẻ cột 1 từ/dòng), Rolling Context 10 câu gần nhất & khóa xưng hô theo bộ truyện, lưu **IndexedDB** (`0ms` khi mở lại).
 
 2. **Dịch văn bản mọi trang web & Light Novel**
    - Hỗ trợ **100+ ngôn ngữ** kèm ô tìm kiếm nhanh.
@@ -30,7 +30,7 @@ Chrome Extension **Manifest V3** hoàn toàn miễn phí, **không cần đăng 
 4. **Tối ưu tốc độ & chống lỗi HTTP 429**
    - Hỗ trợ nhập **nhiều Gemini API Key miễn phí** để **tự động xoay vòng (Auto Key Rotation)** khi gặp `429`/quá tải, kèm **Exponential Backoff + Jitter**.
    - Truyền API Key an toàn qua header **`x-goog-api-key`** (không lộ trên URL).
-   - Mặc định `gemini-2.5-flash`, hỗ trợ đổi nhanh `gemini-2.5-flash-lite`, `gemini-2.0-flash`, hoặc model tùy chỉnh.
+   - Mặc định **`gemini-3.5-flash-lite`** (hỗ trợ tải động danh sách model trực tiếp từ Google API `/v1beta/models`, tự động di chuyển cấu hình model cũ & tự động fallback khi gặp `HTTP 404`, cộng thêm ô nhập tay model tùy chỉnh).
 
 ---
 

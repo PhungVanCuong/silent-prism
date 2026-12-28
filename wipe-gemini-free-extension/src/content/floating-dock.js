@@ -65,8 +65,18 @@ export class FloatingComicDock {
           cursor: grab; opacity: 0.6; font-size: 13px; padding: 0 4px;
         }
         .handle:active, .fab:active { cursor: grabbing; }
+        .stat-wrap {
+          display: flex; flex-direction: column; gap: 2px; padding: 0 6px; min-width: 112px;
+        }
         .stat {
-          font-size: 11px; color: #9bb0a4; padding: 0 4px; white-space: nowrap;
+          font-size: 11px; color: #d7e5dc; white-space: nowrap; font-weight: 600;
+        }
+        .stat.done { color: #10b981; }
+        .pbar {
+          width: 100%; height: 3px; border-radius: 99px; background: rgba(255,255,255,0.14); overflow: hidden;
+        }
+        .pbar-fill {
+          height: 100%; width: 0%; background: #10b981; transition: width 0.25s ease;
         }
         .mode-select {
           background: #16231e; color: #eef4f0; border: 1px solid #243830;
@@ -148,8 +158,12 @@ export class FloatingComicDock {
         <button class="btn" id="btn-peek" title="Giữ hoặc bấm để xem tranh gốc (giữ Alt)">👁</button>
         <select class="mode-select" id="sel-mode" title="Kiểu ô chữ"></select>
         <button class="btn" id="btn-retry" title="Dịch lại tấm ảnh đang xem">↻</button>
+        <button class="btn warn" id="btn-retry-failed" title="Dịch tiếp các ảnh lỗi / chưa hoàn tất" style="display:none">↻ Dịch nốt</button>
         <button class="btn" id="btn-ctx" title="Ngữ cảnh & Khóa xưng hô bộ truyện">NV</button>
-        <span class="stat" id="dock-stat">0/0</span>
+        <div class="stat-wrap" id="dock-stat-wrap">
+          <span class="stat" id="dock-stat">0/0 ảnh</span>
+          <div class="pbar"><div class="pbar-fill" id="dock-pbar"></div></div>
+        </div>
         <button class="btn" id="btn-collapse" title="Thu gọn">—</button>
       </div>
     `;
@@ -191,6 +205,7 @@ export class FloatingComicDock {
     });
 
     s.getElementById("btn-retry").addEventListener("click", () => this._cb.onRetryCurrent?.());
+    s.getElementById("btn-retry-failed").addEventListener("click", () => this._cb.onRetryFailed?.());
     s.getElementById("btn-ctx").addEventListener("click", () => this._toggleContextPanel());
     s.getElementById("close-panel").addEventListener("click", () => this._setPanelOpen(false));
     s.getElementById("add-char").addEventListener("click", () => this._appendCharRow("", ""));
@@ -293,7 +308,40 @@ export class FloatingComicDock {
     toggleBtn.classList.toggle("active", this._comicEnabled);
     toggleBtn.textContent = this._comicEnabled ? "Đang bật" : "Dịch ảnh";
     peekBtn.classList.toggle("warn", this._peeking);
-    stat.textContent = `${this._stats.translated}/${this._stats.total}${this._stats.loading ? "…" : ""}`;
+    const total = this._stats.total || 0;
+    const done = this._stats.translated || 0;
+    const loading = this._stats.loading || 0;
+    const errors = this._stats.errors || 0;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const pbar = this._shadow.getElementById("dock-pbar");
+    if (pbar) pbar.style.width = `${pct}%`;
+
+    const retryFailedBtn = this._shadow.getElementById("btn-retry-failed");
+    if (retryFailedBtn) {
+      const showRetryFailed = !this._collapsed && this._comicEnabled && errors > 0 && !this._stats.contextInvalidated;
+      retryFailedBtn.style.display = showRetryFailed ? "inline-flex" : "none";
+      retryFailedBtn.textContent = `↻ Dịch nốt ${errors} ảnh lỗi`;
+    }
+
+    if (this._stats.contextInvalidated) {
+      stat.className = "stat";
+      stat.textContent = "Cần F5 tải lại trang";
+    } else if (!this._comicEnabled) {
+      stat.className = "stat";
+      stat.textContent = `${done}/${total} ảnh`;
+    } else if (total > 0 && done >= total && loading === 0) {
+      stat.className = "stat done";
+      stat.textContent = `✓ Xong ${done}/${total} ảnh`;
+    } else if (loading > 0) {
+      stat.className = "stat";
+      stat.textContent = `Đang dịch: ${done}/${total} • ⚡ Stream`;
+    } else if (errors > 0) {
+      stat.className = "stat";
+      stat.textContent = `${done}/${total} (${errors} lỗi)`;
+    } else {
+      stat.className = "stat";
+      stat.textContent = `${done}/${total} ảnh`;
+    }
     if (selMode.value !== this._overlayMode) selMode.value = this._overlayMode;
   }
 

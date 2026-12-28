@@ -51,19 +51,23 @@
 
           <div class="card grid-2">
             <div class="field">
-              <label for="opt-model">Model mặc định</label>
+              <label for="opt-model">Model mặc định (đồng bộ từ Google API)</label>
               <select id="opt-model"></select>
+              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                <button id="btn-load-models" class="btn ghost" type="button">↻ Tải lại danh sách model</button>
+                <span id="model-load-status" class="profile-meta"></span>
+              </div>
             </div>
             <div class="field" id="custom-model-wrap" hidden>
               <label for="opt-custom-model">Tên model tùy chỉnh</label>
-              <input id="opt-custom-model" placeholder="VD: gemini-2.5-pro" />
+              <input id="opt-custom-model" placeholder="VD: gemini-3.5-flash-lite" />
             </div>
             <div class="field">
               <label for="opt-concurrency">Số luồng song song (Concurrency): <strong id="val-concurrency">2</strong></label>
-              <input id="opt-concurrency" type="range" min="1" max="8" step="1" />
+              <input id="opt-concurrency" type="range" min="1" max="4" step="1" />
             </div>
             <div class="field">
-              <label for="opt-preload">Số ảnh dịch trước (Preload): <strong id="val-preload">2</strong></label>
+              <label for="opt-preload">Mức ưu tiên dịch nền (Preload): <strong id="val-preload">3</strong></label>
               <input id="opt-preload" type="range" min="0" max="3" step="1" />
             </div>
           </div>
@@ -71,7 +75,7 @@
 
         <section id="sec-comic" class="section">
           <h2>Tối ưu Dịch Ảnh Truyện Tranh (Comic Vision Engine)</h2>
-          <p class="desc">Điều chỉnh chất lượng nén, kiểu xóa chữ và font truyện tranh tiếng Việt.</p>
+          <p class="desc">Điều chỉnh chất lượng nén (mặc định 900px Grayscale/WebP siêu tốc), kiểu xóa chữ và font truyện tranh tiếng Việt.</p>
           <div class="card grid-2">
             <div class="field">
               <label for="opt-overlay-mode">Kiểu ô chữ mặc định</label>
@@ -82,12 +86,12 @@
               <select id="opt-comic-font"></select>
             </div>
             <div class="field">
-              <label for="opt-max-width">Chiều ngang nén tối đa (px): <strong id="val-max-width">1200</strong></label>
-              <input id="opt-max-width" type="range" min="800" max="1800" step="80" />
+              <label for="opt-max-width">Chiều ngang nén tối đa (px): <strong id="val-max-width">900</strong></label>
+              <input id="opt-max-width" type="range" min="640" max="1600" step="40" />
             </div>
             <div class="field">
-              <label for="opt-quality">Chất lượng nén ảnh: <strong id="val-quality">0.82</strong></label>
-              <input id="opt-quality" type="range" min="0.60" max="0.95" step="0.02" />
+              <label for="opt-quality">Chất lượng nén ảnh: <strong id="val-quality">0.75</strong></label>
+              <input id="opt-quality" type="range" min="0.60" max="0.92" step="0.02" />
             </div>
             <div class="field">
               <label for="opt-min-size">Ngưỡng lọc ảnh rác (px tối thiểu)</label>

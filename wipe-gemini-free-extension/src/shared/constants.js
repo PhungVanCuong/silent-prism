@@ -1,11 +1,31 @@
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
+export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
+export const DEPRECATED_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "gemini-1.5-flash",
+  "gemini-1.5-pro"
+];
+
 export const MODEL_PRESETS = [
-  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Mặc định · Cân bằng tốt nhất)" },
-  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Siêu tốc · Tiết kiệm quota)" },
-  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (Dự phòng ổn định)" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (Mặc định · Siêu tốc)" },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Cân bằng chất lượng cao)" },
   { id: "custom", label: "Tùy chỉnh tên model..." }
 ];
+
+export function stripModelPrefix(name) {
+  return String(name || "").trim().replace(/^models\//i, "");
+}
+
+export function migrateDeprecatedModel(modelName) {
+  const clean = stripModelPrefix(modelName);
+  if (!clean || DEPRECATED_MODELS.includes(clean.toLowerCase())) {
+    return { model: DEFAULT_MODEL, migrated: clean !== DEFAULT_MODEL };
+  }
+  return { model: clean, migrated: false };
+}
 
 export const COMIC_STYLE_PRESETS = [
   {
@@ -67,19 +87,19 @@ export const OVERLAY_MODES = [
 
 export const COMIC_FONTS = [
   {
+    id: "wipe-nunito",
+    label: "Nunito Pro Manga (Nhúng sẵn · Sắc nét chuẩn Việt)",
+    family: "'WipeNunito', 'Nunito', 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif"
+  },
+  {
+    id: "wipe-mali",
+    label: "Mali Comic (Nhúng sẵn · Mềm mại viết tay)",
+    family: "'WipeMali', 'Mali', 'Comic Sans MS', 'Segoe Print', sans-serif"
+  },
+  {
     id: "be-vietnam",
-    label: "Be Vietnam Pro (Rõ dấu · Manhwa)",
-    family: "'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, sans-serif"
-  },
-  {
-    id: "comic-round",
-    label: "Mali / Comic Rounded (Truyện tranh mềm)",
-    family: "'Mali', 'Comic Sans MS', 'Segoe Print', 'Trebuchet MS', sans-serif"
-  },
-  {
-    id: "comic-sans",
-    label: "Comic Sans / Chalkboard (Comic Âu Mỹ)",
-    family: "'Comic Sans MS', 'Chalkboard SE', 'Segoe Print', system-ui, sans-serif"
+    label: "Be Vietnam Pro (Hiện đại · Manhwa)",
+    family: "'Be Vietnam Pro', 'WipeNunito', 'Segoe UI', system-ui, sans-serif"
   },
   {
     id: "serif-classic",
@@ -235,8 +255,9 @@ export const TARGET_LANGUAGES = LANGUAGES.filter((l) => l.code !== "auto");
 
 export const DEFAULT_SETTINGS = {
   apiKeys: [],
-  model: "gemini-2.5-flash",
+  model: DEFAULT_MODEL,
   customModel: "",
+  cachedModels: [],
   sourceLang: "auto",
   targetLang: "vi",
   comicStyle: "auto",
@@ -245,10 +266,10 @@ export const DEFAULT_SETTINGS = {
   overlayMode: "auto", // auto | wipe | classic | subtitle
   includeSfx: true,
   concurrency: 2,
-  preloadCount: 2,
-  maxImageWidth: 1200,
-  jpegQuality: 0.82,
-  comicFont: "be-vietnam",
+  preloadCount: 3,
+  maxImageWidth: 900,
+  jpegQuality: 0.75,
+  comicFont: "wipe-nunito",
   minImageSize: 250,
   theme: "light", // light | dark
   enableSelectionTranslate: true,
@@ -277,11 +298,12 @@ export function getLanguageName(code) {
 
 export function getEffectiveModel(settings) {
   if (settings?.model === "custom" && settings.customModel?.trim()) {
-    return settings.customModel.trim();
+    return stripModelPrefix(settings.customModel.trim());
   }
-  return settings?.model && settings.model !== "custom"
-    ? settings.model
-    : DEFAULT_SETTINGS.model;
+  if (settings?.model && settings.model !== "custom") {
+    return migrateDeprecatedModel(settings.model).model;
+  }
+  return DEFAULT_MODEL;
 }
 
 export function getComicFontFamily(fontId) {

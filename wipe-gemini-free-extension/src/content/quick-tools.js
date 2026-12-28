@@ -1,4 +1,5 @@
 import { speakText } from "./dom-engine.js";
+import { sendMessageSafe } from "../shared/runtime-bridge.js";
 
 export class QuickTools {
   constructor(getSettings) {
@@ -141,7 +142,7 @@ export class QuickTools {
       expEl.style.display = "block";
       expEl.textContent = "Đang phân tích ngữ pháp & từ vựng…";
       const settings = await this._getSettings();
-      const res = await chrome.runtime.sendMessage({
+      const res = await sendMessageSafe({
         type: "EXPLAIN_TEXT",
         text: this._currentSelection,
         translatedText: this._lastTranslated,
@@ -220,7 +221,7 @@ export class QuickTools {
     card.style.display = "block";
 
     const settings = await this._getSettings();
-    const res = await chrome.runtime.sendMessage({
+    const res = await sendMessageSafe({
       type: "TRANSLATE_SINGLE_TEXT",
       text: clean,
       pageTitle: document.title,
@@ -260,7 +261,7 @@ export class QuickTools {
       tip.textContent = "Đang dịch…";
       tip.style.display = "block";
 
-      const res = await chrome.runtime.sendMessage({
+      const res = await sendMessageSafe({
         type: "TRANSLATE_SINGLE_TEXT",
         text,
         pageTitle: document.title,
@@ -297,7 +298,7 @@ export class QuickTools {
     if (!source) return;
 
     this.showToast("Đang dịch nội dung ô nhập…");
-    const res = await chrome.runtime.sendMessage({
+    const res = await sendMessageSafe({
       type: "TRANSLATE_SINGLE_TEXT",
       text: source,
       pageTitle: document.title,

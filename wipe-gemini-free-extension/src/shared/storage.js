@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from "./constants.js";
+import { DEFAULT_SETTINGS, migrateDeprecatedModel } from "./constants.js";
 
 const SETTINGS_KEY = "wipe_gemini_settings_v1";
 const DB_NAME = "wipe_gemini_cache_v1";
@@ -12,9 +12,34 @@ export async function loadSettings() {
   }
   const stored = await chrome.storage.local.get(SETTINGS_KEY);
   const raw = stored?.[SETTINGS_KEY] || {};
-  return {
+
+  let needsPersist = false;
+  let model = raw.model;
+  let customModel = raw.customModel || "";
+
+  if (model === "custom") {
+    const migCustom = migrateDeprecatedModel(customModel);
+    if (customModel && migCustom.migrated) {
+      customModel = migCustom.model;
+      model = migCustom.model;
+      needsPersist = true;
+    }
+  } else {
+    const mig = migrateDeprecatedModel(model);
+    if (raw.model !== undefined && mig.migrated) {
+      model = mig.model;
+      needsPersist = true;
+    } else if (!raw.model) {
+      model = DEFAULT_SETTINGS.model;
+    }
+  }
+
+  const normalized = {
     ...structuredClone(DEFAULT_SETTINGS),
     ...raw,
+    model,
+    customModel,
+    cachedModels: Array.isArray(raw.cachedModels) ? raw.cachedModels : [],
     bilingualStyle: {
       ...DEFAULT_SETTINGS.bilingualStyle,
       ...(raw.bilingualStyle || {})
@@ -30,6 +55,11 @@ export async function loadSettings() {
     whitelistWeb: Array.isArray(raw.whitelistWeb) ? raw.whitelistWeb : [],
     blacklist: Array.isArray(raw.blacklist) ? raw.blacklist : []
   };
+
+  if (needsPersist) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: normalized }).catch(() => {});
+  }
+  return normalized;
 }
 
 export async function saveSettings(partial) {

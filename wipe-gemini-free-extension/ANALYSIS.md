@@ -117,7 +117,7 @@ Lấy cảm hứng từ nút tròn góc phải dưới của Wipe AI nhưng nân
   ```
   POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent
   ```
-- Model mặc định: **`gemini-2.5-flash`**, hỗ trợ chuyển nhanh `gemini-2.5-flash-lite`, `gemini-2.0-flash`, hoặc tên model tùy chỉnh.
+- Model mặc định: **`gemini-3.5-flash-lite`**, tự động di chuyển model cũ (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`), hỗ trợ tải danh sách model động từ `GET /v1beta/models`, tự động fallback 1 lần khi gặp `HTTP 404`, và ô nhập tay model tùy chỉnh.
 - **Auto Key Rotation + Exponential Backoff + Jitter**:
   - Theo dõi trạng thái cooldown từng key độc lập (`cooldownUntil`, `lastLatencyMs`, `errorCount`, `totalRequests`).
   - Gặp `HTTP 429` hoặc `503` → lập tức đánh dấu cooldown key đó (ưu tiên đọc `Retry-After` nếu có) và xoay sang key rảnh tiếp theo.
