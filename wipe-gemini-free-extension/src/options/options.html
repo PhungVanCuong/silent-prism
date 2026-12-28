@@ -13,15 +13,13 @@
           <img src="../../icons/icon48.png" alt="Wipe Gemini" />
           <div>
             <h1>Wipe Gemini</h1>
-            <span>100% Free · MV3</span>
+            <span>FREE • 0 XU · Comic AI</span>
           </div>
         </div>
         <nav class="nav">
           <button class="nav-item active" data-sec="sec-keys" type="button">🔑 API Keys & Model</button>
-          <button class="nav-item" data-sec="sec-comic" type="button">🖼 Truyện tranh (Comic)</button>
-          <button class="nav-item" data-sec="sec-web" type="button">🌐 Trang web & Song ngữ</button>
+          <button class="nav-item" data-sec="sec-comic" type="button">🖼 Truyện tranh & Audio</button>
           <button class="nav-item" data-sec="sec-context" type="button">📚 Từ điển & Hồ sơ NV</button>
-          <button class="nav-item" data-sec="sec-lists" type="button">🛡 Whitelist / Blacklist</button>
           <button class="nav-item" data-sec="sec-data" type="button">💾 Cache & Sao lưu</button>
         </nav>
         <div class="side-foot">
@@ -32,20 +30,37 @@
 
       <main class="content">
         <section id="sec-keys" class="section active">
-          <h2>Quản lý Gemini API Keys (Tự động xoay vòng)</h2>
+          <h2>Quản lý Đa Gemini API Key (Cân Bằng Tải Song Song & Đổi Key 0ms)</h2>
           <p class="desc">
-            Thêm 1 hoặc nhiều Gemini API Key miễn phí từ
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
-            Hỗ trợ cả key định dạng mới <code>AQ.</code> và cũ <code>AIza</code>. Khi gặp lỗi <code>HTTP 429</code>, tiện ích tự động xoay sang key rảnh tiếp theo.
-            Key chỉ lưu cục bộ trong <code>chrome.storage.local</code> và gửi qua header <code>x-goog-api-key</code>.
+            Thêm 1 hoặc nhiều key miễn phí từ các Google Cloud Project khác nhau để chạy song song tối đa 12 luồng và đổi Key 0ms khi gặp 429:
+            <a href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy thêm API Key Gemini miễn phí tại Google AI Studio ↗</a>.
+            Hỗ trợ trọn vẹn cả định dạng <code>AQ.</code> và <code>AIza…</code>. Key chỉ lưu cục bộ trong <code>chrome.storage.local</code> và gửi qua header <code>x-goog-api-key</code>.
           </p>
 
           <div class="card">
-            <div id="keys-list" class="keys-list"></div>
+            <div class="card-head-row">
+              <div>
+                <h3 style="margin:0">Bảng sức khỏe trực tiếp Multi-Key Pool</h3>
+                <div id="pool-summary-line" class="profile-meta">Đang đọc trạng thái pool…</div>
+              </div>
+              <div class="btn-row">
+                <button id="btn-refresh-pool" class="btn ghost" type="button">↻ Cập nhật</button>
+                <button id="btn-test-all-keys" class="btn primary" type="button">🧪 Test tất cả Key cùng lúc</button>
+              </div>
+            </div>
+            <div id="keys-list" class="keys-list" style="margin-top:12px"></div>
             <div class="add-key-row">
-              <input id="new-key-input" type="password" placeholder="Dán Gemini API Key (AQ.… hoặc AIza…) rồi bấm Thêm" />
+              <input id="new-key-input" type="password" placeholder="Dán 1 Gemini API Key (AQ.… hoặc AIza…) rồi bấm Thêm" />
               <button id="btn-toggle-new-key" class="btn ghost" type="button">Hiện</button>
               <button id="btn-add-key" class="btn primary" type="button">+ Thêm Key</button>
+            </div>
+            <div class="bulk-paste-box">
+              <label for="bulk-keys-input"><strong>⚡ Dán nhanh nhiều API Key cùng lúc (2–20 Keys)</strong> — mỗi dòng 1 Key hoặc cách nhau bằng dấu phẩy / khoảng trắng (tự lọc trùng):</label>
+              <textarea id="bulk-keys-input" rows="3" placeholder="AQ.key_project_1&#10;AQ.key_project_2&#10;AIza_key_project_3"></textarea>
+              <div class="btn-row" style="margin-top:8px">
+                <button id="btn-bulk-add-keys" class="btn primary" type="button">+ Thêm hàng loạt Key</button>
+                <span id="bulk-paste-status" class="profile-meta" style="align-self:center"></span>
+              </div>
             </div>
           </div>
 
@@ -63,19 +78,19 @@
               <input id="opt-custom-model" placeholder="VD: gemini-3.5-flash-lite" />
             </div>
             <div class="field">
-              <label for="opt-concurrency">Số luồng song song (Concurrency): <strong id="val-concurrency">2</strong></label>
-              <input id="opt-concurrency" type="range" min="1" max="4" step="1" />
-            </div>
-            <div class="field">
-              <label for="opt-preload">Mức ưu tiên dịch nền (Preload): <strong id="val-preload">3</strong></label>
-              <input id="opt-preload" type="range" min="0" max="3" step="1" />
+              <label for="opt-per-key-concurrency">Số luồng song song trên mỗi Key: <strong id="val-per-key-concurrency">2</strong> luồng/Key</label>
+              <input id="opt-per-key-concurrency" type="range" min="1" max="3" step="1" />
+              <div id="val-total-concurrency" class="profile-meta" style="margin-top:6px">Tổng tốc độ song song hiện tại: 2 luồng</div>
             </div>
           </div>
         </section>
 
         <section id="sec-comic" class="section">
-          <h2>Tối ưu Dịch Ảnh Truyện Tranh (Comic Vision Engine)</h2>
-          <p class="desc">Điều chỉnh chất lượng nén (mặc định 900px Grayscale/WebP siêu tốc), kiểu xóa chữ và font truyện tranh tiếng Việt.</p>
+          <h2>Dịch Truyện Siêu Tốc & Audio Chị Google Song Ngữ (1x–3x)</h2>
+          <p class="desc">
+            Tiện ích chạy <strong>100% Zero-Footprint</strong> trên các trang web thường — chỉ kích hoạt khi bạn bấm <strong>Dịch Ảnh Truyện</strong>.
+            Dịch nghiêm ngặt tuần tự từ trên xuống dưới (Index 0 → N-1), cắt lát <code>1300px</code> gối <code>200px</code> chống sót bóng thoại.
+          </p>
           <div class="card grid-2">
             <div class="field">
               <label for="opt-overlay-mode">Kiểu ô chữ mặc định</label>
@@ -86,16 +101,56 @@
               <select id="opt-comic-font"></select>
             </div>
             <div class="field">
+              <label for="opt-dark-bg-color">Màu chữ nổi bật trên nền đen / tối</label>
+              <select id="opt-dark-bg-color"></select>
+            </div>
+            <div class="field">
+              <label for="opt-tts-direction">Hướng đọc Audio mặc định</label>
+              <select id="opt-tts-direction"></select>
+            </div>
+            <div class="field">
               <label for="opt-max-width">Chiều ngang nén tối đa (px): <strong id="val-max-width">900</strong></label>
-              <input id="opt-max-width" type="range" min="640" max="1600" step="40" />
+              <input id="opt-max-width" type="range" min="640" max="1400" step="40" />
             </div>
             <div class="field">
-              <label for="opt-quality">Chất lượng nén ảnh: <strong id="val-quality">0.75</strong></label>
-              <input id="opt-quality" type="range" min="0.60" max="0.92" step="0.02" />
+              <label for="opt-quality">Chất lượng nén ảnh: <strong id="val-quality">0.74</strong></label>
+              <input id="opt-quality" type="range" min="0.60" max="0.90" step="0.02" />
             </div>
             <div class="field">
-              <label for="opt-min-size">Ngưỡng lọc ảnh rác (px tối thiểu)</label>
-              <input id="opt-min-size" type="number" min="120" max="600" step="10" />
+              <label for="opt-min-size">Ngưỡng lọc icon nhỏ (px tối thiểu)</label>
+              <input id="opt-min-size" type="number" min="120" max="500" step="10" />
+            </div>
+            <div class="field">
+              <label for="opt-tts-mode">Chế độ Audio Chị Google mặc định</label>
+              <select id="opt-tts-mode"></select>
+            </div>
+            <div class="field">
+              <label for="opt-tts-rate">Tốc độ Audio Chị Google mặc định: <strong id="val-tts-rate">1.25x</strong></label>
+              <input id="opt-tts-rate" type="range" min="1.0" max="3.0" step="0.1" />
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-tts-camera" type="checkbox" />
+                <span>Tự động lia màn hình mượt 60fps theo đúng bóng thoại đang đọc</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-tts-codeswitch" type="checkbox" />
+                <span>Tự động phát âm tiếng Anh chuẩn khi câu tiếng Việt có xen từ/chiêu thức tiếng Anh</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-turbo-manhwa" type="checkbox" />
+                <span>Chế độ Turbo Fast-Scan Manhwa/Manhua (gộp 3–4 lát/lần gọi, nhanh 3–4×)</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-manga-uppercase" type="checkbox" />
+                <span>In hoa chữ thoại Manga đậm chuẩn scanlation (chế độ Wipe)</span>
+              </label>
             </div>
             <div class="field checkbox-field">
               <label class="chk">
@@ -106,44 +161,11 @@
           </div>
         </section>
 
-        <section id="sec-web" class="section">
-          <h2>Dịch Văn Bản Trang Web & Giao Diện Song Ngữ</h2>
-          <p class="desc">Tùy chỉnh cách hiển thị bản dịch song ngữ và các công cụ dịch nhanh.</p>
-          <div class="card grid-2">
-            <div class="field">
-              <label for="opt-bi-border">Màu viền trái song ngữ</label>
-              <input id="opt-bi-border" type="color" />
-            </div>
-            <div class="field">
-              <label for="opt-bi-size">Cỡ chữ song ngữ (%): <strong id="val-bi-size">95%</strong></label>
-              <input id="opt-bi-size" type="range" min="80" max="125" step="5" />
-            </div>
-            <div class="field checkbox-field">
-              <label class="chk"><input id="opt-bi-italic" type="checkbox" /><span>In nghiêng bản dịch song ngữ</span></label>
-            </div>
-            <div class="field checkbox-field">
-              <label class="chk"><input id="opt-enable-sel" type="checkbox" /><span>Icon dịch nhanh khi bôi đen văn bản</span></label>
-            </div>
-            <div class="field checkbox-field">
-              <label class="chk"><input id="opt-enable-hover" type="checkbox" /><span>Giữ Alt + di chuột để dịch đoạn văn</span></label>
-            </div>
-            <div class="field checkbox-field">
-              <label class="chk"><input id="opt-enable-input" type="checkbox" /><span>Nhấn Alt+Q dịch ngay trong ô nhập liệu</span></label>
-            </div>
-          </div>
-
-          <div class="card">
-            <label>Xem trước khung song ngữ:</label>
-            <p class="preview-orig">“The only way to survive this dungeon is to remember who you are.”</p>
-            <div id="bi-preview" class="preview-bi">“Cách duy nhất để sống sót qua hầm ngục này là hãy nhớ mình là ai.”</div>
-          </div>
-        </section>
-
         <section id="sec-context" class="section">
           <h2>Từ điển thuật ngữ & Hồ sơ bộ truyện đã lưu</h2>
           <div class="card">
             <h3>Từ điển thuật ngữ (Glossary)</h3>
-            <p class="desc">Áp dụng cố định cho mọi lần dịch ảnh truyện và trang web.</p>
+            <p class="desc">Áp dụng cố định cho mọi lần dịch ảnh truyện.</p>
             <div id="glossary-list"></div>
             <button id="btn-add-glossary" class="btn ghost" type="button">+ Thêm thuật ngữ</button>
           </div>
@@ -151,25 +173,6 @@
           <div class="card">
             <h3>Hồ sơ bộ truyện & Khóa xưng hô</h3>
             <div id="profiles-list"></div>
-          </div>
-        </section>
-
-        <section id="sec-lists" class="section">
-          <h2>Danh sách Tự động bật (Whitelist) & Chặn (Blacklist)</h2>
-          <p class="desc">Nhập mỗi tên miền trên một dòng (VD: <code>mangadex.org</code>, <code>webtoons.com</code>, <code>syosetu.com</code>).</p>
-          <div class="card grid-3">
-            <div class="field">
-              <label for="opt-wl-comic">Tự bật Comic Mode</label>
-              <textarea id="opt-wl-comic" rows="8" placeholder="mangadex.org&#10;mangaplus.shueisha.co.jp"></textarea>
-            </div>
-            <div class="field">
-              <label for="opt-wl-web">Tự bật Web Mode</label>
-              <textarea id="opt-wl-web" rows="8" placeholder="ncode.syosetu.com&#10;royalroad.com"></textarea>
-            </div>
-            <div class="field">
-              <label for="opt-blacklist">Danh sách bỏ qua (Blacklist)</label>
-              <textarea id="opt-blacklist" rows="8" placeholder="localhost&#10;bank.example.com"></textarea>
-            </div>
           </div>
         </section>
 

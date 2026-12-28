@@ -1,5 +1,9 @@
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
+export const AI_STUDIO_API_KEYS_URL = "https://aistudio.google.com/app/api-keys";
+export const AI_STUDIO_LINK_LABEL = "🔑 Lấy API Key Gemini miễn phí tại Google AI Studio ↗";
+export const WARP_DNS_URL = "https://one.one.one.one/";
+
 export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 export const DEPRECATED_MODELS = [
@@ -55,29 +59,6 @@ export const COMIC_STYLE_PRESETS = [
   }
 ];
 
-export const WEB_STYLE_PRESETS = [
-  {
-    id: "natural",
-    label: "Nhanh gọn & Tự nhiên",
-    promptHint: "Dịch tự nhiên, mạch lạc, sát nghĩa, dễ đọc như người bản xứ viết."
-  },
-  {
-    id: "tech",
-    label: "Kỹ thuật / IT",
-    promptHint: "Văn phong kỹ thuật chính xác, giữ nguyên thuật ngữ chuyên ngành phổ biến (API, hook, cache, async/await, commit, PR...)."
-  },
-  {
-    id: "academic",
-    label: "Học thuật",
-    promptHint: "Văn phong học thuật trang trọng, logic, nhất quán thuật ngữ khoa học."
-  },
-  {
-    id: "news",
-    label: "Tin tức",
-    promptHint: "Văn phong báo chí ngắn gọn, khách quan, rõ ràng thông tin chính."
-  }
-];
-
 export const OVERLAY_MODES = [
   { id: "auto", label: "Auto" },
   { id: "wipe", label: "Wipe" },
@@ -85,7 +66,31 @@ export const OVERLAY_MODES = [
   { id: "subtitle", label: "Gọn" }
 ];
 
+export const TTS_AUDIO_MODES = [
+  { id: "vi", label: "Tiếng Việt (Chị Google)" },
+  { id: "orig_vi", label: "Song ngữ: Gốc → Việt" },
+  { id: "vi_orig", label: "Song ngữ: Việt → Gốc" },
+  { id: "orig", label: "Chỉ ngôn ngữ gốc" }
+];
+
+export const TTS_READING_DIRECTIONS = [
+  { id: "auto", label: "Auto" },
+  { id: "ltr", label: "T→P" },
+  { id: "rtl", label: "P→T" }
+];
+
+export const DARK_BG_TEXT_COLORS = [
+  { hex: "#FFE600", label: "Vàng sáng nổi bật (#FFE600 · Mặc định)" },
+  { hex: "#FFD166", label: "Vàng kem dịu mắt (#FFD166)" },
+  { hex: "#38BDF8", label: "Xanh lam sáng (#38BDF8)" }
+];
+
 export const COMIC_FONTS = [
+  {
+    id: "wipe-baloo2",
+    label: "Baloo 2 ExtraBold (Nhúng sẵn · Chuẩn Manga Việt)",
+    family: "'WipeBaloo2', 'Baloo 2', 'WipeNunito', 'Nunito', 'Segoe UI', sans-serif"
+  },
   {
     id: "wipe-nunito",
     label: "Nunito Pro Manga (Nhúng sẵn · Sắc nét chuẩn Việt)",
@@ -114,22 +119,22 @@ export const COMIC_FONTS = [
 ];
 
 export const SUPPORTED_PLATFORMS = [
-  { name: "MangaDex", url: "https://mangadex.org/", type: "comic", tag: "Wipe" },
-  { name: "MangaPlus", url: "https://mangaplus.shueisha.co.jp/", type: "comic", tag: "Wipe" },
-  { name: "Webtoons", url: "https://www.webtoons.com/en/", type: "comic", tag: "Webtoon" },
-  { name: "NamiComi", url: "https://namicomi.com/", type: "comic", tag: "Wipe" },
-  { name: "Tapas", url: "https://tapas.io/", type: "comic", tag: "Comic & Novel" },
-  { name: "Comikey", url: "https://comikey.com/", type: "comic", tag: "Wipe" },
-  { name: "KakaoPage", url: "https://page.kakao.com/", type: "comic", tag: "Webtoon" },
-  { name: "Naver Comic", url: "https://comic.naver.com/", type: "comic", tag: "Webtoon" },
-  { name: "Shonen Jump+", url: "https://shonenjumpplus.com/", type: "comic", tag: "Manga" },
-  { name: "ComicWalker", url: "https://comic-walker.com/", type: "comic", tag: "Manga" },
-  { name: "Pixiv Comic", url: "https://comic.pixiv.net/", type: "comic", tag: "Manga" },
-  { name: "Qidian", url: "https://www.qidian.com/", type: "novel", tag: "Song ngữ" },
-  { name: "Royal Road", url: "https://www.royalroad.com/", type: "novel", tag: "Song ngữ" },
-  { name: "Webnovel", url: "https://www.webnovel.com/", type: "novel", tag: "Song ngữ" },
-  { name: "Syosetu", url: "https://ncode.syosetu.com/", type: "novel", tag: "Song ngữ" },
-  { name: "Kakuyomu", url: "https://kakuyomu.jp/", type: "novel", tag: "Song ngữ" }
+  { name: "MANGA Plus", url: "https://mangaplus.shueisha.co.jp/", type: "comic", tag: "Wipe · Audio" },
+  { name: "Shonen Jump+", url: "https://shonenjumpplus.com/", type: "comic", tag: "Wipe · Manga" },
+  { name: "MangaDex", url: "https://mangadex.org/", type: "comic", tag: "Wipe · WARP" },
+  { name: "WEBTOON", url: "https://www.webtoons.com/en/", type: "comic", tag: "Manhwa · Audio" },
+  { name: "Bato.to", url: "https://bato.to/", type: "comic", tag: "Wipe · Manhwa" },
+  { name: "ComicK", url: "https://comick.io/", type: "comic", tag: "Wipe · Audio" },
+  { name: "Rawkuma", url: "https://rawkuma.com/", type: "comic", tag: "Wipe · Manga Raw" },
+  { name: "Naver Webtoon", url: "https://comic.naver.com/", type: "comic", tag: "Manhwa · Hàn" },
+  { name: "KakaoPage", url: "https://page.kakao.com/", type: "comic", tag: "Manhwa · Audio" },
+  { name: "Asura Scans", url: "https://asuracomic.net/", type: "comic", tag: "Manhwa · Anh" },
+  { name: "LuaComic", url: "https://luacomic.org/", type: "comic", tag: "Manhwa · Audio" },
+  { name: "Pixiv Comic", url: "https://comic.pixiv.net/", type: "comic", tag: "Wipe · Manga" },
+  { name: "MangaPark", url: "https://mangapark.net/", type: "comic", tag: "Wipe · Audio" },
+  { name: "Bilibili Comics", url: "https://manga.bilibili.com/", type: "comic", tag: "Manhua · Trung" },
+  { name: "Kuaikan Manhua", url: "https://www.kuaikanmanhua.com/", type: "comic", tag: "Manhua · Trung" },
+  { name: "Mangakakalot", url: "https://chapmanganato.to/", type: "comic", tag: "Wipe · Audio" }
 ];
 
 // 100+ languages with Vietnamese labels and native/English names for fast search
@@ -150,9 +155,8 @@ export const LANGUAGES = [
   { code: "de", name: "Tiếng Đức (German)", native: "Deutsch" },
   { code: "it", name: "Tiếng Ý (Italian)", native: "Italiano" },
   { code: "pt", name: "Tiếng Bồ Đào Nha (Portuguese)", native: "Português" },
-  { code: "pt-BR", name: "Tiếng Bồ Đào Nha Brazil", native: "Português (Brasil)" },
   { code: "ru", name: "Tiếng Nga (Russian)", native: "Русский" },
-  { code: "uk", name: "Tiếng Ukraine (Ukrainian)", native: "Українська" },
+  { code: "uk", name: "Tiếng Ukraina (Ukrainian)", native: "Українська" },
   { code: "pl", name: "Tiếng Ba Lan (Polish)", native: "Polski" },
   { code: "nl", name: "Tiếng Hà Lan (Dutch)", native: "Nederlands" },
   { code: "sv", name: "Tiếng Thụy Điển (Swedish)", native: "Svenska" },
@@ -164,89 +168,88 @@ export const LANGUAGES = [
   { code: "hu", name: "Tiếng Hungary (Hungarian)", native: "Magyar" },
   { code: "ro", name: "Tiếng Romania (Romanian)", native: "Română" },
   { code: "bg", name: "Tiếng Bulgaria (Bulgarian)", native: "Български" },
-  { code: "hr", name: "Tiếng Croatia (Croatian)", native: "Hrvatski" },
-  { code: "sr", name: "Tiếng Serbia (Serbian)", native: "Српски" },
-  { code: "sl", name: "Tiếng Slovenia (Slovenian)", native: "Slovenščina" },
   { code: "el", name: "Tiếng Hy Lạp (Greek)", native: "Ελληνικά" },
   { code: "tr", name: "Tiếng Thổ Nhĩ Kỳ (Turkish)", native: "Türkçe" },
   { code: "ar", name: "Tiếng Ả Rập (Arabic)", native: "العربية" },
   { code: "he", name: "Tiếng Do Thái (Hebrew)", native: "עברית" },
   { code: "fa", name: "Tiếng Ba Tư (Persian)", native: "فارسی" },
-  { code: "ur", name: "Tiếng Urdu", native: "اردو" },
   { code: "hi", name: "Tiếng Hindi", native: "हिन्दी" },
   { code: "bn", name: "Tiếng Bengal (Bengali)", native: "বাংলা" },
+  { code: "ur", name: "Tiếng Urdu", native: "اردو" },
   { code: "pa", name: "Tiếng Punjab (Punjabi)", native: "ਪੰਜਾਬੀ" },
-  { code: "gu", name: "Tiếng Gujarat (Gujarati)", native: "ગુજરાતી" },
-  { code: "mr", name: "Tiếng Marathi", native: "मराठी" },
   { code: "ta", name: "Tiếng Tamil", native: "தமிழ்" },
   { code: "te", name: "Tiếng Telugu", native: "తెలుగు" },
+  { code: "mr", name: "Tiếng Marathi", native: "मराठी" },
+  { code: "gu", name: "Tiếng Gujarati", native: "ગુજરાતી" },
   { code: "kn", name: "Tiếng Kannada", native: "ಕನ್ನಡ" },
   { code: "ml", name: "Tiếng Malayalam", native: "മലയാളം" },
   { code: "si", name: "Tiếng Sinhala", native: "සිංහල" },
   { code: "ne", name: "Tiếng Nepal (Nepali)", native: "नेपाली" },
-  { code: "my", name: "Tiếng Myanmar (Burmese)", native: "မြန်မာ" },
-  { code: "km", name: "Tiếng Khmer (Campuchia)", native: "ភាសាខ្មែរ" },
+  { code: "my", name: "Tiếng Miến Điện (Burmese)", native: "မြန်မာ" },
+  { code: "km", name: "Tiếng Khmer (Campuchia)", native: "ខ្មែរ" },
   { code: "lo", name: "Tiếng Lào (Lao)", native: "ລາວ" },
   { code: "mn", name: "Tiếng Mông Cổ (Mongolian)", native: "Монгол" },
-  { code: "kk", name: "Tiếng Kazakh", native: "Қазақ" },
-  { code: "uz", name: "Tiếng Uzbek", native: "Oʻzbek" },
+  { code: "kk", name: "Tiếng Kazakhstan (Kazakh)", native: "Қазақ" },
+  { code: "uz", name: "Tiếng Uzbekistan (Uzbek)", native: "Oʻzbek" },
   { code: "az", name: "Tiếng Azerbaijan", native: "Azərbaycan" },
-  { code: "ka", name: "Tiếng Georgia", native: "ქართული" },
+  { code: "ka", name: "Tiếng Gruzia (Georgian)", native: "ქართული" },
   { code: "hy", name: "Tiếng Armenia", native: "Հայերեն" },
-  { code: "et", name: "Tiếng Estonia", native: "Eesti" },
+  { code: "hr", name: "Tiếng Croatia", native: "Hrvatski" },
+  { code: "sr", name: "Tiếng Serbia", native: "Српски" },
+  { code: "sl", name: "Tiếng Slovenia", native: "Slovenščina" },
+  { code: "bs", name: "Tiếng Bosnia", native: "Bosanski" },
+  { code: "mk", name: "Tiếng Macedonia", native: "Македонски" },
+  { code: "sq", name: "Tiếng Albania", native: "Shqip" },
+  { code: "lt", name: "Tiếng Litva (Lithuanian)", native: "Lietuvių" },
   { code: "lv", name: "Tiếng Latvia", native: "Latviešu" },
-  { code: "lt", name: "Tiếng Lithuania", native: "Lietuvių" },
+  { code: "et", name: "Tiếng Estonia", native: "Eesti" },
   { code: "is", name: "Tiếng Iceland", native: "Íslenska" },
   { code: "ga", name: "Tiếng Ireland (Irish)", native: "Gaeilge" },
   { code: "cy", name: "Tiếng Wales (Welsh)", native: "Cymraeg" },
+  { code: "gd", name: "Tiếng Scotland Gaelic", native: "Gàidhlig" },
+  { code: "ca", name: "Tiếng Catalan", native: "Català" },
   { code: "eu", name: "Tiếng Basque", native: "Euskara" },
-  { code: "ca", name: "Tiếng Catalonia (Catalan)", native: "Català" },
   { code: "gl", name: "Tiếng Galicia", native: "Galego" },
-  { code: "sq", name: "Tiếng Albania", native: "Shqip" },
-  { code: "mk", name: "Tiếng Macedonia", native: "Македонски" },
-  { code: "bs", name: "Tiếng Bosnia", native: "Bosanski" },
   { code: "mt", name: "Tiếng Malta", native: "Malti" },
   { code: "be", name: "Tiếng Belarus", native: "Беларуская" },
   { code: "af", name: "Tiếng Afrikaans", native: "Afrikaans" },
   { code: "sw", name: "Tiếng Swahili", native: "Kiswahili" },
-  { code: "am", name: "Tiếng Amharic", native: "አማርኛ" },
-  { code: "zu", name: "Tiếng Zulu", native: "isiZulu" },
-  { code: "xh", name: "Tiếng Xhosa", native: "isiXhosa" },
+  { code: "am", name: "Tiếng Amhara", native: "አማርኛ" },
+  { code: "ha", name: "Tiếng Hausa", native: "Hausa" },
   { code: "yo", name: "Tiếng Yoruba", native: "Yorùbá" },
   { code: "ig", name: "Tiếng Igbo", native: "Igbo" },
-  { code: "ha", name: "Tiếng Hausa", native: "Hausa" },
+  { code: "zu", name: "Tiếng Zulu", native: "isiZulu" },
+  { code: "xh", name: "Tiếng Xhosa", native: "isiXhosa" },
   { code: "so", name: "Tiếng Somali", native: "Soomaali" },
   { code: "mg", name: "Tiếng Malagasy", native: "Malagasy" },
-  { code: "rw", name: "Tiếng Kinyarwanda", native: "Kinyarwanda" },
   { code: "ny", name: "Tiếng Chichewa", native: "Chichewa" },
   { code: "st", name: "Tiếng Sesotho", native: "Sesotho" },
-  { code: "sn", name: "Tiếng Shona", native: "chiShona" },
-  { code: "ceb", name: "Tiếng Cebuano", native: "Cebuano" },
-  { code: "jv", name: "Tiếng Java (Javanese)", native: "Basa Jawa" },
-  { code: "su", name: "Tiếng Sunda (Sundanese)", native: "Basa Sunda" },
-  { code: "hmn", name: "Tiếng Hmong", native: "Hmoob" },
-  { code: "haw", name: "Tiếng Hawaii", native: "ʻŌlelo Hawaiʻi" },
-  { code: "mi", name: "Tiếng Maori", native: "Māori" },
-  { code: "sm", name: "Tiếng Samoa", native: "Gagana Samoa" },
-  { code: "to", name: "Tiếng Tonga", native: "Lea fakatonga" },
-  { code: "eo", name: "Tiếng Quốc tế ngữ (Esperanto)", native: "Esperanto" },
-  { code: "la", name: "Tiếng Latin", native: "Latina" },
-  { code: "lb", name: "Tiếng Luxembourg", native: "Lëtzebuergesch" },
-  { code: "fy", name: "Tiếng Frisia", native: "Frysk" },
-  { code: "gd", name: "Tiếng Scotland Gaelic", native: "Gàidhlig" },
-  { code: "yi", name: "Tiếng Yiddish", native: "ייִדיש" },
-  { code: "ku", name: "Tiếng Kurd (Kurmanji)", native: "Kurmancî" },
-  { code: "ps", name: "Tiếng Pashto", native: "پښتو" },
-  { code: "sd", name: "Tiếng Sindhi", native: "سنڌي" },
+  { code: "sn", name: "Tiếng Shona", native: "ChiShona" },
+  { code: "rw", name: "Tiếng Kinyarwanda", native: "Ikinyarwanda" },
   { code: "tg", name: "Tiếng Tajik", native: "Тоҷикӣ" },
   { code: "ky", name: "Tiếng Kyrgyz", native: "Кыргызча" },
-  { code: "tk", name: "Tiếng Turkmen", native: "Türkmençe" },
-  { code: "tt", name: "Tiếng Tatar", native: "Татарча" },
-  { code: "ug", name: "Tiếng Uyghur", native: "ئۇيغۇرچە" },
+  { code: "tk", name: "Tiếng Turkmen", native: "Türkmen" },
+  { code: "ps", name: "Tiếng Pashto", native: "پښتو" },
+  { code: "ku", name: "Tiếng Kurd (Kurdish)", native: "Kurdî" },
+  { code: "sd", name: "Tiếng Sindhi", native: "سنڌي" },
   { code: "or", name: "Tiếng Odia", native: "ଓଡ଼ିଆ" },
   { code: "as", name: "Tiếng Assam", native: "অসমীয়া" },
-  { code: "sa", name: "Tiếng Phạn (Sanskrit)", native: "संस्कृतम्" },
-  { code: "bo", name: "Tiếng Tây Tạng (Tibetan)", native: "བོད་ཡིག" },
+  { code: "jv", name: "Tiếng Java", native: "Basa Jawa" },
+  { code: "su", name: "Tiếng Sunda", native: "Basa Sunda" },
+  { code: "ceb", name: "Tiếng Cebuano", native: "Cebuano" },
+  { code: "haw", name: "Tiếng Hawaii", native: "ʻŌlelo Hawaiʻi" },
+  { code: "mi", name: "Tiếng Maori", native: "Te Reo Māori" },
+  { code: "sm", name: "Tiếng Samoa", native: "Gagana Sāmoa" },
+  { code: "eo", name: "Tiếng Quốc tế ngữ (Esperanto)", native: "Esperanto" },
+  { code: "la", name: "Tiếng Latin", native: "Latina" },
+  { code: "ht", name: "Tiếng Haiti Creole", native: "Kreyòl Ayisyen" },
+  { code: "yi", name: "Tiếng Yiddish", native: "ייִדיש" },
+  { code: "lb", name: "Tiếng Luxembourg", native: "Lëtzebuergesch" },
+  { code: "fy", name: "Tiếng Frisia", native: "Frysk" },
+  { code: "co", name: "Tiếng Corsica", native: "Corsu" },
+  { code: "tt", name: "Tiếng Tatar", native: "Татар" },
+  { code: "ug", name: "Tiếng Duy Ngô Nhĩ (Uyghur)", native: "ئۇيغۇرچە" },
+  { code: "bo", name: "Tiếng Tây Tạng (Tibetan)", native: "བོད་སྐད" },
   { code: "ti", name: "Tiếng Tigrinya", native: "ትግርኛ" },
   { code: "om", name: "Tiếng Oromo", native: "Oromoo" }
 ];
@@ -261,32 +264,26 @@ export const DEFAULT_SETTINGS = {
   sourceLang: "auto",
   targetLang: "vi",
   comicStyle: "auto",
-  webStyle: "natural",
-  webDisplayMode: "bilingual", // bilingual | replace
   overlayMode: "auto", // auto | wipe | classic | subtitle
   includeSfx: true,
-  concurrency: 2,
-  preloadCount: 3,
-  maxImageWidth: 900,
-  jpegQuality: 0.75,
-  comicFont: "wipe-nunito",
-  minImageSize: 250,
+  mangaUppercase: true,
+  enableTurboManhwaBatch: true,
+  ttsRate: 1.25,
+  ttsAudioMode: "vi", // vi | orig_vi | vi_orig | orig
+  ttsReadingDirection: "auto", // auto | ltr (T→P) | rtl (P→T)
+  ttsAutoFollowCamera: true,
+  ttsCodeSwitch: true,
+  perKeyConcurrency: 2, // 1..3 concurrent requests per healthy key
+  concurrency: 3,
+  darkBgTextColor: "#FFE600",
+  maxImageWidth: 860,
+  jpegQuality: 0.72,
+  comicFont: "wipe-baloo2",
+  minImageSize: 180,
+  showQuickGuide: true,
   theme: "light", // light | dark
-  enableSelectionTranslate: true,
-  enableHoverTranslate: true,
-  enableInputTranslate: true,
-  bilingualStyle: {
-    borderColor: "#0f7657",
-    bgLight: "rgba(15, 118, 87, 0.06)",
-    bgDark: "rgba(16, 185, 129, 0.12)",
-    fontSizePercent: 95,
-    italic: false
-  },
   glossary: [], // [{ source, target, note }]
   seriesProfiles: {}, // { [seriesId]: { title, notes, characters: [{ name, pronoun, note }] } }
-  whitelistComic: [],
-  whitelistWeb: [],
-  blacklist: [],
   dockPosition: { right: 18, bottom: 24 },
   dockCollapsed: false
 };
@@ -312,8 +309,4 @@ export function getComicFontFamily(fontId) {
 
 export function getComicStyleHint(styleId) {
   return (COMIC_STYLE_PRESETS.find((s) => s.id === styleId) || COMIC_STYLE_PRESETS[0]).promptHint;
-}
-
-export function getWebStyleHint(styleId) {
-  return (WEB_STYLE_PRESETS.find((s) => s.id === styleId) || WEB_STYLE_PRESETS[0]).promptHint;
 }

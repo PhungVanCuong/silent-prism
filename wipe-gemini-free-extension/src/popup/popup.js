@@ -2,8 +2,10 @@ import {
   LANGUAGES,
   TARGET_LANGUAGES,
   COMIC_STYLE_PRESETS,
-  WEB_STYLE_PRESETS,
+  TTS_AUDIO_MODES,
   SUPPORTED_PLATFORMS,
+  AI_STUDIO_API_KEYS_URL,
+  AI_STUDIO_LINK_LABEL,
   getEffectiveModel
 } from "../shared/constants.js";
 import { deriveSeriesId } from "../shared/hash.js";
@@ -67,7 +69,9 @@ function renderPlatforms(query = "") {
   grid.textContent = "";
   const items = q
     ? SUPPORTED_PLATFORMS.filter(
-        (p) => p.name.toLowerCase().includes(q) || p.tag.toLowerCase().includes(q)
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.tag.toLowerCase().includes(q)
       )
     : SUPPORTED_PLATFORMS;
 
@@ -77,11 +81,24 @@ function renderPlatforms(query = "") {
     a.href = p.url;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
+
     const strong = document.createElement("strong");
     strong.textContent = p.name;
-    const span = document.createElement("span");
-    span.textContent = `${p.type === "comic" ? "Truyện tranh" : "Tiểu thuyết"} · ${p.tag}`;
-    a.append(strong, span);
+
+    const tagRow = document.createElement("div");
+    tagRow.className = "platform-tags";
+    const parts = String(p.tag || "")
+      .split("·")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const t of parts) {
+      const pill = document.createElement("span");
+      pill.className = "ptag";
+      pill.textContent = t;
+      tagRow.appendChild(pill);
+    }
+
+    a.append(strong, tagRow);
     grid.appendChild(a);
   }
 }
@@ -115,45 +132,94 @@ function loadSeriesProfileUI(seriesId) {
   else chars.forEach((c) => appendCharRow(c.name, c.pronoun));
 }
 
-async function sendToActiveTab(message) {
-  if (!activeTab?.id) return null;
+function isInjectableUrl(url) {
+  return Boolean(url && /^https?:\/\//i.test(url) && !/^https:\/\/chromewebstore\.google\.com/i.test(url));
+}
+
+/**
+ * Zero-Footprint tab messaging:
+ * Only injects `src/content/loader.js` when `injectIfMissing === true` (i.e., the user
+ * explicitly clicked "Dịch Ảnh Truyện"!). Passive `GET_TAB_STATE` NEVER injects scripts!
+ */
+async function sendToActiveTab(message, { injectIfMissing = false } = {}) {
+  if (!activeTab?.id || !isInjectableUrl(activeTab.url)) return null;
   try {
     return await chrome.tabs.sendMessage(activeTab.id, message);
   } catch {
-    // Inject content loader if tab existed before extension reload
-    if (activeTab.url && /^https?:\/\//i.test(activeTab.url)) {
+    if (!injectIfMissing) return null;
+    try {
       await chrome.scripting.executeScript({
         target: { tabId: activeTab.id },
         files: ["src/content/loader.js"]
       });
-      await new Promise((r) => setTimeout(r, 150));
-      return chrome.tabs.sendMessage(activeTab.id, message);
+      await new Promise((r) => setTimeout(r, 170));
+      return await chrome.tabs.sendMessage(activeTab.id, message);
+    } catch {
+      return null;
     }
-    return null;
   }
 }
 
 async function refreshTabState() {
-  try {
-    const res = await sendToActiveTab({ type: "GET_TAB_STATE" });
-    if (!res?.ok) return;
-    $("toggle-comic").checked = Boolean(res.comicEnabled);
-    const st = res.comicStats || { total: 0, translated: 0, loading: 0 };
-    if (!res.comicEnabled) {
-      $("comic-progress").textContent = "Bật để dịch toàn chương ngay lập tức (⚡ SSE Streaming)";
-    } else if (st.total > 0 && st.translated >= st.total && st.loading === 0) {
-      $("comic-progress").textContent = `✓ Đã dịch xong ${st.translated}/${st.total} ảnh`;
-    } else if (st.loading > 0) {
-      $("comic-progress").textContent = `Đang dịch: ${st.translated}/${st.total} ảnh • ⚡ Streaming`;
-    } else {
-      $("comic-progress").textContent = `Đã dịch ${st.translated}/${st.total} ảnh`;
-    }
-    $("web-status").textContent = res.webEnabled
-      ? "Đang dịch trang web theo vùng nhìn…"
-      : "Sẵn sàng dịch toàn trang hoặc tiểu thuyết";
-  } catch {
-    // Non-injectable page (chrome://, Web Store, etc.)
-    $("comic-progress").textContent = "Trang này không hỗ trợ chèn script — mở web truyện để dùng";
+  if (!activeTab?.url || !isInjectableUrl(activeTab.url)) {
+    $("toggle-comic").checked = false;
+    $("btn-comic-retry-failed").hidden = true;
+    $("comic-progress").textContent = "Mở trang truyện (hoặc chọn 16 nền tảng) để bắt đầu dịch";
+    $("tts-status").textContent = "Đọc 1.0x–3.0x · Khung vàng + Camera lia mượt 60fps";
+    $("btn-tts-quick").classList.remove("active");
+    $("btn-tts-quick").textContent = "🔊 Nghe";
+    return;
+  }
+
+  // Passive check: NEVER injects script onto untouched web pages!
+  const res = await sendToActiveTab({ type: "GET_TAB_STATE" }, { injectIfMissing: false });
+  if (!res?.ok) {
+    $("toggle-comic").checked = false;
+    $("btn-comic-retry-failed").hidden = true;
+    $("comic-progress").textContent = "Ngủ 100% (Zero-Footprint) · bấm bật để dịch từ trên xuống dưới";
+    $("tts-status").textContent = "Đọc 1.0x–3.0x · Khung vàng + Camera lia mượt 60fps";
+    $("btn-tts-quick").classList.remove("active");
+    $("btn-tts-quick").textContent = "🔊 Nghe";
+    return;
+  }
+
+  $("toggle-comic").checked = Boolean(res.comicEnabled);
+  const st = res.comicStats || { total: 0, completed: 0, translated: 0, loading: 0, failed: 0 };
+  const completed = st.completed ?? st.translated ?? 0;
+  const failed = st.failed ?? st.errors ?? 0;
+
+  const retryFailedBtn = $("btn-comic-retry-failed");
+  if (res.comicEnabled && failed > 0) {
+    retryFailedBtn.hidden = false;
+    retryFailedBtn.textContent = `↻ Dịch nốt ${failed} ảnh lỗi`;
+  } else {
+    retryFailedBtn.hidden = true;
+  }
+
+  if (!res.comicEnabled) {
+    $("comic-progress").textContent = "Ngủ 100% (Zero-Footprint) · bấm bật để dịch từ trên xuống dưới";
+  } else if (st.total > 0 && completed >= st.total && st.loading === 0 && failed === 0) {
+    $("comic-progress").textContent = `✓ Đã dịch xong ${completed}/${st.total} ảnh`;
+  } else if (st.loading > 0) {
+    $("comic-progress").textContent = `Đã dịch ${completed}/${st.total} ảnh • ⚡ Tuần tự Stream`;
+  } else {
+    $("comic-progress").textContent =
+      failed > 0
+        ? `Đã dịch ${completed}/${st.total} ảnh (${failed} lỗi)`
+        : `Đã dịch ${completed}/${st.total} ảnh`;
+  }
+
+  const ttsBtn = $("btn-tts-quick");
+  if (res.ttsState?.playing) {
+    ttsBtn.classList.add("active");
+    ttsBtn.textContent = res.ttsState.paused
+      ? `▶ Tiếp (${res.ttsState.rate}x)`
+      : `⏸ Đọc (${res.ttsState.rate}x)`;
+    $("tts-status").textContent = `Đang đọc câu ${Math.max(1, res.ttsState.index + 1)}/${res.ttsState.total} · ${res.ttsState.rate}x`;
+  } else {
+    ttsBtn.classList.remove("active");
+    ttsBtn.textContent = "🔊 Nghe";
+    $("tts-status").textContent = "Đọc 1.0x–3.0x · Khung vàng + Camera lia mượt 60fps";
   }
 }
 
@@ -171,15 +237,22 @@ function updateStatusHeader(keyPoolStatus = []) {
   const model = getEffectiveModel(settings);
   const banner = $("key-banner");
   const dot = $("status-dot");
+  const statusText = $("status-text");
 
   if (count === 0) {
     banner.hidden = false;
     dot.classList.remove("ok");
-    $("status-text").textContent = "Chưa có Gemini API Key · nhấn Cài đặt để thêm";
+    statusText.textContent = "";
+    const link = document.createElement("a");
+    link.href = AI_STUDIO_API_KEYS_URL;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = AI_STUDIO_LINK_LABEL;
+    statusText.appendChild(link);
   } else {
     banner.hidden = true;
     dot.classList.add("ok");
-    $("status-text").textContent = `${avail}/${count} Key sẵn sàng · ${model}`;
+    statusText.textContent = `${avail}/${count} Key sẵn sàng · ${model}`;
   }
 }
 
@@ -187,9 +260,12 @@ function syncSegmentButtons() {
   document.querySelectorAll("#overlay-mode-row .seg").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === (settings.overlayMode || "auto"));
   });
-  document.querySelectorAll("#web-mode-row .seg").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.webmode === (settings.webDisplayMode || "bilingual"));
-  });
+}
+
+function syncQuickGuideVisibility() {
+  const show = settings.showQuickGuide !== false;
+  $("quick-guide-body").hidden = !show;
+  $("btn-toggle-guide").textContent = show ? "Ẩn" : "Hiện";
 }
 
 async function init() {
@@ -211,29 +287,38 @@ async function init() {
     (p) => p.id
   );
   populateSelect(
-    $("sel-web-style"),
-    WEB_STYLE_PRESETS,
-    settings.webStyle,
-    (p) => p.label,
-    (p) => p.id
+    $("sel-tts-mode"),
+    TTS_AUDIO_MODES,
+    settings.ttsAudioMode || "vi",
+    (m) => m.label,
+    (m) => m.id
   );
   syncSegmentButtons();
+  syncQuickGuideVisibility();
   renderPlatforms("");
 
-  const seriesId = deriveSeriesId(activeTab?.url || "https://default.local/");
+  const seriesId = isInjectableUrl(activeTab?.url)
+    ? deriveSeriesId(activeTab.url)
+    : "default/series";
   loadSeriesProfileUI(seriesId);
 
   await refreshTabState();
   pollTimer = setInterval(refreshTabState, 1200);
   window.addEventListener("unload", () => clearInterval(pollTimer));
 
-  // Bind UI events
   $("btn-options").addEventListener("click", () => chrome.runtime.openOptionsPage());
   $("btn-add-key").addEventListener("click", () => chrome.runtime.openOptionsPage());
   $("btn-theme").addEventListener("click", async () => {
     const next = settings.theme === "dark" ? "light" : "dark";
     applyTheme(next);
     await savePartial({ theme: next });
+  });
+
+  $("btn-toggle-guide").addEventListener("click", async () => {
+    const next = !(settings.showQuickGuide !== false);
+    settings.showQuickGuide = next;
+    syncQuickGuideVisibility();
+    await savePartial({ showQuickGuide: next });
   });
 
   document.querySelectorAll(".tab").forEach((tabBtn) => {
@@ -247,13 +332,16 @@ async function init() {
 
   $("toggle-comic").addEventListener("change", async (e) => {
     const enable = e.target.checked;
-    const r = await sendToActiveTab({ type: "COMIC_TOGGLE", enable });
-    if (!r?.ok) {
+    const r = await sendToActiveTab(
+      { type: "COMIC_TOGGLE", enable },
+      { injectIfMissing: enable }
+    );
+    if (!r?.ok && enable) {
       e.target.checked = false;
-      showToast("Không thể chạy trên trang hệ thống Chrome");
+      showToast("Hãy mở trang web truyện (chọn ở tab Nền tảng) trước");
       return;
     }
-    showToast(enable ? "Đã bật Dịch Ảnh Truyện" : "Đã tắt Dịch Ảnh Truyện");
+    showToast(enable ? "Đã bật Dịch Ảnh Truyện tuần tự ⚡" : "Đã tắt sạch Dịch Ảnh Truyện");
     refreshTabState();
   });
 
@@ -262,42 +350,38 @@ async function init() {
       const mode = btn.dataset.mode;
       await savePartial({ overlayMode: mode });
       syncSegmentButtons();
-      await sendToActiveTab({ type: "COMIC_SET_OVERLAY_MODE", mode });
+      await sendToActiveTab({ type: "COMIC_SET_OVERLAY_MODE", mode }, { injectIfMissing: false });
     });
   });
 
   $("btn-comic-retry").addEventListener("click", async () => {
-    const r = await sendToActiveTab({ type: "COMIC_RETRY_CURRENT" });
-    showToast(r?.ok ? "Đang dịch lại ảnh hiện tại…" : "Hãy bật Comic Mode và dừng ở ảnh truyện");
+    const r = await sendToActiveTab({ type: "COMIC_RETRY_CURRENT" }, { injectIfMissing: false });
+    showToast(r?.ok ? "Đang dịch lại ảnh hiện tại…" : "Hãy bật Dịch Ảnh Truyện trước");
+  });
+
+  $("btn-comic-retry-failed").addEventListener("click", async () => {
+    const r = await sendToActiveTab({ type: "COMIC_RETRY_FAILED" }, { injectIfMissing: false });
+    showToast(r?.count > 0 ? `Đang dịch bù ${r.count} ảnh lỗi…` : "Không còn ảnh lỗi");
+    refreshTabState();
   });
 
   $("btn-comic-clear").addEventListener("click", async () => {
-    await sendToActiveTab({ type: "COMIC_CLEAR_OVERLAYS" });
+    await sendToActiveTab({ type: "COMIC_CLEAR_OVERLAYS" }, { injectIfMissing: false });
     $("toggle-comic").checked = false;
     refreshTabState();
   });
 
-  document.querySelectorAll("#web-mode-row .seg").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const mode = btn.dataset.webmode;
-      await savePartial({ webDisplayMode: mode });
-      syncSegmentButtons();
-      await sendToActiveTab({ type: "WEB_SET_DISPLAY_MODE", displayMode: mode });
-    });
-  });
-
-  $("btn-web-translate").addEventListener("click", async () => {
-    const r = await sendToActiveTab({
-      type: "WEB_TRANSLATE_START",
-      displayMode: settings.webDisplayMode
-    });
-    showToast(r?.ok ? "Đang dịch trang web…" : "Không thể dịch trang này");
+  $("sel-tts-mode").addEventListener("change", (e) => savePartial({ ttsAudioMode: e.target.value }));
+  $("btn-tts-quick").addEventListener("click", async () => {
+    const r = await sendToActiveTab({ type: "TTS_TOGGLE" }, { injectIfMissing: false });
+    if (!r?.ok) {
+      showToast("Hãy bật Dịch Ảnh Truyện trên trang này trước");
+      return;
+    }
     refreshTabState();
   });
-
-  $("btn-web-restore").addEventListener("click", async () => {
-    await sendToActiveTab({ type: "WEB_TRANSLATE_RESTORE" });
-    showToast("Đã khôi phục trang gốc");
+  $("btn-tts-stop").addEventListener("click", async () => {
+    await sendToActiveTab({ type: "TTS_STOP" }, { injectIfMissing: false });
     refreshTabState();
   });
 
@@ -305,7 +389,6 @@ async function init() {
   $("sel-source").addEventListener("change", (e) => savePartial({ sourceLang: e.target.value }));
   $("sel-target").addEventListener("change", (e) => savePartial({ targetLang: e.target.value }));
   $("sel-comic-style").addEventListener("change", (e) => savePartial({ comicStyle: e.target.value }));
-  $("sel-web-style").addEventListener("change", (e) => savePartial({ webStyle: e.target.value }));
 
   $("platform-search").addEventListener("input", (e) => renderPlatforms(e.target.value));
   $("btn-add-char").addEventListener("click", () => appendCharRow("", ""));

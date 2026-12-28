@@ -1,29 +1,63 @@
-import { matchesDomainRule, deriveSeriesId } from "../shared/hash.js";
+import { deriveSeriesId } from "../shared/hash.js";
 import { sendMessageSafe, CONTEXT_INVALIDATED_MESSAGE } from "../shared/runtime-bridge.js";
+import { BilingualGoogleTtsController } from "../shared/tts-engine.js";
 import { ComicVisionEngine } from "./comic-engine.js";
-import { UniversalDomEngine } from "./dom-engine.js";
 import { FloatingComicDock } from "./floating-dock.js";
-import { QuickTools } from "./quick-tools.js";
 
+/**
+ * Pure Comic-Only Content Controller (100% Zero-Footprint until explicitly activated!):
+ * - Dedicated strictly to comic image translation and bilingual audio narration.
+ * - Creates ZERO DOM elements and attaches ZERO page listeners until the user
+ *   actively turns ON "Dịch Ảnh Truyện" on this tab.
+ * - Turning Comic Mode OFF removes 100% of DOM nodes, Shadow DOMs, timers, and listeners.
+ */
 if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
   globalThis.__WIPE_GEMINI_INITIALIZED__ = true;
 
   let cachedSettings = null;
+  let latestPoolMetrics = null;
   let lastUrl = location.href;
   let comicEnabled = false;
   let altPeekTimer = null;
+  let spaTimer = null;
+  let spaPollInterval = null;
+  let listenersAttached = false;
+  let origPushState = null;
+  let origReplaceState = null;
 
   async function getSettings(force = false) {
     if (!force && cachedSettings) return cachedSettings;
     const res = await sendMessageSafe({ type: "GET_SETTINGS" }, { retries: 3, timeoutMs: 12000 });
     if (res?.ok && res.settings) {
       cachedSettings = res.settings;
+      if (res.poolMetrics) latestPoolMetrics = res.poolMetrics;
     }
     return cachedSettings || {};
   }
 
-  const quickTools = new QuickTools(() => getSettings());
-  const domEngine = new UniversalDomEngine(() => getSettings());
+  const tts = new BilingualGoogleTtsController({
+    rate: 1.25,
+    lang: "vi",
+    audioMode: "vi",
+    onStateChange: (ttsState) => {
+      dock.update({ ttsState });
+    }
+  });
+
+  function startAudioReading() {
+    if (!comicEnabled) return;
+    const playlist = comicEngine.buildTtsPlaylist((idx) => tts.jumpTo(idx));
+    if (playlist.length === 0) {
+      dock.showToast("Chưa có bóng thoại đã dịch để đọc — đợi ô đầu tiên xong nhé!");
+      return;
+    }
+    tts.setPlaylist(playlist, 0);
+  }
+
+  function stopAudioReading() {
+    tts.stop();
+    comicEngine.clearTtsHighlight();
+  }
 
   const dock = new FloatingComicDock({
     onToggleComic: () => toggleComicMode(),
@@ -33,15 +67,74 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
     },
     onOverlayModeChange: async (mode) => {
       await comicEngine.setOverlayMode(mode);
-      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { overlayMode: mode } });
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { overlayMode: mode } }).catch(() => {});
     },
     onRetryCurrent: async () => {
       const ok = await comicEngine.retranslateCurrentVisible();
-      quickTools.showToast(ok ? "Đang dịch lại tấm ảnh hiện tại…" : "Không thấy ảnh truyện trong màn hình");
+      dock.showToast(ok ? "Đang dịch lại tấm ảnh hiện tại…" : "Không thấy ảnh truyện trong màn hình");
+    },
+    onResumeUntranslated: async () => {
+      const res = await comicEngine.resumeUntranslatedImages();
+      dock.showToast(
+        res.queuedCount > 0
+          ? `▶ Đang dịch tiếp ${res.queuedCount} ảnh chưa xong (giữ nguyên ${res.skippedDoneCount} ảnh đã xong)…`
+          : `Tất cả ${res.skippedDoneCount} ảnh đã dịch xong ✓`
+      );
+    },
+    onScanVisibleScreen: async () => {
+      const res = await comicEngine.scanVisibleScreen();
+      const total = res.scannedVisibleCount + res.queuedFollowupCount;
+      dock.showToast(
+        total > 0
+          ? `📸 Đang quét nét cao ${res.scannedVisibleCount} ảnh trên màn hình (+${res.queuedFollowupCount} ảnh nối tiếp)…`
+          : "Các ảnh đang xem đều đã dịch xong ✓"
+      );
     },
     onRetryFailed: () => {
       const count = comicEngine.retryFailedImages({ slowSweep: false });
-      quickTools.showToast(count > 0 ? `Đang dịch tiếp ${count} ảnh lỗi…` : "Không còn ảnh lỗi nào");
+      dock.showToast(
+        count > 0
+          ? `Chỉ dịch lại ${count} ảnh lỗi (giữ nguyên ảnh đã xong)…`
+          : "Không còn ảnh lỗi nào"
+      );
+    },
+    onJumpToErrorImage: (imgId) => {
+      const ok = comicEngine.jumpToImage(imgId);
+      if (!ok) dock.showToast("Không tìm thấy vị trí ảnh lỗi trên trang");
+    },
+    onRetrySingleImage: (imgId) => {
+      const ok = comicEngine.retrySingleImage(imgId);
+      dock.showToast(ok ? "Đang dịch lại đúng ảnh bị lỗi…" : "Không thể dịch lại ảnh này");
+    },
+    onTtsToggle: () => {
+      if (tts.state.playing) tts.togglePlayPause();
+      else startAudioReading();
+    },
+    onTtsStop: () => stopAudioReading(),
+    onTtsPrev: () => tts.prev(),
+    onTtsNext: () => tts.next(),
+    onTtsRateChange: async (rate) => {
+      tts.setRate(rate);
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { ttsRate: tts.state.rate } }).catch(() => {});
+    },
+    onTtsAudioModeChange: async (mode) => {
+      tts.setAudioMode(mode);
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { ttsAudioMode: mode } }).catch(() => {});
+    },
+    onReadingDirectionChange: async (dir) => {
+      comicEngine.setReadingDirection(dir);
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { ttsReadingDirection: dir } }).catch(() => {});
+      if (tts.state.playing) {
+        const updated = comicEngine.buildTtsPlaylist((idx) => tts.jumpTo(idx));
+        tts.updatePlaylistKeepPosition(updated);
+      }
+      dock.showToast(
+        dir === "ltr" ? "Hướng đọc Audio: Trái → Phải (T→P)" : dir === "rtl" ? "Hướng đọc Audio: Phải → Trái (P→T)" : "Hướng đọc Audio: Tự động"
+      );
+    },
+    onCameraAutoFollowChange: async (enabled) => {
+      comicEngine.setCameraAutoFollow(enabled);
+      await sendMessageSafe({ type: "SAVE_SETTINGS", partial: { ttsAutoFollowCamera: enabled } }).catch(() => {});
     },
     onLoadSeriesContext: async () => {
       const settings = await getSettings(true);
@@ -58,7 +151,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
         profile
       });
       if (res?.ok && res.settings) cachedSettings = res.settings;
-      quickTools.showToast("Đã lưu hồ sơ xưng hô bộ truyện ✓");
+      dock.showToast("Đã lưu hồ sơ xưng hô bộ truyện ✓");
     },
     onDockPrefs: async (partial) => {
       await sendMessageSafe({ type: "SAVE_SETTINGS", partial }).catch(() => {});
@@ -72,61 +165,37 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
       dock.update({ comicEnabled, stats });
       if (stats.contextInvalidated && !warnedInvalidated) {
         warnedInvalidated = true;
-        quickTools.showToast(CONTEXT_INVALIDATED_MESSAGE, 5000);
+        dock.showToast(CONTEXT_INVALIDATED_MESSAGE, 5000);
+      }
+    },
+    {
+      onPlaylistChanged: () => {
+        if (tts.state.playing) {
+          const updated = comicEngine.buildTtsPlaylist((idx) => tts.jumpTo(idx));
+          tts.updatePlaylistKeepPosition(updated);
+        }
       }
     }
   );
 
-  async function toggleComicMode(forceState = null) {
-    const next = typeof forceState === "boolean" ? forceState : !comicEnabled;
-    comicEnabled = next;
-    if (comicEnabled) {
-      const s = await getSettings(true);
-      await dock.mount(s);
-      await comicEngine.start();
-      quickTools.showToast("Đã bật Dịch Truyện — ⚡ Streaming toàn chương");
-    } else {
-      comicEngine.stop({ removeOverlays: true });
-      quickTools.showToast("Đã tắt lớp dịch ảnh truyện");
-    }
-    dock.update({ comicEnabled, stats: comicEngine.stats });
-  }
-
-  // Listen to storage changes so Options updates take effect live
-  chrome.storage.onChanged.addListener(async (changes, area) => {
-    if (area !== "local" || !changes.wipe_gemini_settings_v1) return;
-    cachedSettings = null;
-    const s = await getSettings(true);
-    domEngine.refreshStyles(s);
-    if (comicEnabled) {
-      dock.update({ overlayMode: s.overlayMode });
-      comicEngine.rerenderAll();
-    }
-  });
-
-  // Global keyboard shortcuts: Alt+C toggle comic, Hold Alt peek original, Alt+Q input translate
-  document.addEventListener("keydown", (e) => {
+  // Comic-only keyboard & SPA handlers (ONLY attached while comicEnabled === true!)
+  const onKeyDown = (e) => {
+    if (!comicEnabled) return;
     if (e.altKey && (e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      toggleComicMode();
+      toggleComicMode(false);
       return;
     }
-    if (e.altKey && (e.key === "q" || e.key === "Q") && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      quickTools.translateActiveInput();
-      return;
-    }
-    if (e.key === "Alt" && comicEnabled && !e.repeat) {
-      // Short grace period so Alt+C / Alt+Q combos don't flash overlay
+    if (e.key === "Alt" && !e.repeat) {
       clearTimeout(altPeekTimer);
       altPeekTimer = setTimeout(() => {
         comicEngine.setPeeking(true);
         dock.update({ peeking: true });
       }, 140);
     }
-  });
+  };
 
-  document.addEventListener("keyup", (e) => {
+  const onKeyUp = (e) => {
     if (e.key === "Alt") {
       clearTimeout(altPeekTimer);
       if (comicEnabled) {
@@ -134,31 +203,129 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
         dock.update({ peeking: false });
       }
     }
-  });
+  };
 
-  window.addEventListener("blur", () => {
+  const onWindowBlur = () => {
     clearTimeout(altPeekTimer);
     if (comicEnabled) {
       comicEngine.setPeeking(false);
       dock.update({ peeking: false });
     }
-  });
+  };
 
-  // SPA navigation detector (MangaDex, Webtoons, X, Reddit...)
-  setInterval(() => {
-    if (location.href !== lastUrl) {
-      lastUrl = location.href;
+  const handleSpaUrlChange = () => {
+    if (!comicEnabled || location.href === lastUrl) return;
+    lastUrl = location.href;
+    stopAudioReading();
+    clearTimeout(spaTimer);
+    spaTimer = setTimeout(() => {
       if (comicEnabled) {
         comicEngine.resetForSpaNavigation();
       }
-      if (domEngine.enabled) {
-        domEngine.restore();
-        domEngine.start();
-      }
-    }
-  }, 800);
+    }, 450);
+  };
 
-  // Runtime messages from Popup / Service Worker / Context Menus
+  function attachComicListeners() {
+    if (listenersAttached) return;
+    listenersAttached = true;
+    lastUrl = location.href;
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("popstate", handleSpaUrlChange);
+    window.addEventListener("hashchange", handleSpaUrlChange);
+    try {
+      origPushState = history.pushState;
+      origReplaceState = history.replaceState;
+      history.pushState = function (...args) {
+        const ret = origPushState.apply(this, args);
+        handleSpaUrlChange();
+        return ret;
+      };
+      history.replaceState = function (...args) {
+        const ret = origReplaceState.apply(this, args);
+        handleSpaUrlChange();
+        return ret;
+      };
+    } catch {
+      // fallback interval still handles URL change
+    }
+    spaPollInterval = setInterval(handleSpaUrlChange, 700);
+  }
+
+  function detachComicListeners() {
+    if (!listenersAttached) return;
+    listenersAttached = false;
+    clearTimeout(altPeekTimer);
+    clearTimeout(spaTimer);
+    clearInterval(spaPollInterval);
+    spaPollInterval = null;
+    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onWindowBlur);
+    window.removeEventListener("popstate", handleSpaUrlChange);
+    window.removeEventListener("hashchange", handleSpaUrlChange);
+    try {
+      if (origPushState) history.pushState = origPushState;
+      if (origReplaceState) history.replaceState = origReplaceState;
+      origPushState = null;
+      origReplaceState = null;
+    } catch {
+      // ignore
+    }
+  }
+
+  async function toggleComicMode(forceState = null) {
+    const next = typeof forceState === "boolean" ? forceState : !comicEnabled;
+    comicEnabled = next;
+    if (comicEnabled) {
+      const s = await getSettings(true);
+      tts.setRate(s.ttsRate ?? 1.25);
+      tts.setLang(s.targetLang || "vi");
+      tts.setAudioMode(s.ttsAudioMode || "vi");
+      tts.setCodeSwitch(s.ttsCodeSwitch !== false);
+      attachComicListeners();
+      await dock.mount(s);
+      await comicEngine.start();
+      if (latestPoolMetrics) comicEngine.setPoolMetrics(latestPoolMetrics);
+      dock.update({
+        comicEnabled: true,
+        stats: comicEngine.stats,
+        ttsState: tts.state,
+        autoFollow: s.ttsAutoFollowCamera !== false,
+        readingDirection: s.ttsReadingDirection || "auto"
+      });
+      dock.showToast("Đã bật Dịch Truyện đa Key song song ⚡");
+    } else {
+      stopAudioReading();
+      comicEngine.stop({ removeOverlays: true });
+      detachComicListeners();
+      dock.destroy();
+    }
+  }
+
+  // Live settings sync (lightweight storage listener, zero DOM impact when comicEnabled === false)
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (area !== "local" || !changes.wipe_gemini_settings_v1) return;
+    cachedSettings = null;
+    if (!comicEnabled) return;
+    const s = await getSettings(true);
+    tts.setRate(s.ttsRate ?? 1.25);
+    tts.setLang(s.targetLang || "vi");
+    tts.setAudioMode(s.ttsAudioMode || "vi");
+    tts.setCodeSwitch(s.ttsCodeSwitch !== false);
+    comicEngine.setCameraAutoFollow(s.ttsAutoFollowCamera !== false);
+    comicEngine.setReadingDirection(s.ttsReadingDirection || "auto");
+    if (latestPoolMetrics) comicEngine.setPoolMetrics(latestPoolMetrics);
+    dock.update({
+      overlayMode: s.overlayMode,
+      autoFollow: s.ttsAutoFollowCamera !== false,
+      readingDirection: s.ttsReadingDirection || "auto"
+    });
+    comicEngine.rerenderAll();
+  });
+
+  // Messages from Popup & Context Menu
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg?.type) return false;
     (async () => {
@@ -169,7 +336,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
               ok: true,
               comicEnabled,
               comicStats: comicEngine.stats,
-              webEnabled: domEngine.enabled,
+              ttsState: tts.state,
               seriesId: deriveSeriesId(location.href),
               url: location.href
             };
@@ -189,36 +356,33 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
             return { ok };
           }
 
+          case "COMIC_RETRY_FAILED": {
+            const count = comicEngine.retryFailedImages({ slowSweep: false });
+            return { ok: true, count };
+          }
+
           case "COMIC_CLEAR_OVERLAYS":
             await toggleComicMode(false);
             return { ok: true };
 
-          case "WEB_TRANSLATE_START":
-            await domEngine.start(msg.displayMode || null);
-            quickTools.showToast("Đang dịch trang web (lướt tới đâu dịch tới đó)");
-            return { ok: true, webEnabled: true };
+          case "TTS_TOGGLE":
+            if (!comicEnabled) return { ok: false, error: "Hãy bật Dịch Ảnh Truyện trước" };
+            if (tts.state.playing) tts.togglePlayPause();
+            else startAudioReading();
+            return { ok: true, ttsState: tts.state };
 
-          case "WEB_TRANSLATE_RESTORE":
-            domEngine.restore();
-            quickTools.showToast("Đã khôi phục trang web gốc");
-            return { ok: true, webEnabled: false };
-
-          case "WEB_SET_DISPLAY_MODE":
-            domEngine.setDisplayMode(msg.displayMode);
-            return { ok: true };
+          case "TTS_STOP":
+            stopAudioReading();
+            return { ok: true, ttsState: tts.state };
 
           case "CONTEXT_TRANSLATE_IMAGE": {
             const s = await getSettings(true);
             await dock.mount(s);
-            quickTools.showToast("Đang dịch tấm ảnh bằng Gemini…");
+            dock.showToast("Đang dịch tấm ảnh bằng Gemini…");
             const found = await comicEngine.translateSpecificImageUrl(msg.srcUrl);
-            if (!found) quickTools.showToast("Không tìm thấy thẻ ảnh để chèn overlay");
+            if (!found) dock.showToast("Không tìm thấy thẻ ảnh để chèn overlay");
             return { ok: found };
           }
-
-          case "CONTEXT_TRANSLATE_SELECTION":
-            quickTools.openSelectionCard(msg.text, window.innerWidth / 2 - 170, window.innerHeight / 3);
-            return { ok: true };
 
           default:
             return { ok: false, error: `Unknown tab message: ${msg.type}` };
@@ -229,20 +393,4 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
     })().then(sendResponse);
     return true;
   });
-
-  // Boot sequence respecting blacklist / whitelist
-  (async () => {
-    const settings = await getSettings(true);
-    const host = location.hostname;
-    if (matchesDomainRule(host, settings.blacklist)) return;
-
-    quickTools.mount();
-
-    if (matchesDomainRule(host, settings.whitelistComic)) {
-      await toggleComicMode(true);
-    }
-    if (matchesDomainRule(host, settings.whitelistWeb)) {
-      await domEngine.start(settings.webDisplayMode || "bilingual");
-    }
-  })();
 }

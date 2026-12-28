@@ -226,7 +226,7 @@ export function createRuntimeBridge(options = {}) {
     }
   }
 
-  function openSingleShotStreamPort(payload, { onBubble, signal, timeoutMs = 45000, onPortCreated } = {}) {
+  function openSingleShotStreamPort(payload, { onBubble, onStatus, signal, timeoutMs = 45000, onPortCreated } = {}) {
     return new Promise((resolve, reject) => {
       if (contextInvalidated) return reject(makeContextInvalidatedError());
       if (signal?.aborted) {
@@ -294,10 +294,18 @@ export function createRuntimeBridge(options = {}) {
 
       port.onMessage.addListener((msg) => {
         if (settled) return;
-        if (msg?.type === "BUBBLE" && msg.bubble) {
-          onBubble?.(msg.bubble);
+        if (msg?.type === "BUBBLE_ITEM" && msg.item) {
+          onBubble?.(msg.item, msg.imgId);
+        } else if (msg?.type === "BUBBLE" && msg.bubble) {
+          onBubble?.(msg.bubble, msg.imgId);
+        } else if (msg?.type === "STATUS" && msg.text) {
+          onStatus?.(msg.text);
         } else if (msg?.type === "DONE") {
-          finish(resolve, { blocks: msg.blocks || [], model: msg.model || null });
+          finish(resolve, {
+            blocks: msg.blocks || [],
+            safetyBlocked: Boolean(msg.safetyBlocked),
+            model: msg.model || null
+          });
         } else if (msg?.type === "ERROR") {
           const err = new Error(msg.error || "Lỗi stream Gemini Vision");
           err.status = msg.status || 0;
@@ -358,6 +366,7 @@ export function createRuntimeBridge(options = {}) {
         try {
           return await openSingleShotStreamPort(payload, {
             onBubble,
+            onStatus,
             onPortCreated,
             signal,
             timeoutMs
@@ -401,9 +410,14 @@ export function createRuntimeBridge(options = {}) {
         }
         const blocks = res.blocks || [];
         for (const b of blocks) {
-          onBubble?.(b);
+          onBubble?.(b, payload.imgId);
         }
-        return { blocks, model: res.model || null, usedFallback: true };
+        return {
+          blocks,
+          safetyBlocked: Boolean(res.safetyBlocked),
+          model: res.model || null,
+          usedFallback: true
+        };
       }
 
       throw lastErr || new Error("Không thể dịch tấm ảnh.");

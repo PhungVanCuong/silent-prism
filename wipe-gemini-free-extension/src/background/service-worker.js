@@ -1,13 +1,11 @@
 import { DEFAULT_MODEL, getEffectiveModel, stripModelPrefix } from "../shared/constants.js";
-import { buildComicCacheKey, buildTextCacheKey } from "../shared/hash.js";
-import { GeminiKeyPool, computeAdaptiveConcurrency } from "../shared/key-pool.js";
+import { buildComicCacheKey } from "../shared/hash.js";
+import { ApiKeyPoolManager } from "../shared/apiKeyPool.js";
 import { PriorityConcurrencyQueue } from "../shared/queue.js";
+import { buildGoogleTtsUrl } from "../shared/tts-engine.js";
 import {
   streamComicImageWithPool,
   translateComicImageWithPool,
-  translateTextBatchWithPool,
-  translateSingleTextWithPool,
-  explainTextWithPool,
   testGeminiApiKey,
   fetchAvailableModels
 } from "../shared/gemini-client.js";
@@ -18,25 +16,26 @@ import {
   deleteSeriesProfile,
   getComicCache,
   setComicCache,
-  getTextCache,
-  setTextCache,
   getCacheStats,
   clearAllCache
 } from "../shared/storage.js";
 
-const keyPool = new GeminiKeyPool();
 const apiQueue = new PriorityConcurrencyQueue({
-  concurrency: 2,
-  staggerMs: 250,
+  concurrency: 3,
+  staggerMs: 90,
   jobTimeoutMs: 45000
+});
+const keyPool = new ApiKeyPoolManager([], {
+  perKeyConcurrency: 2,
+  onPoolRecovered: () => {
+    syncDynamicConcurrency();
+    apiQueue.pumpQueue();
+  }
 });
 const activeAbortMap = new Map(); // requestId -> taskId
 
 let settingsPromise = null;
 let dnrRuleCounter = 9001;
-let targetConcurrency = 2;
-let throttleUntil = 0;
-let consecutiveSuccesses = 0;
 
 // Service Worker active-job keep-alive guard (runs ONLY while activeJobs > 0)
 let activeJobs = 0;
@@ -71,8 +70,7 @@ function endActiveJob() {
 }
 
 /**
- * Zero-crash guard for Port messaging: checks disconnect flag and catches any
- * closed-port exception so Service Worker NEVER crashes with an uncaught error.
+ * Zero-crash guard for Port messaging: NEVER throws uncaught exceptions if a tab closes.
  */
 function safePostMessage(port, state, payload) {
   if (!port || state.isDisconnected) return false;
@@ -85,26 +83,9 @@ function safePostMessage(port, state, payload) {
   }
 }
 
-function applyQueueConcurrency() {
-  const now = Date.now();
-  if (now < throttleUntil) {
-    apiQueue.setConcurrency(Math.max(1, targetConcurrency - 1));
-  } else {
-    apiQueue.setConcurrency(targetConcurrency);
-  }
-}
-
-function noteRateLimitHit() {
-  consecutiveSuccesses = 0;
-  throttleUntil = Date.now() + 18000;
-  apiQueue.setConcurrency(Math.max(1, apiQueue.concurrency - 1));
-}
-
-function noteRequestSuccess() {
-  consecutiveSuccesses++;
-  if (Date.now() >= throttleUntil && consecutiveSuccesses >= 3 && apiQueue.concurrency < targetConcurrency) {
-    apiQueue.setConcurrency(Math.min(targetConcurrency, apiQueue.concurrency + 1));
-  }
+function syncDynamicConcurrency() {
+  const next = keyPool.getTotalConcurrency();
+  apiQueue.setConcurrency(next);
 }
 
 async function ensureSettingsLoaded() {
@@ -119,9 +100,9 @@ async function ensureSettingsLoaded() {
 
 function syncRuntimeFromSettings(settings) {
   const keys = (settings.apiKeys || []).filter(Boolean);
+  keyPool.setPerKeyConcurrency(settings.perKeyConcurrency ?? 2);
   keyPool.setKeys(keys);
-  targetConcurrency = computeAdaptiveConcurrency(keys.length, settings.concurrency);
-  applyQueueConcurrency();
+  syncDynamicConcurrency();
 }
 
 async function persistAutoSwitchedModel(newModel, oldModel) {
@@ -141,6 +122,38 @@ function arrayBufferToBase64(buffer) {
     binary += String.fromCharCode.apply(null, chunk);
   }
   return btoa(binary);
+}
+
+/**
+ * Fetches MP3 audio from Google Translate TTS ("Chị Google") inside the Service Worker
+ * (bypassing page CORS cleanly) and returns a playable `data:audio/mpeg;base64,...` URL.
+ */
+async function fetchGoogleTtsDataUrl(text, langCode = "vi") {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) throw new Error("Empty TTS text");
+
+  const url = buildGoogleTtsUrl(clean, langCode);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort("TTS fetch timeout"), 9000);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error(`Google TTS HTTP ${res.status}`);
+    const buffer = await res.arrayBuffer();
+    if (buffer.byteLength < 128) throw new Error("Empty Google TTS audio response");
+    const base64 = arrayBufferToBase64(buffer);
+    return {
+      ok: true,
+      dataUrl: `data:audio/mpeg;base64,${base64}`,
+      byteLength: buffer.byteLength
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function withTempRefererRule(imageUrl, pageUrl, fn) {
@@ -271,22 +284,12 @@ function registerContextMenus() {
     void chrome.runtime.lastError;
     chrome.contextMenus.create({
       id: "wipe_translate_image",
-      title: "Dịch tấm ảnh này bằng Gemini",
+      title: "Dịch tấm ảnh truyện này bằng Gemini",
       contexts: ["image"]
     });
     chrome.contextMenus.create({
-      id: "wipe_translate_selection",
-      title: "Dịch đoạn văn đã chọn bằng Gemini",
-      contexts: ["selection"]
-    });
-    chrome.contextMenus.create({
-      id: "wipe_translate_page",
-      title: "Dịch toàn bộ trang web bằng Gemini",
-      contexts: ["page"]
-    });
-    chrome.contextMenus.create({
       id: "wipe_toggle_comic",
-      title: "Bật / Tắt chế độ Dịch Truyện Tranh (Alt+C)",
+      title: "Bật / Tắt Dịch Ảnh Truyện (Alt+C)",
       contexts: ["page"]
     });
   });
@@ -300,7 +303,7 @@ async function sendToTabWithInject(tabId, message) {
       target: { tabId },
       files: ["src/content/loader.js"]
     });
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 160));
     return chrome.tabs.sendMessage(tabId, message);
   }
 }
@@ -337,7 +340,6 @@ async function handleTranslateComicSlice(msg) {
   const priority = Number.isFinite(msg.priority) ? msg.priority : 1;
   const taskId = msg.taskId || `comic_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  // Extract & clear base64 from outer message object to free RAM ASAP
   let imageBase64 = msg.base64Data;
   msg.base64Data = null;
 
@@ -356,10 +358,13 @@ async function handleTranslateComicSlice(msg) {
           model: activeModel,
           base64Data: b64,
           mimeType: msg.mimeType || "image/jpeg",
+          width: msg.width ?? null,
+          height: msg.height ?? null,
           sourceLang: msg.sourceLang || settings.sourceLang,
           targetLang: msg.targetLang || settings.targetLang,
           comicStyle: msg.comicStyle || settings.comicStyle,
           includeSfx: msg.includeSfx ?? settings.includeSfx,
+          highRecall: Boolean(msg.highRecall),
           contextText: msg.contextText || "",
           seriesProfile: msg.seriesProfile || null,
           glossary: settings.glossary || [],
@@ -371,10 +376,16 @@ async function handleTranslateComicSlice(msg) {
         });
       }
     });
-    noteRequestSuccess();
-    return { ok: true, blocks, model: activeModel };
+    syncDynamicConcurrency();
+    return {
+      ok: true,
+      blocks,
+      safetyBlocked: Boolean(blocks?.safetyBlocked),
+      model: activeModel,
+      poolMetrics: keyPool.getPoolMetrics()
+    };
   } catch (err) {
-    if (Number(err?.status) === 429) noteRateLimitHit();
+    syncDynamicConcurrency();
     throw err;
   } finally {
     imageBase64 = null;
@@ -383,82 +394,8 @@ async function handleTranslateComicSlice(msg) {
   }
 }
 
-async function handleTranslateTextBatch(msg) {
-  const settings = await ensureSettingsLoaded();
-  let activeModel = msg.model || getEffectiveModel(settings) || DEFAULT_MODEL;
-  const sourceLang = msg.sourceLang || settings.sourceLang;
-  const targetLang = msg.targetLang || settings.targetLang;
-  const webStyle = msg.webStyle || settings.webStyle;
-  const texts = Array.isArray(msg.texts) ? msg.texts : [];
-  if (texts.length === 0) return { ok: true, translations: [] };
-
-  const results = new Array(texts.length).fill(null);
-  const missingIndices = [];
-  const missingTexts = [];
-  const cacheKeys = new Array(texts.length);
-
-  for (let i = 0; i < texts.length; i++) {
-    const text = String(texts[i] || "").trim();
-    if (!text) {
-      results[i] = "";
-      continue;
-    }
-    const ck = buildTextCacheKey({ text, targetLang, webStyle });
-    cacheKeys[i] = ck;
-    if (!msg.bypassCache) {
-      const cached = await getTextCache(ck);
-      if (cached !== null) {
-        results[i] = cached;
-        continue;
-      }
-    }
-    missingIndices.push(i);
-    missingTexts.push(text);
-  }
-
-  if (missingTexts.length > 0) {
-    const taskId = msg.taskId || `text_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    beginActiveJob();
-    try {
-      const translated = await apiQueue.enqueue({
-        id: taskId,
-        priority: Number.isFinite(msg.priority) ? msg.priority : 1,
-        timeoutMs: 40000,
-        run: async (signal) =>
-          translateTextBatchWithPool(keyPool, {
-            model: activeModel,
-            texts: missingTexts,
-            sourceLang,
-            targetLang,
-            webStyle,
-            pageTitle: msg.pageTitle || "",
-            glossary: settings.glossary || [],
-            signal,
-            onModelAutoSwitched: async (newModel, oldModel) => {
-              activeModel = newModel;
-              await persistAutoSwitchedModel(newModel, oldModel);
-            }
-          })
-      });
-
-      for (let j = 0; j < missingIndices.length; j++) {
-        const origIdx = missingIndices[j];
-        const val = translated[j] ?? missingTexts[j];
-        results[origIdx] = val;
-        if (translated[j] && cacheKeys[origIdx]) {
-          await setTextCache(cacheKeys[origIdx], translated[j]);
-        }
-      }
-    } finally {
-      endActiveJob();
-    }
-  }
-
-  return { ok: true, translations: results, model: activeModel, cacheHits: texts.length - missingTexts.length };
-}
-
 // ============================================================================
-// SYNCHRONOUS TOP-LEVEL MV3 EVENT LISTENERS (Never nested in async/callbacks!)
+// SYNCHRONOUS TOP-LEVEL MV3 EVENT LISTENERS
 // ============================================================================
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -487,10 +424,6 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     try {
       if (info.menuItemId === "wipe_translate_image" && info.srcUrl) {
         await sendToTabWithInject(tab.id, { type: "CONTEXT_TRANSLATE_IMAGE", srcUrl: info.srcUrl });
-      } else if (info.menuItemId === "wipe_translate_selection" && info.selectionText) {
-        await sendToTabWithInject(tab.id, { type: "CONTEXT_TRANSLATE_SELECTION", text: info.selectionText });
-      } else if (info.menuItemId === "wipe_translate_page") {
-        await sendToTabWithInject(tab.id, { type: "WEB_TRANSLATE_START" });
       } else if (info.menuItemId === "wipe_toggle_comic") {
         await sendToTabWithInject(tab.id, { type: "COMIC_TOGGLE" });
       }
@@ -502,7 +435,6 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 /**
  * Per-job short-lived SSE Streaming Port listener.
- * Guards every postMessage, cancels fetch immediately on disconnect, frees base64 RAM right away.
  */
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "wipe-comic-stream") return;
@@ -522,20 +454,15 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onMessage.addListener((msg) => {
-    if (msg?.type === "REPRIORITIZE" && currentTaskId) {
-      apiQueue.reprioritize(currentTaskId, msg.priority);
-      return;
-    }
     if (msg?.type !== "STREAM_COMIC_SLICE") return;
 
-    // Detach base64 immediately from message payload so RAM is freed as soon as serialized
     let imageBase64 = msg.base64Data;
     msg.base64Data = null;
 
     (async () => {
       const settings = await ensureSettingsLoaded();
       let activeModel = msg.model || getEffectiveModel(settings) || DEFAULT_MODEL;
-      const priority = Number.isFinite(msg.priority) ? msg.priority : 1;
+      const priority = Number.isFinite(msg.priority) ? msg.priority : 0;
       currentRequestId = msg.requestId || `sreq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       currentTaskId = `stream_${currentRequestId}`;
       activeAbortMap.set(currentRequestId, currentTaskId);
@@ -551,7 +478,6 @@ chrome.runtime.onConnect.addListener((port) => {
               throw Object.assign(new Error("Port disconnected"), { name: "AbortError" });
             }
 
-            // Combine queue abort signal and port disconnect abort signal
             const combined = new AbortController();
             const onQAbort = () => combined.abort(queueSignal.reason || "Queue aborted");
             const onPAbort = () => combined.abort(portAbortController.signal.reason || "Port disconnected");
@@ -560,37 +486,46 @@ chrome.runtime.onConnect.addListener((port) => {
 
             const b64 = imageBase64;
             imageBase64 = null;
+            const imgId = msg.imgId || currentRequestId;
 
-            const prevRateHits = keyPool.getStatus().reduce((s, k) => s + k.rateLimitHits, 0);
             try {
               const streamed = await streamComicImageWithPool(keyPool, {
                 model: activeModel,
                 base64Data: b64,
                 mimeType: msg.mimeType || "image/jpeg",
+                width: msg.width ?? null,
+                height: msg.height ?? null,
                 sourceLang: msg.sourceLang || settings.sourceLang,
                 targetLang: msg.targetLang || settings.targetLang,
                 comicStyle: msg.comicStyle || settings.comicStyle,
                 includeSfx: msg.includeSfx ?? settings.includeSfx,
+                highRecall: Boolean(msg.highRecall),
                 contextText: msg.contextText || "",
                 seriesProfile: msg.seriesProfile || null,
                 glossary: settings.glossary || [],
                 signal: combined.signal,
                 timeoutMs: 45000,
                 chunkIdleTimeoutMs: 18000,
+                onWaitingForKey: ({ keyIndex, waitMs }) => {
+                  const secs = Math.max(1, Math.ceil(waitMs / 1000));
+                  safePostMessage(port, portState, {
+                    type: "STATUS",
+                    imgId,
+                    text: `⏳ Chờ Key #${keyIndex} (${secs}s)...`
+                  });
+                },
                 onModelAutoSwitched: async (newModel, oldModel) => {
                   activeModel = newModel;
                   await persistAutoSwitchedModel(newModel, oldModel);
                 },
                 onBubble: (bubble) => {
-                  safePostMessage(port, portState, { type: "BUBBLE", bubble });
+                  safePostMessage(port, portState, { type: "BUBBLE_ITEM", imgId, item: bubble });
                 }
               });
-              const afterRateHits = keyPool.getStatus().reduce((s, k) => s + k.rateLimitHits, 0);
-              if (afterRateHits > prevRateHits) noteRateLimitHit();
-              else noteRequestSuccess();
+              syncDynamicConcurrency();
               return streamed;
             } catch (err) {
-              if (Number(err?.status) === 429) noteRateLimitHit();
+              syncDynamicConcurrency();
               throw err;
             } finally {
               queueSignal.removeEventListener("abort", onQAbort);
@@ -599,7 +534,14 @@ chrome.runtime.onConnect.addListener((port) => {
           }
         });
 
-        safePostMessage(port, portState, { type: "DONE", ok: true, blocks, model: activeModel });
+        safePostMessage(port, portState, {
+          type: "DONE",
+          ok: true,
+          imgId: msg.imgId || currentRequestId,
+          blocks,
+          safetyBlocked: Boolean(blocks?.safetyBlocked),
+          model: activeModel
+        });
       } catch (err) {
         safePostMessage(port, portState, {
           type: "ERROR",
@@ -622,7 +564,6 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
-  // Immediate synchronous response for Wake-Up & Keep-Alive Heartbeat
   if (msg.type === "PING" || msg.type === "KEEP_ALIVE_PING") {
     sendResponse({ ok: true, ts: Date.now(), activeJobs });
     return false;
@@ -637,8 +578,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ok: true,
             settings,
             keyPoolStatus: keyPool.getStatus(),
-            effectiveConcurrency: apiQueue.concurrency,
+            poolMetrics: keyPool.getPoolMetrics(),
+            effectiveConcurrency: keyPool.getTotalConcurrency(),
             queueStatus: { active: apiQueue.activeCount, pending: apiQueue.size }
+          };
+        }
+
+        case "GET_KEY_POOL_STATUS": {
+          await ensureSettingsLoaded();
+          return {
+            ok: true,
+            keyPoolStatus: keyPool.getStatus(),
+            poolMetrics: keyPool.getPoolMetrics()
           };
         }
 
@@ -646,7 +597,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const updated = await saveSettings(msg.partial || {});
           syncRuntimeFromSettings(updated);
           settingsPromise = Promise.resolve(updated);
-          return { ok: true, settings: updated, keyPoolStatus: keyPool.getStatus() };
+          return {
+            ok: true,
+            settings: updated,
+            keyPoolStatus: keyPool.getStatus(),
+            poolMetrics: keyPool.getPoolMetrics()
+          };
         }
 
         case "UPSERT_SERIES_PROFILE": {
@@ -682,6 +638,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             onModelAutoSwitched: persistAutoSwitchedModel
           });
           if (result.ok) {
+            keyPool.markSuccess(msg.apiKey, result.latencyMs);
             try {
               const models = await fetchAvailableModels({ apiKey: msg.apiKey });
               result.models = models;
@@ -690,14 +647,70 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             } catch {
               // Non-fatal
             }
+          } else if (result.status === 401 || result.status === 403) {
+            keyPool.markInvalid(msg.apiKey, result.error);
+          } else if (result.status === 429) {
+            keyPool.markRateLimited(msg.apiKey, null, result.error);
           }
+          result.keyPoolStatus = keyPool.getStatus();
+          result.poolMetrics = keyPool.getPoolMetrics();
           return result;
+        }
+
+        case "TEST_ALL_API_KEYS": {
+          const settings = await ensureSettingsLoaded();
+          const model = msg.model || getEffectiveModel(settings) || DEFAULT_MODEL;
+          const keys = (Array.isArray(msg.apiKeys) ? msg.apiKeys : settings.apiKeys || [])
+            .map((k) => String(k || "").trim())
+            .filter(Boolean);
+          const results = await Promise.all(
+            keys.map(async (apiKey, idx) => {
+              const r = await testGeminiApiKey({
+                apiKey,
+                model,
+                onModelAutoSwitched: persistAutoSwitchedModel
+              });
+              if (r.ok) keyPool.markSuccess(apiKey, r.latencyMs);
+              else if (r.status === 401 || r.status === 403) keyPool.markInvalid(apiKey, r.error);
+              else if (r.status === 429) keyPool.markRateLimited(apiKey, null, r.error);
+              return { index: idx, ...r };
+            })
+          );
+          syncDynamicConcurrency();
+          return {
+            ok: true,
+            results,
+            keyPoolStatus: keyPool.getStatus(),
+            poolMetrics: keyPool.getPoolMetrics()
+          };
+        }
+
+        case "CAPTURE_VISIBLE_TAB": {
+          const winId = sender?.tab?.windowId ?? undefined;
+          const dataUrl = await new Promise((resolve, reject) => {
+            try {
+              chrome.tabs.captureVisibleTab(winId, { format: "jpeg", quality: 92 }, (uri) => {
+                const err = chrome.runtime.lastError;
+                if (err || !uri) {
+                  return reject(new Error(err?.message || "Không thể chụp màn hình tab hiện tại."));
+                }
+                resolve(uri);
+              });
+            } catch (e) {
+              reject(e);
+            }
+          });
+          return { ok: true, dataUrl };
         }
 
         case "FETCH_IMAGE_DATA_URL": {
           const pageUrl = msg.pageUrl || sender?.tab?.url || "";
           const data = await fetchImageAsDataUrl(msg.imageUrl, pageUrl);
           return { ok: true, ...data };
+        }
+
+        case "FETCH_GOOGLE_TTS": {
+          return await fetchGoogleTtsDataUrl(msg.text, msg.lang || "vi");
         }
 
         case "COMIC_CACHE_GET":
@@ -715,87 +728,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return { ok: true };
         }
 
-        case "REPRIORITIZE_TASK": {
-          const mapped = activeAbortMap.get(msg.requestId) || msg.taskId;
-          if (mapped) apiQueue.reprioritize(mapped, msg.priority);
-          return { ok: true };
-        }
-
-        case "TRANSLATE_TEXT_BATCH":
-          return await handleTranslateTextBatch(msg);
-
-        case "TRANSLATE_SINGLE_TEXT": {
-          const settings = await ensureSettingsLoaded();
-          let activeModel = msg.model || getEffectiveModel(settings) || DEFAULT_MODEL;
-          const sourceLang = msg.sourceLang || settings.sourceLang;
-          const targetLang = msg.targetLang || settings.targetLang;
-          const webStyle = msg.webStyle || settings.webStyle;
-          const cacheKey = buildTextCacheKey({ text: msg.text, targetLang, webStyle });
-
-          if (!msg.bypassCache) {
-            const cached = await getTextCache(cacheKey);
-            if (cached !== null) {
-              return { ok: true, translated: cached, cached: true, model: activeModel };
-            }
-          }
-
-          beginActiveJob();
-          try {
-            const translated = await apiQueue.enqueue({
-              id: `single_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              priority: 0,
-              timeoutMs: 35000,
-              run: (signal) =>
-                translateSingleTextWithPool(keyPool, {
-                  model: activeModel,
-                  text: msg.text,
-                  sourceLang,
-                  targetLang,
-                  webStyle,
-                  pageTitle: msg.pageTitle || "",
-                  glossary: settings.glossary || [],
-                  signal,
-                  onModelAutoSwitched: async (newModel, oldModel) => {
-                    activeModel = newModel;
-                    await persistAutoSwitchedModel(newModel, oldModel);
-                  }
-                })
-            });
-            if (translated) await setTextCache(cacheKey, translated);
-            return { ok: true, translated, cached: false, model: activeModel };
-          } finally {
-            endActiveJob();
-          }
-        }
-
-        case "EXPLAIN_TEXT": {
-          const settings = await ensureSettingsLoaded();
-          let activeModel = msg.model || getEffectiveModel(settings) || DEFAULT_MODEL;
-          beginActiveJob();
-          try {
-            const explanation = await apiQueue.enqueue({
-              id: `explain_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              priority: 0,
-              timeoutMs: 30000,
-              run: (signal) =>
-                explainTextWithPool(keyPool, {
-                  model: activeModel,
-                  text: msg.text,
-                  translatedText: msg.translatedText || "",
-                  targetLang: msg.targetLang || settings.targetLang,
-                  signal,
-                  onModelAutoSwitched: async (newModel, oldModel) => {
-                    activeModel = newModel;
-                    await persistAutoSwitchedModel(newModel, oldModel);
-                  }
-                })
-            });
-            return { ok: true, explanation, model: activeModel };
-          } finally {
-            endActiveJob();
-          }
-        }
-
         case "GET_CACHE_STATS": {
           const stats = await getCacheStats();
           return { ok: true, stats };
@@ -806,11 +738,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return { ok: true };
         }
 
-        case "OPEN_OPTIONS": {
-          chrome.runtime.openOptionsPage();
-          return { ok: true };
-        }
-
         default:
           return { ok: false, error: `Unknown message type: ${msg.type}` };
       }
@@ -818,13 +745,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return {
         ok: false,
         error: err?.message || String(err),
-        status: err?.status || 0,
         code: err?.code || null,
-        name: err?.name || "Error",
-        retryAfterMs: err?.retryAfterMs || 0
+        status: err?.status || 0
       };
     }
   })().then(sendResponse);
 
   return true;
 });
+
+ensureSettingsLoaded();

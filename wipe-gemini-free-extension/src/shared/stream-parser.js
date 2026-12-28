@@ -13,16 +13,16 @@ const KIND_MAP = {
 };
 
 /**
- * Normalizes both compact streaming NDJSON items:
- *   {"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","k":"s","d":0}
- * and legacy full-schema items:
- *   {"box_2d":[...],"translated":"...","type":"speech","bgColor":"#fff","textColor":"#111"}
+ * Normalizes compact bilingual Fast-Scan NDJSON items:
+ *   {"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","o":"Original","l":"ko","k":"s","d":0,"s":2}
+ * and legacy full-schema items.
+ * Strictly orders ymin < ymax, xmin < xmax and clamps to [0, 1000].
  */
 export function normalizeStreamBubble(item, includeSfx = true) {
   if (!item || typeof item !== "object") return null;
 
   const translated = String(item.t ?? item.translated ?? item.text ?? "").trim();
-  if (!translated) return null;
+  if (!translated || /^NONE$/i.test(translated)) return null;
 
   const rawKind = String(item.k ?? item.type ?? "s").toLowerCase().trim();
   const type = KIND_MAP[rawKind] || "speech";
@@ -44,13 +44,21 @@ export function normalizeStreamBubble(item, includeSfx = true) {
   const darkBg = item.d === 1 || item.d === true || item.darkBg === true;
   const defaultBg = darkBg ? "#111111" : "#ffffff";
   const defaultText = darkBg ? "#f8faf9" : "#111814";
+  const original = String(item.o ?? item.original ?? "").trim();
+  const sourceLang = String(item.l ?? item.sourceLang ?? item.lang ?? "")
+    .trim()
+    .toLowerCase();
+  const rawScale = Number(item.s ?? item.fontScale ?? 2);
+  const fontScale = Number.isFinite(rawScale) ? Math.max(1, Math.min(4, Math.round(rawScale))) : 2;
 
   return {
     box_2d: [Math.round(ymin), Math.round(xmin), Math.round(ymax), Math.round(xmax)],
     type,
-    original: String(item.original ?? "").trim(),
+    original,
+    sourceLang,
     translated,
     darkBg,
+    fontScale,
     bgColor: normalizeHexColor(item.bgColor, defaultBg),
     textColor: normalizeHexColor(item.textColor, defaultText)
   };
@@ -162,6 +170,7 @@ export class GeminiSseStreamDecoder {
     this._ndjson = new IncrementalNdjsonParser({ includeSfx, onBubble });
     this._onSafetyBlock = onSafetyBlock;
     this.safetyBlocked = false;
+    this.noText = false;
     this.rawText = "";
   }
 
@@ -190,6 +199,9 @@ export class GeminiSseStreamDecoder {
       this._sseBuffer = "";
     }
     emitted.push(...this._ndjson.flush());
+    if (this.bubbles.length === 0 && /^\s*(?:NONE|NO_TEXT|\[\])\s*$/i.test(this.rawText.trim())) {
+      this.noText = true;
+    }
     return emitted;
   }
 

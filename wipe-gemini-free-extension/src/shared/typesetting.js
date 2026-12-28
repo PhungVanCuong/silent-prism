@@ -1,9 +1,15 @@
 /**
- * Pro Manga Auto-Typesetting Engine:
- * - Balanced Greedy / Knuth-style dynamic programming line wrapping
- *   (oval/diamond silhouette matching speech bubbles, avoiding 1-word columns & orphan lines)
- * - Binary-search optimal font sizing (11px–32px, lineHeight 1.22)
- * - WCAG luminance & color contrast helpers
+ * Zero Mid-Word Breaking Vietnamese Comic Typesetter & Original-Scale Font Matcher:
+ *
+ * IRON RULE: NEVER splits a Vietnamese (or Latin) word across lines!
+ * - Strict whitespace tokenization (`tokenizeVietnameseWords`), gluing punctuation onto the
+ *   preceding word so punctuation never starts a new line.
+ * - Smart Aspect Adaptation for narrow vertical Manga boxes (e.g. 32x240px Japanese columns):
+ *   expands usable horizontal width cleanly while binary-searching fontSize so 100% of words
+ *   stay intact and readable.
+ * - Original-Scale Font Matching (`computeOriginalScaleFontSize`): scales font proportionally
+ *   to Gemini's `s` (1..4), real box dimensions, and display resolution.
+ * - Balanced DP multi-line layout (no 1-word vertical columns or dangling orphans).
  */
 
 export function defaultMeasureText(text, fontSize) {
@@ -11,62 +17,104 @@ export function defaultMeasureText(text, fontSize) {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === " ") width += fontSize * 0.28;
-    else if (/[ilI1!.,;:'|]/.test(ch)) width += fontSize * 0.3;
+    else if (/[ilI1!.,;:'|]/.test(ch)) width += fontSize * 0.31;
     else if (/[mwMW]/.test(ch)) width += fontSize * 0.84;
-    else if (/[A-ZĐÂĂÊÔƠƯÁÀẢÃẠ]/.test(ch)) width += fontSize * 0.66;
-    else if (ch.charCodeAt(0) > 0x2e00) width += fontSize * 0.98;
-    else width += fontSize * 0.56;
+    else if (/[A-ZĐÂĂÊÔƠƯÁÀẢÃẠẤẦẨẪẬẮẰẲẴẶÉÈẺẼẸẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌỐỒỔỖỘỚỜỞỠỢÚÙỦŨỤỨỪỬỮỰÝỲỶỸỴ]/.test(ch)) {
+      width += fontSize * 0.68;
+    } else if (ch.charCodeAt(0) > 0x2e00) {
+      width += fontSize * 0.98;
+    } else {
+      width += fontSize * 0.56;
+    }
   }
   return width;
 }
 
-function splitLongWord(word, maxWidth, fontSize, measure) {
-  const parts = [];
-  let current = "";
-  for (const ch of word) {
-    const next = current + ch;
-    if (current && measure(next, fontSize) > maxWidth) {
-      parts.push(current);
-      current = ch;
-    } else {
-      current = next;
+/**
+ * Strict word-level tokenizer:
+ * - Splits ONLY at whitespace.
+ * - Glues standalone trailing punctuation tokens (`...`, `?`, `!`, `,`, `.`, `:`, `;`, `”`, `)`, `>`)
+ *   to the preceding word so punctuation never falls alone onto a new line.
+ * - Glues standalone opening brackets (`<`, `(`, `“`, `「`, `『`) to the following word.
+ */
+export function tokenizeVietnameseWords(text) {
+  const raw = String(text ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (raw.length <= 1) return raw;
+
+  const glued = [];
+  for (let i = 0; i < raw.length; i++) {
+    const tok = raw[i];
+    const isTrailingPunct = /^[.,!?;:…'"”’)\]}>]+$/.test(tok);
+    if (isTrailingPunct && glued.length > 0) {
+      glued[glued.length - 1] += tok;
+      continue;
     }
+    const isOpeningPunct = /^[(\[{<“‘「『]+$/.test(tok);
+    if (isOpeningPunct && i + 1 < raw.length) {
+      raw[i + 1] = tok + raw[i + 1];
+      continue;
+    }
+    glued.push(tok);
   }
-  if (current) parts.push(current);
-  return parts;
+  return glued;
 }
 
 /**
- * Simple greedy wrap (used as fast baseline & minimum-line-count lower bound).
+ * Estimates the ideal starting `targetFontSize` matching the original lettering scale:
+ * - `fontScale` (`s` from Gemini): 1 = small/footnote, 2 = normal dialogue, 3 = large/emphatic, 4 = huge shout/title
+ * - Adapts to rendered display width (`renderedWidth / 800`) and box area.
+ */
+export function computeOriginalScaleFontSize({
+  boxWidth = 140,
+  boxHeight = 100,
+  fontScale = 2,
+  renderedWidth = 800,
+  isManhwa = false,
+  type = "speech"
+} = {}) {
+  const s = Math.max(1, Math.min(4, Math.round(Number(fontScale) || 2)));
+  const scaleFactors = { 1: 0.78, 2: 1.0, 3: 1.3, 4: 1.65 };
+  const displayScale = Math.max(0.75, Math.min(1.65, (Number(renderedWidth) || 800) / 800));
+  const basePx = isManhwa ? 17.5 : 15;
+
+  // Box-area hint prevents giant font in tiny boxes or microscopic font in huge shout bubbles
+  const diag = Math.sqrt(Math.max(100, boxWidth * boxHeight));
+  const boxHint = Math.max(12, Math.min(46, diag * 0.145));
+
+  let target = basePx * displayScale * scaleFactors[s];
+  if (type === "sfx" || type === "floating") target *= 1.15;
+  if (type === "narration") target *= 0.94;
+
+  // Blend model scale cue (68%) with physical box size (32%)
+  const blended = target * 0.68 + boxHint * 0.32;
+  const minClamp = s === 1 ? 10 : s === 2 ? 13 : s === 3 ? 17 : 22;
+  const maxClamp = s === 1 ? 18 : s === 2 ? 28 : s === 3 ? 38 : 52;
+  return Math.round(Math.max(minClamp, Math.min(maxClamp, blended)) * 2) / 2;
+}
+
+/**
+ * Strict word-only greedy line wrapper — NEVER splits any word mid-word!
  */
 export function wrapTextLines(text, maxWidth, fontSize, measure = defaultMeasureText) {
-  const safeMax = Math.max(8, maxWidth);
+  const safeMax = Math.max(12, maxWidth);
   const paragraphs = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
   const lines = [];
 
   for (const para of paragraphs) {
-    const words = para.trim().split(/\s+/).filter(Boolean);
+    const words = tokenizeVietnameseWords(para);
     if (words.length === 0) continue;
 
     let current = "";
     for (const word of words) {
       const candidate = current ? `${current} ${word}` : word;
-      if (measure(candidate, fontSize) <= safeMax) {
+      if (!current || measure(candidate, fontSize) <= safeMax) {
         current = candidate;
       } else {
-        if (current) {
-          lines.push(current);
-          current = "";
-        }
-        if (measure(word, fontSize) <= safeMax) {
-          current = word;
-        } else {
-          const pieces = splitLongWord(word, safeMax, fontSize, measure);
-          for (let i = 0; i < pieces.length - 1; i++) {
-            lines.push(pieces[i]);
-          }
-          current = pieces[pieces.length - 1] || "";
-        }
+        lines.push(current);
+        current = word;
       }
     }
     if (current) lines.push(current);
@@ -76,12 +124,8 @@ export function wrapTextLines(text, maxWidth, fontSize, measure = defaultMeasure
 }
 
 /**
- * Knuth-Plass-inspired Balanced Line Wrapping for Manga speech bubbles.
- *
- * Splits words into balanced lines of near-equal width (oval/diamond shape)
- * while heavily penalizing:
- *  - 1-word vertical columns when multiple words can fit
- *  - orphan single short words dangling on the last line
+ * Pure Word-Level Balanced DP Line Wrapping (Zero Mid-Word Breaking!):
+ * Every token stays 100% intact. Optimizes line width balance for clean comic speech bubbles.
  */
 export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaultMeasureText) {
   const safeMax = Math.max(12, maxWidth);
@@ -89,37 +133,25 @@ export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaul
   const allLines = [];
 
   for (const para of paragraphs) {
-    const rawWords = para.trim().split(/\s+/).filter(Boolean);
-    if (rawWords.length === 0) continue;
-
-    // Pre-split any super-long token that alone exceeds safeMax
-    const words = [];
-    for (const w of rawWords) {
-      if (measure(w, fontSize) <= safeMax) {
-        words.push(w);
-      } else {
-        words.push(...splitLongWord(w, safeMax, fontSize, measure));
-      }
-    }
-
+    const words = tokenizeVietnameseWords(para);
     const n = words.length;
-    if (n <= 1) {
+    if (n === 0) continue;
+    if (n === 1) {
       allLines.push(words[0]);
       continue;
     }
 
-    const fullWidth = measure(words.join(" "), fontSize);
+    const fullStr = words.join(" ");
+    const fullWidth = measure(fullStr, fontSize);
     if (fullWidth <= safeMax) {
-      allLines.push(words.join(" "));
+      allLines.push(fullStr);
       continue;
     }
 
-    // Estimate target line count from greedy minimum lines
-    const greedyLines = wrapTextLines(words.join(" "), safeMax, fontSize, measure);
+    const greedyLines = wrapTextLines(fullStr, safeMax, fontSize, measure);
     const k = Math.max(2, greedyLines.length);
     const idealWidth = Math.min(safeMax, fullWidth / k);
 
-    // Precompute line widths for subarrays [i..j]
     const dp = new Float64Array(n + 1).fill(Infinity);
     const lineCount = new Int32Array(n + 1).fill(0);
     const nextBreak = new Int32Array(n + 1).fill(n);
@@ -137,20 +169,24 @@ export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaul
         const diff = idealWidth - w;
         let cost = diff * diff;
 
-        // Penalize unnecessary extra lines beyond minimum greedy line count
         const totalLinesFromHere = 1 + lineCount[j + 1];
         if (totalLinesFromHere > k) {
-          cost += safeMax * safeMax * 1.4;
+          cost += safeMax * safeMax * 1.45;
         }
 
-        // Strongly penalize 1-word lines (prevents ugly 1-word vertical columns & orphans)
+        // Strongly discourage lonely 1-word lines when balancing multiple words
         if (wordsOnLine === 1 && w < safeMax * 0.62 && n >= 3) {
-          cost += safeMax * safeMax * (isLastLine ? 0.95 : 0.65);
+          cost += safeMax * safeMax * (isLastLine ? 1.15 : 0.72);
         }
 
-        // Mildly prefer middle lines slightly wider than top/bottom (classic oval bubble!)
-        if (isLastLine && w > idealWidth * 1.15) {
-          cost += (w - idealWidth) * (w - idealWidth) * 0.4;
+        // Gentle oval/diamond shaping for 3+ lines
+        if (k >= 3) {
+          const isTop = i === 0;
+          if ((isTop || isLastLine) && w > idealWidth * 1.12) {
+            cost += (w - idealWidth) * (w - idealWidth) * 0.45;
+          } else if (!isTop && !isLastLine && w < idealWidth * 0.78) {
+            cost += (idealWidth - w) * (idealWidth - w) * 0.35;
+          }
         }
 
         const totalCost = cost + dp[j + 1];
@@ -173,108 +209,204 @@ export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaul
   return allLines.length > 0 ? allLines : [String(text ?? "").trim()];
 }
 
-/**
- * Counts how many lines have only 1 short word (quality metric used during font fitting).
- */
-function countAwkwardSingleWordLines(lines, maxWidth, fontSize, measure) {
-  if (lines.length <= 1) return 0;
-  let bad = 0;
-  for (const line of lines) {
-    if (!line.includes(" ") && measure(line, fontSize) < maxWidth * 0.55) {
-      bad++;
-    }
+function makeMeasurer(ctxOrMeasure, options = {}) {
+  if (typeof ctxOrMeasure === "function") return ctxOrMeasure;
+  if (ctxOrMeasure && typeof ctxOrMeasure.measureText === "function") {
+    const fontFamily = options.fontFamily || "'WipeBaloo2', 'WipeNunito', sans-serif";
+    const fontWeight = options.fontWeight || "700";
+    const fontStyle = options.fontStyle || "";
+    return (str, sz) => {
+      ctxOrMeasure.font = `${fontStyle}${fontWeight} ${sz}px ${fontFamily}`;
+      return ctxOrMeasure.measureText(str).width;
+    };
   }
-  return bad;
+  return options.measureText || defaultMeasureText;
 }
 
 /**
- * Uses binary search to find the largest font size between [minFontSize, maxFontSize]
- * (default 11px–32px, lineHeight 1.22) with balanced line wrapping so text fills the
- * speech bubble cleanly without awkward 1-word vertical columns.
+ * Primary Zero-Mid-Word-Break Vietnamese Layout Engine (`layoutVietnameseText`):
+ *
+ * 1) Tokenizes strictly by whole words (never breaks a single Vietnamese word!).
+ * 2) Detects narrow vertical Japanese/Chinese boxes (`boxWidth / boxHeight < 0.55`) and
+ *    automatically computes an adapted safe width (`layoutWidth`) large enough to hold the
+ *    longest Vietnamese word cleanly + readable multi-word lines without grotesque narrow columns.
+ * 3) Binary-searches `fontSize` up to `targetFontSize` (or `maxFontSize`) so EVERY word fits
+ *    intact (`longestWordWidth <= availW`) and `lines.length * lineHeight <= availH`, targeting
+ *    ~75–88% box fill matching original comic font scale.
  */
-export function fitTextToBox(text, boxWidth, boxHeight, options = {}) {
+export function layoutVietnameseText(ctxOrMeasure, text, boxWidth, boxHeight, targetFontSize = null, options = {}) {
   const cleanText = String(text ?? "").trim();
-  const preferredMin = Math.max(8, options.minFontSize ?? 11);
-  const hardFloor = Math.max(7, Math.min(preferredMin, 9));
-  const paddingX = options.paddingX ?? Math.max(4, Math.min(14, boxWidth * 0.08));
-  const paddingY = options.paddingY ?? Math.max(4, Math.min(14, boxHeight * 0.08));
+  const measure = makeMeasurer(ctxOrMeasure, options);
   const lineHeightFactor = options.lineHeight ?? 1.22;
-  const maxFontSize = Math.max(
-    preferredMin,
-    Math.min(options.maxFontSize ?? 32, Math.floor(boxHeight * 0.65))
-  );
-  const measure = options.measureText || defaultMeasureText;
+  const preferredMin = Math.max(9, options.minFontSize ?? 10);
+  const hardFloor = Math.max(8, Math.min(preferredMin, 8.5));
 
-  const availW = Math.max(18, boxWidth - paddingX * 2);
-  const availH = Math.max(14, boxHeight - paddingY * 2);
+  const rawW = Math.max(16, Number(boxWidth) || 60);
+  const rawH = Math.max(16, Number(boxHeight) || 40);
 
   if (!cleanText) {
-    return { fontSize: preferredMin, lines: [], lineHeight: preferredMin * lineHeightFactor, fits: true };
-  }
-
-  const wordCount = cleanText.split(/\s+/).filter(Boolean).length;
-
-  const evaluateSize = (size) => {
-    const lines = wrapTextLinesBalanced(cleanText, availW, size, measure);
-    const totalHeight = lines.length * size * lineHeightFactor;
-    if (totalHeight > availH + 0.5) return null;
-    for (const line of lines) {
-      if (measure(line, size) > availW + 1) return null;
-    }
-    // Reject ugly 1-word vertical column layouts when we still have room to shrink slightly
-    if (wordCount >= 3 && lines.length >= 3) {
-      const awkward = countAwkwardSingleWordLines(lines, availW, size, measure);
-      if (awkward >= Math.ceil(lines.length * 0.65) && size > preferredMin + 1) {
-        return null;
-      }
-    }
-    return lines;
-  };
-
-  let lo = preferredMin;
-  let hi = maxFontSize;
-  let bestSize = 0;
-  let bestLines = null;
-
-  while (lo <= hi) {
-    const mid = Math.floor((lo + hi) * 2) / 4;
-    const lines = evaluateSize(mid);
-    if (lines) {
-      bestSize = mid;
-      bestLines = lines;
-      lo = mid + 0.5;
-    } else {
-      hi = mid - 0.5;
-    }
-  }
-
-  if (bestLines) {
-    const rounded = Math.max(preferredMin, Math.round(bestSize * 2) / 2);
     return {
-      fontSize: rounded,
-      lines: bestLines,
-      lineHeight: rounded * lineHeightFactor,
+      fontSize: preferredMin,
+      lines: [],
+      lineHeight: preferredMin * lineHeightFactor,
+      layoutWidth: rawW,
+      layoutHeight: rawH,
+      maxLineWidth: 0,
       fits: true
     };
   }
 
-  // Softly step down to hardFloor (9px) for very cramped bubbles
-  for (let sz = preferredMin - 0.5; sz >= hardFloor; sz -= 0.5) {
-    const lines = wrapTextLinesBalanced(cleanText, availW, sz, measure);
-    const fitsH = lines.length * sz * lineHeightFactor <= availH + 0.5;
-    const fitsW = lines.every((l) => measure(l, sz) <= availW + 1);
-    if (fitsH && fitsW) {
-      return { fontSize: sz, lines, lineHeight: sz * lineHeightFactor, fits: true };
+  const words = tokenizeVietnameseWords(cleanText);
+  const longestWord = words.reduce((a, b) => (measure(b, 16) > measure(a, 16) ? b : a), words[0] || "");
+
+  // Smart Aspect Adaptation for narrow vertical Japanese/Chinese speech columns (e.g., 32x240px)
+  const isVerticalNarrow = rawW / rawH < 0.55;
+  const maxAllowedW = Math.max(
+    rawW,
+    options.maxExpandedWidth ??
+      (isVerticalNarrow
+        ? Math.min(Math.max(rawW * 2.8, 128), Math.max(140, rawH * 0.72))
+        : rawW * 1.12)
+  );
+
+  // Target ideal font size (from original-scale estimator or box bounds)
+  const desiredMax = Math.max(
+    preferredMin,
+    Math.min(
+      options.maxFontSize ?? (targetFontSize ? Math.max(targetFontSize * 1.18, 28) : 34),
+      Math.max(preferredMin, Math.floor(rawH * 0.65))
+    )
+  );
+  const idealTarget = targetFontSize
+    ? Math.max(preferredMin, Math.min(desiredMax, Number(targetFontSize)))
+    : desiredMax;
+
+  // Determine adapted box width: widen narrow vertical boxes enough for intact readable words
+  const padXFor = (w) => options.paddingX ?? Math.max(4, Math.min(12, w * 0.07));
+  const padYFor = (h) => options.paddingY ?? Math.max(4, Math.min(12, h * 0.06));
+
+  let effectiveW = rawW;
+  if (isVerticalNarrow) {
+    // At a readable 13px target, give vertical Manga columns enough width for ~2-3 Vietnamese words per line
+    const minWordW = measure(longestWord, Math.min(13, idealTarget));
+    const desiredVerticalW = Math.max(minWordW + 18, Math.sqrt(rawW * rawH) * 0.88, 92);
+    effectiveW = Math.min(maxAllowedW, Math.max(rawW, desiredVerticalW));
+  } else {
+    // Even on normal boxes, ensure the longest word can fit at hardFloor without EVER splitting
+    const minNeededForLongest = measure(longestWord, preferredMin) + padXFor(rawW) * 2 + 2;
+    if (minNeededForLongest > effectiveW) {
+      effectiveW = Math.min(Math.max(maxAllowedW, minNeededForLongest), minNeededForLongest);
     }
   }
 
-  const fallbackLines = wrapTextLinesBalanced(cleanText, availW, hardFloor, measure);
-  return {
-    fontSize: hardFloor,
-    lines: fallbackLines,
-    lineHeight: hardFloor * lineHeightFactor,
-    fits: fallbackLines.length * hardFloor * lineHeightFactor <= availH + 1
+  const paddingX = padXFor(effectiveW);
+  const paddingY = padYFor(rawH);
+  const availW = Math.max(16, effectiveW - paddingX * 2);
+  const availH = Math.max(14, rawH - paddingY * 2);
+
+  const trySize = (size, maxW) => {
+    // STRICT INVARIANT: longest single word MUST fit intact on 1 line!
+    if (measure(longestWord, size) > maxW + 0.5) return null;
+    const lines = wrapTextLinesBalanced(cleanText, maxW, size, measure);
+    const totalH = lines.length * size * lineHeightFactor;
+    if (totalH > availH + 0.5) return null;
+    for (const line of lines) {
+      if (measure(line, size) > maxW + 1) return null;
+    }
+    return lines;
   };
+
+  // Binary search in [preferredMin, idealTarget] first to match original font scale naturally
+  const searchRange = (loInit, hiInit, maxW) => {
+    let lo = loInit;
+    let hi = hiInit;
+    let bestSize = 0;
+    let bestLines = null;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) * 2) / 4;
+      const lines = trySize(mid, maxW);
+      if (lines) {
+        bestSize = mid;
+        bestLines = lines;
+        lo = mid + 0.5;
+      } else {
+        hi = mid - 0.5;
+      }
+    }
+    return bestLines ? { size: Math.round(bestSize * 2) / 2, lines: bestLines } : null;
+  };
+
+  let hit = searchRange(preferredMin, idealTarget, availW);
+
+  // If still room to fill nicely (when targetFontSize wasn't explicitly constrained low), allow slight upscale up to desiredMax
+  if (!hit && effectiveW < maxAllowedW) {
+    effectiveW = maxAllowedW;
+    const expandedAvailW = Math.max(16, effectiveW - padXFor(effectiveW) * 2);
+    hit = searchRange(preferredMin, idealTarget, expandedAvailW);
+  }
+
+  // Softly step down to hardFloor (8.5px) while strictly keeping every word intact
+  if (!hit) {
+    const finalAvailW = Math.max(16, effectiveW - padXFor(effectiveW) * 2);
+    for (let sz = preferredMin - 0.5; sz >= hardFloor; sz -= 0.5) {
+      const lines = trySize(sz, finalAvailW);
+      if (lines) {
+        hit = { size: sz, lines };
+        break;
+      }
+    }
+  }
+
+  // Final guaranteed word-intact fallback (expands effectiveW to fit longestWord at hardFloor — NEVER splits a word!)
+  if (!hit) {
+    const sz = hardFloor;
+    const neededW = Math.max(effectiveW - padXFor(effectiveW) * 2, measure(longestWord, sz) + 2);
+    const lines = wrapTextLinesBalanced(cleanText, neededW, sz, measure);
+    const maxLineW = Math.max(...lines.map((l) => measure(l, sz)), 0);
+    const layoutW = Math.max(effectiveW, Math.ceil(maxLineW + padXFor(effectiveW) * 2));
+    const layoutH = Math.max(rawH, Math.ceil(lines.length * sz * lineHeightFactor + paddingY * 2));
+    return {
+      fontSize: sz,
+      lines,
+      lineHeight: sz * lineHeightFactor,
+      layoutWidth: layoutW,
+      layoutHeight: layoutH,
+      maxLineWidth: maxLineW,
+      fits: lines.length * sz * lineHeightFactor <= availH + 1
+    };
+  }
+
+  const maxLineW = Math.max(...hit.lines.map((l) => measure(l, hit.size)), 0);
+  // Tighten adapted width nicely around actual text width when expanded on vertical columns (never narrower than rawW)
+  const finalLayoutW = isVerticalNarrow
+    ? Math.max(rawW, Math.ceil(maxLineW + padXFor(effectiveW) * 2))
+    : Math.max(rawW, Math.ceil(maxLineW + padXFor(rawW) * 2));
+  const finalLayoutH = Math.max(rawH, Math.ceil(hit.lines.length * hit.size * lineHeightFactor + paddingY * 2));
+
+  return {
+    fontSize: hit.size,
+    lines: hit.lines,
+    lineHeight: hit.size * lineHeightFactor,
+    layoutWidth: finalLayoutW,
+    layoutHeight: finalLayoutH,
+    maxLineWidth: maxLineW,
+    fits: true
+  };
+}
+
+/**
+ * Compatibility wrapper delegating directly to `layoutVietnameseText` (100% word-locked).
+ */
+export function fitTextToBox(text, boxWidth, boxHeight, options = {}) {
+  const res = layoutVietnameseText(
+    options.measureText || defaultMeasureText,
+    text,
+    boxWidth,
+    boxHeight,
+    options.targetFontSize ?? options.maxFontSize ?? null,
+    options
+  );
+  return res;
 }
 
 export function hexToRgb(hex) {
@@ -310,7 +442,7 @@ export function relativeLuminance({ r, g, b }) {
     const s = v / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   };
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  return 0.2126 * channel(r) + 0.587 * channel(g) + 0.114 * channel(b);
 }
 
 export function pickReadableTextColor(bgHex, preferredHex = null) {

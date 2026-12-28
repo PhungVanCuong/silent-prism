@@ -40,20 +40,13 @@ export async function loadSettings() {
     model,
     customModel,
     cachedModels: Array.isArray(raw.cachedModels) ? raw.cachedModels : [],
-    bilingualStyle: {
-      ...DEFAULT_SETTINGS.bilingualStyle,
-      ...(raw.bilingualStyle || {})
-    },
     dockPosition: {
       ...DEFAULT_SETTINGS.dockPosition,
       ...(raw.dockPosition || {})
     },
     seriesProfiles: raw.seriesProfiles && typeof raw.seriesProfiles === "object" ? raw.seriesProfiles : {},
     glossary: Array.isArray(raw.glossary) ? raw.glossary : [],
-    apiKeys: Array.isArray(raw.apiKeys) ? raw.apiKeys : [],
-    whitelistComic: Array.isArray(raw.whitelistComic) ? raw.whitelistComic : [],
-    whitelistWeb: Array.isArray(raw.whitelistWeb) ? raw.whitelistWeb : [],
-    blacklist: Array.isArray(raw.blacklist) ? raw.blacklist : []
+    apiKeys: Array.isArray(raw.apiKeys) ? raw.apiKeys : []
   };
 
   if (needsPersist) {
@@ -67,9 +60,6 @@ export async function saveSettings(partial) {
   const next = {
     ...current,
     ...partial,
-    bilingualStyle: partial.bilingualStyle
-      ? { ...current.bilingualStyle, ...partial.bilingualStyle }
-      : current.bilingualStyle,
     dockPosition: partial.dockPosition
       ? { ...current.dockPosition, ...partial.dockPosition }
       : current.dockPosition

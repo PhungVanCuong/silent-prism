@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Wipe Gemini Free</title>
+    <title>Wipe Gemini Free — Chuyên Dịch Truyện Tranh</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -11,8 +11,11 @@
       <div class="brand">
         <img src="../../icons/icon32.png" alt="Wipe Gemini" class="logo" />
         <div>
-          <div class="title">Wipe Gemini</div>
-          <div class="subtitle">100% Free · BYO Gemini Key</div>
+          <div class="title-row">
+            <span class="title">Wipe Gemini</span>
+            <span class="badge-byok">FREE • 0 XU (BYOK)</span>
+          </div>
+          <div class="subtitle">Chuyên dịch truyện · Tuần tự · Audio Chị Google</div>
         </div>
       </div>
       <div class="hdr-actions">
@@ -22,8 +25,14 @@
     </header>
 
     <div id="key-banner" class="banner" hidden>
-      <span id="key-banner-text">Chưa có API Key Gemini miễn phí</span>
-      <button id="btn-add-key" class="link-btn" type="button">Thêm ngay →</button>
+      <a
+        id="key-banner-link"
+        class="ai-studio-link"
+        href="https://aistudio.google.com/app/api-keys"
+        target="_blank"
+        rel="noopener noreferrer"
+      >🔑 Lấy API Key Gemini miễn phí tại Google AI Studio ↗</a>
+      <button id="btn-add-key" class="link-btn" type="button">Dán Key →</button>
     </div>
 
     <div id="status-bar" class="status-chip">
@@ -32,7 +41,7 @@
     </div>
 
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="translate" type="button">Dịch thuật</button>
+      <button class="tab active" data-tab="translate" type="button">Dịch Truyện</button>
       <button class="tab" data-tab="series" type="button">Hồ sơ NV</button>
       <button class="tab" data-tab="platforms" type="button">Nền tảng (16)</button>
     </nav>
@@ -41,8 +50,8 @@
       <section class="card">
         <div class="card-top">
           <div>
-            <h2>Dịch Ảnh Truyện (Comic Mode)</h2>
-            <p class="hint" id="comic-progress">Chưa bật · lướt tới đâu dịch tới đó</p>
+            <h2>Dịch Ảnh Truyện Tranh</h2>
+            <p class="hint" id="comic-progress">Ngủ 100% (Zero-Footprint) · bấm bật để dịch từ trên xuống dưới</p>
           </div>
           <label class="switch">
             <input type="checkbox" id="toggle-comic" />
@@ -56,26 +65,25 @@
           <button class="seg" data-mode="subtitle" type="button">Gọn</button>
         </div>
         <div class="btn-row">
-          <button id="btn-comic-retry" class="btn ghost" type="button">↻ Dịch lại ảnh đang xem</button>
-          <button id="btn-comic-clear" class="btn ghost" type="button">✕ Xóa lớp dịch</button>
+          <button id="btn-comic-retry" class="btn ghost" type="button">↻ Dịch lại ảnh</button>
+          <button id="btn-comic-retry-failed" class="btn warn" type="button" hidden>↻ Dịch nốt lỗi</button>
+          <button id="btn-comic-clear" class="btn ghost" type="button">✕ Tắt hẳn</button>
         </div>
       </section>
 
       <section class="card">
         <div class="card-top">
           <div>
-            <h2>Dịch Văn Bản Trang Web</h2>
-            <p class="hint" id="web-status">Sẵn sàng dịch toàn trang hoặc tiểu thuyết</p>
+            <h2>🔊 Audio Chị Google Song Ngữ</h2>
+            <p class="hint" id="tts-status">Đọc 1.0x–3.0x · Khung vàng + Camera lia mượt 60fps</p>
           </div>
-          <span class="badge-free">0đ</span>
+          <button id="btn-tts-quick" class="btn-audio" type="button" title="Phát / Tạm dừng Audio Chị Google">🔊 Nghe</button>
         </div>
-        <div class="seg-row" id="web-mode-row">
-          <button class="seg" data-webmode="bilingual" type="button">Song ngữ</button>
-          <button class="seg" data-webmode="replace" type="button">Thay thế gốc</button>
+        <div class="field" style="margin-bottom: 6px">
+          <select id="sel-tts-mode" aria-label="Chế độ đọc Audio"></select>
         </div>
         <div class="btn-row">
-          <button id="btn-web-translate" class="btn primary" type="button">Dịch toàn trang</button>
-          <button id="btn-web-restore" class="btn ghost" type="button">Khôi phục gốc</button>
+          <button id="btn-tts-stop" class="btn ghost small" type="button">⏹ Dừng đọc</button>
         </div>
       </section>
 
@@ -90,24 +98,36 @@
             <input id="lang-search" type="search" placeholder="Gõ: Việt, English, 日本…" />
           </div>
         </div>
-        <div class="field">
-          <label for="sel-target">Ngôn ngữ đích</label>
-          <select id="sel-target"></select>
-        </div>
-        <div class="lang-grid">
+        <div class="lang-grid" style="margin-bottom: 0">
+          <div>
+            <label for="sel-target">Ngôn ngữ đích</label>
+            <select id="sel-target"></select>
+          </div>
           <div>
             <label for="sel-comic-style">Thể loại Truyện</label>
             <select id="sel-comic-style"></select>
           </div>
-          <div>
-            <label for="sel-web-style">Văn phong Web</label>
-            <select id="sel-web-style"></select>
-          </div>
         </div>
       </section>
 
+      <section class="card guide-card" id="quick-guide-card">
+        <div class="guide-head">
+          <strong>💡 Lưu ý nhanh</strong>
+          <button id="btn-toggle-guide" class="guide-toggle" type="button">Ẩn</button>
+        </div>
+        <ul class="guide-list" id="quick-guide-body">
+          <li><strong>Zero-Footprint:</strong> Không hiện bất kỳ icon hay hộp dịch nào khi lướt web thường.</li>
+          <li><strong>Tuần tự 100%:</strong> Bật dịch là tự tải & dịch sạch từ ảnh 1 → N không cần cuộn xuống.</li>
+          <li><strong>Khung vàng & Lia mượt:</strong> Bấm <code>🔊</code> nghe Chị Google đọc song ngữ kèm camera lia êm theo khung thoại.</li>
+          <li>
+            Cần key miễn phí?
+            <a href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy API Key Gemini miễn phí tại Google AI Studio ↗</a>
+          </li>
+        </ul>
+      </section>
+
       <p class="shortcuts">
-        Phím tắt: <kbd>Alt+C</kbd> Bật/Tắt truyện · Giữ <kbd>Alt</kbd> Soi tranh gốc · <kbd>Alt+Q</kbd> Dịch ô nhập
+        Phím tắt khi đang đọc truyện: <kbd>Alt+C</kbd> Tắt dịch · Giữ <kbd>Alt</kbd> Soi tranh gốc
       </p>
     </main>
 
@@ -124,7 +144,7 @@
         </div>
         <div class="field">
           <label for="series-notes">Bối cảnh / giọng văn</label>
-          <textarea id="series-notes" rows="2" placeholder="Cổ trang tu tiên, main lạnh lùng..."></textarea>
+          <textarea id="series-notes" rows="2" placeholder="Cổ trang tu tiên, Hán-Việt chuẩn, main lạnh lùng..."></textarea>
         </div>
         <div class="field">
           <label>Nhân vật & Khóa xưng hô</label>
@@ -137,9 +157,16 @@
 
     <main id="tab-platforms" class="panel">
       <section class="card">
-        <h2>16 nền tảng đọc nhanh</h2>
-        <input id="platform-search" type="search" placeholder="Tìm MangaDex, Webtoons, Syosetu…" />
+        <div class="card-top">
+          <h2>16 nền tảng truyện tranh</h2>
+          <span class="badge-free">Mở nhanh</span>
+        </div>
+        <input id="platform-search" type="search" placeholder="Tìm MANGA Plus, MangaDex, WEBTOON, LuaComic…" />
         <div id="platform-grid" class="platform-grid"></div>
+        <div class="warp-tip">
+          <span>🌐 Nhà mạng chặn <strong>MangaDex</strong>? Bật DNS/WARP miễn phí:</span>
+          <a href="https://one.one.one.one/" target="_blank" rel="noopener noreferrer">Hướng dẫn 1.1.1.1 WARP ↗</a>
+        </div>
       </section>
     </main>
 

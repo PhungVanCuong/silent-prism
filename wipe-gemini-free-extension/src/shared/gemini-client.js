@@ -4,19 +4,13 @@ import {
   DEPRECATED_MODELS,
   stripModelPrefix,
   getLanguageName,
-  getComicStyleHint,
-  getWebStyleHint
+  getComicStyleHint
 } from "./constants.js";
-import {
-  parseJsonLenient,
-  normalizeVisionBlocks,
-  normalizeTextBatchResponse
-} from "./json-parser.js";
+import { parseJsonLenient, normalizeVisionBlocks } from "./json-parser.js";
 import { parseRetryAfterMs } from "./key-pool.js";
 import { GeminiSseStreamDecoder } from "./stream-parser.js";
 
-// Remember models that do not accept thinkingConfig so we skip retrying next time
-const modelsWithoutThinkingConfig = new Set();
+const VALID_IMAGE_MIMES = new Set(["image/jpeg", "image/webp", "image/png"]);
 
 export function stripBase64DataUrlPrefix(value) {
   const s = String(value || "").trim();
@@ -25,6 +19,43 @@ export function stripBase64DataUrlPrefix(value) {
     return s.slice(idx + 8).trim();
   }
   return s;
+}
+
+export function detectMimeTypeFromBase64(rawBase64, declaredMime = "image/jpeg") {
+  const raw = String(rawBase64 || "").trim();
+  if (raw.startsWith("data:")) {
+    const m = raw.match(/^data:(image\/(?:jpeg|jpg|webp|png));base64,/i);
+    if (m?.[1]) {
+      return m[1].toLowerCase() === "image/jpg" ? "image/jpeg" : m[1].toLowerCase();
+    }
+  }
+  const clean = stripBase64DataUrlPrefix(raw);
+  if (clean.startsWith("/9j/")) return "image/jpeg";
+  if (clean.startsWith("UklGR")) return "image/webp";
+  if (clean.startsWith("iVBOR")) return "image/png";
+
+  const decl = String(declaredMime || "image/jpeg").toLowerCase().trim();
+  if (decl === "image/jpg") return "image/jpeg";
+  return VALID_IMAGE_MIMES.has(decl) ? decl : "image/jpeg";
+}
+
+/**
+ * Pre-Flight Image Validation before hitting Gemini Vision API.
+ */
+export function validateImagePayload({ base64Data, mimeType = "image/jpeg", width = null, height = null }) {
+  const cleanBase64 = stripBase64DataUrlPrefix(base64Data);
+  if (!cleanBase64 || cleanBase64.length < 200) {
+    const err = new Error("Dữ liệu ảnh trống hoặc không hợp lệ trước khi gửi lên Gemini (base64 < 200 ký tự).");
+    err.code = "INVALID_IMAGE_PAYLOAD";
+    throw err;
+  }
+  if (width !== null && height !== null && (Number(width) < 50 || Number(height) < 50)) {
+    const err = new Error(`Kích thước ảnh quá nhỏ (${width}x${height}px < 50x50px).`);
+    err.code = "INVALID_IMAGE_PAYLOAD";
+    throw err;
+  }
+  const resolvedMime = detectMimeTypeFromBase64(base64Data, mimeType);
+  return { cleanBase64, mimeType: resolvedMime };
 }
 
 export function extractSuggestedModelFromError(errorMessage, currentModel = "") {
@@ -67,10 +98,6 @@ function scoreModelPriority(id) {
   return score;
 }
 
-function isThinkingConfigError(status, message) {
-  return status === 400 && /thinking|thinking_config|thinkingConfig|thinkingBudget/i.test(String(message || ""));
-}
-
 async function fetchWithKeyHeaderOrQuery(url, { apiKey, fetchImpl, init = {} }) {
   const key = String(apiKey || "").trim();
   const baseHeaders = { ...(init.headers || {}), "x-goog-api-key": key };
@@ -93,6 +120,26 @@ async function fetchWithKeyHeaderOrQuery(url, { apiKey, fetchImpl, init = {} }) 
   return res;
 }
 
+async function parseErrorFromResponse(res) {
+  const errText = await res.text().catch(() => "");
+  let message = `HTTP ${res.status}`;
+  try {
+    const parsed = JSON.parse(errText);
+    if (parsed?.error?.message) {
+      message = `HTTP ${res.status}: ${parsed.error.message}`;
+    } else if (errText) {
+      message = `HTTP ${res.status}: ${errText}`;
+    }
+  } catch {
+    if (errText) message = `HTTP ${res.status}: ${errText}`;
+  }
+  const err = new Error(message);
+  err.status = res.status;
+  err.rawBody = errText;
+  err.retryAfterMs = parseRetryAfterMs(res.headers?.get?.("retry-after"));
+  return err;
+}
+
 export async function fetchAvailableModels({
   apiKey,
   fetchImpl = fetch,
@@ -100,7 +147,10 @@ export async function fetchAvailableModels({
 }) {
   const key = String(apiKey || "").trim();
   if (!key) {
-    throw Object.assign(new Error("Thiếu Gemini API Key để tải danh sách model."), { code: "NO_API_KEYS" });
+    throw Object.assign(
+      new Error("Cần nhập API Key từ https://aistudio.google.com/app/api-keys để tải danh sách model."),
+      { code: "NO_API_KEYS" }
+    );
   }
 
   const controller = new AbortController();
@@ -112,19 +162,7 @@ export async function fetchAvailableModels({
       init: { method: "GET", signal: controller.signal }
     });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      let message = `HTTP ${res.status}`;
-      try {
-        const parsed = JSON.parse(errText);
-        if (parsed?.error?.message) message = `HTTP ${res.status}: ${parsed.error.message}`;
-      } catch {
-        if (errText) message = `HTTP ${res.status}: ${errText.slice(0, 200)}`;
-      }
-      const err = new Error(message);
-      err.status = res.status;
-      throw err;
-    }
+    if (!res.ok) throw await parseErrorFromResponse(res);
 
     const data = await res.json();
     const rawModels = Array.isArray(data?.models) ? data.models : [];
@@ -224,153 +262,97 @@ function formatSeriesProfileSection(profile) {
 }
 
 /**
- * Pro Scanlation NDJSON Streaming Prompt:
- * - Ultra-compact keys (`b`, `t`, `k`, `d`) with NO original text echo (50–60% fewer output tokens!)
- * - 1 unified bounding box per speech bubble (prevents fragmentation/overlap)
- * - Natural Vietnamese scanlation dialogue rules with concrete examples & particles
+ * Ultra-Compact Fast-Scan Bilingual Vision Prompt (Minimum input tokens, Maximum box_2d precision):
+ * - Emits compact NDJSON with `s` (original font scale 1..4), `o` (original), `l` (ISO lang):
+ *     {"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","o":"Original","l":"ko","k":"s","d":0,"s":2}
+ * - Explicit `[ymin, xmin, ymax, xmax]` coordinate specification covering ALL glyphs + furigana
+ *   (never character faces or empty space outside the bubble).
+ * - Fast-exits immediately with `NONE` when a Manhwa/Manhua strip contains zero text!
  */
 export function buildComicStreamPrompt({
   sourceLang = "auto",
   targetLang = "vi",
   comicStyle = "auto",
   includeSfx = true,
+  highRecall = false,
   contextText = "",
   seriesProfile = null,
   glossary = []
 }) {
-  const srcLabel = sourceLang === "auto" ? "Tự nhận diện" : getLanguageName(sourceLang);
+  const srcLabel = sourceLang === "auto" ? "auto (JA/KO/ZH/EN)" : getLanguageName(sourceLang);
   const tgtLabel = getLanguageName(targetLang);
   const styleHint = getComicStyleHint(comicStyle);
-  const isVietnamese = targetLang === "vi";
+  const isVi = targetLang === "vi";
 
   const sfxRule = includeSfx
-    ? 'Hiệu ứng âm thanh / chữ nổi nền tranh dùng k:"f", dịch thật ngắn 1-2 từ (bỏ qua nét vẽ trang trí vô nghĩa).'
-    : 'BỎ QUA hoàn toàn hiệu ứng âm thanh (SFX) vẽ trên nền, chỉ xuất bong bóng thoại, suy nghĩ và dẫn chuyện.';
+    ? 'BẮT BUỘC dịch cả SFX ngắn có nghĩa (VD: SNIFF→SỤT SỊT, WHACK→BỤP, SQUEEZE→SỊT): dùng k:"f" nếu nằm trực tiếp trên tranh, k:"s" nếu nằm trong bóng thoại trắng.'
+    : 'Bỏ qua SFX nền, chỉ dịch lời thoại/suy nghĩ/dẫn chuyện/màn hình.';
 
-  const naturalVoiceRules = isVietnamese
-    ? [
-        `CHẤT LƯỢNG LỜI THOẠI CHUẨN NHÓM DỊCH CHUYÊN NGHIỆP:`,
-        `- Dịch theo Ý NGHĨA, NGỮ CẢNH & CẢM XÚC nói tự nhiên của tiếng Việt — TUYỆT ĐỐI CẤM dịch bám từng chữ kiểu máy.`,
-        `- Ví dụ tự nhiên:`,
-        `  * KHÔNG viết "thấy cách Sen-chan đối phó" → VIẾT "nhìn cách Sen-chan xoay xở" / "gồng mình".`,
-        `  * KHÔNG viết "giống như mình vừa thấy khía cạnh mới ở cậu" → VIẾT "cứ như vừa thấy một mặt khác của cậu vậy".`,
-        `  * KHÔNG viết "nó đã làm mình thay đổi" (cho "flipped a switch in me") → VIẾT "tự dưng trong lòng mình như bật công tắc vậy".`,
-        `- Dùng khẩu ngữ mượt và tiểu từ cảm thán hợp ngữ cảnh (à, nhỉ, đấy, chứ, đâu, mà, vậy, luôn, nhé, kìa...) nhưng thật SÚC TÍCH để vừa khít diện tích bong bóng thoại.`,
-        `- Giữ xưng hô nhất quán theo ngữ cảnh & mạch thoại (mình/cậu, tớ/cậu, anh/em, tao/mày, ta/ngươi...).`
-      ].join("\n")
-    : `- Translate naturally, idiomatically, and concisely in ${tgtLabel} so dialogue sounds like a professional published comic and fits cleanly inside each speech bubble.`;
+  const voiceRule = isVi
+    ? 'Dịch tiếng Việt khẩu ngữ tự nhiên, súc tích vừa bóng thoại (cấm dịch máy word-by-word; cổ trang/Trung dùng chuẩn Hán-Việt như Wei Zhongxian→Ngụy Trung Hiền).'
+    : `Translate idiomatically and concisely into ${tgtLabel}.`;
 
-  const contextSection = contextText
-    ? `\nMẠCH THOẠI 10 CÂU GẦN NHẤT (giữ liền mạch & xưng hô):\n${contextText}\n`
-    : "";
+  const recallLine = highRecall
+    ? 'CHẾ ĐỘ QUÉT TỐI ĐA (HIGH-RECALL): Soi cực kỹ TỪNG NGÓC NGÁCH ảnh, tuyệt đối KHÔNG bỏ sót bất kỳ chữ nhỏ, chữ trên màn hình điện thoại, bài đăng mạng xã hội, tin nhắn, bóng gai đen hay dòng dẫn chuyện rìa trắng nào!'
+    : 'Quét ĐẦY ĐỦ 100% mọi vùng chữ đọc được từ trên xuống dưới: bong bóng thoại thường, bóng viền gai đen, SFX ngắn, câu dẫn chuyện trên lề trắng ngoài khung tranh, màn hình điện thoại / tin nhắn / bài đăng web trong tranh.';
 
   return [
-    `Bạn là biên dịch viên truyện tranh chuyên nghiệp (Manga/Manhwa/Manhua/Webtoon/Comic).`,
-    `Đọc ảnh trang truyện (nguồn: ${srcLabel}) và dịch sang ${tgtLabel}.`,
-    `Văn phong: ${styleHint}`,
+    `Quét nhanh toàn bộ khung chữ trong ảnh từ trên xuống dưới (không mô tả tranh). Dịch ${srcLabel} → ${tgtLabel}.`,
+    recallLine,
+    `Phong cách: ${styleHint} ${voiceRule}`,
     formatSeriesProfileSection(seriesProfile),
     formatGlossarySection(glossary),
-    contextSection,
-    naturalVoiceRules,
-    `ĐỊNH DẠNG ĐẦU RA BẮT BUỘC — NDJSON (MỖI BÓNG THOẠI ĐÚNG 1 DÒNG JSON ĐỘC LẬP, KHÔNG BỌC [...], KHÔNG MARKDOWN \`\`\`):`,
-    `{"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","k":"s","d":0}`,
-    `Trong đó:`,
-    `- b: [ymin, xmin, ymax, xmax] số nguyên 0-1000. BẮT BUỘC gom toàn bộ chữ thuộc CÙNG 1 bong bóng thoại vào DUY NHẤT 1 box b bao trọn 100% khối chữ gốc cần xóa (KHÔNG tách vụn 1 bong bóng thành nhiều mảnh).`,
-    `- t: bản dịch gọn, tự nhiên (KHÔNG lặp lại chữ gốc!).`,
-    `- k: "s" (thoại thường), "th" (suy nghĩ), "n" (dẫn chuyện/hộp chữ nhật), "f" (chữ nổi trên nền tranh/SFX).`,
-    `- d: 0 nếu chữ nằm trên nền sáng, 1 nếu chữ nằm trên nền tối/đen.`,
-    `- ${sfxRule}`,
-    `- Thứ tự xuất: từ trên xuống dưới (đọc Manga từ phải sang trái nếu cùng hàng). Nếu trang KHÔNG có chữ, trả về rỗng.`
+    contextText ? `Mạch thoại gần nhất (giữ xưng hô):\n${contextText}` : "",
+    `Nếu ảnh/lát hoàn toàn KHÔNG có chữ cần dịch, chỉ trả về đúng 1 từ: NONE`,
+    `Nếu có chữ, xuất NDJSON thuần (MỖI BÓNG THOẠI 1 DÒNG JSON, KHÔNG [...], KHÔNG \`\`\`):`,
+    `{"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","o":"Original","l":"ko","k":"s","d":0,"s":2}`,
+    `- b: [ymin,xmin,ymax,xmax] nguyên 0..1000 trên toàn bộ ảnh (ymin<ymax là trục DỌC từ trên xuống, xmin<xmax là trục NGANG từ trái sang phải). BẮT BUỘC bao trọn từ ĐỈNH dòng chữ đầu tiên đến ĐÁY dòng chữ cuối cùng (gồm cả furigana & phần đuôi câu) trong cùng 1 bóng thoại/khối dẫn chuyện; KHÔNG bỏ rơi dòng trên hay dòng dưới; CẤM lệch ra mặt nhân vật.`,
+    `- t: bản dịch gọn tự nhiên; o: chữ gốc; l: mã ngôn ngữ ISO ("ja","ko","zh-CN","en"...).`,
+    `- k: "s"(thoại nằm TRONG bóng thoại trắng/bóng gai đen ruột trắng/viền kín), "th"(suy nghĩ trong bóng thoại), "n"(khung dẫn chuyện/chữ trên lề trắng/bài đăng màn hình điện thoại), "f"(chữ hiệu ứng SFX như WHACK/SQUEEZE hoặc chữ nổi nằm TRỰC TIẾP trên tranh vẽ KHÔNG có bóng thoại trắng). ${sfxRule}`,
+    `- d: 0(nền TRONG lòng chữ là màu sáng/trắng — KỂ CẢ bóng viền gai đen nhưng ruột trắng), 1(nền TRONG lòng chữ là đen tuyền/tối và chữ gốc màu trắng).`,
+    `- s: cỡ chữ gốc 1(nhỏ/chú thích/điện thoại), 2(thoại thường), 3(to/nhấn mạnh), 4(hét cực đại/tiêu đề).`
   ]
     .filter(Boolean)
     .join("\n");
 }
 
-// Keep alias export for compatibility
 export const buildComicVisionPrompt = buildComicStreamPrompt;
 
-export function buildTextBatchPrompt({
-  texts,
-  sourceLang = "auto",
-  targetLang = "vi",
-  webStyle = "natural",
-  pageTitle = "",
-  glossary = []
-}) {
-  const srcLabel = sourceLang === "auto" ? "Tự nhận diện" : getLanguageName(sourceLang);
-  const tgtLabel = getLanguageName(targetLang);
-  const styleHint = getWebStyleHint(webStyle);
-  const payload = texts.map((text, id) => ({ id, text }));
-
-  return [
-    `Bạn là dịch giả chuyên nghiệp. Dịch danh sách đoạn văn sau từ "${srcLabel}" sang "${tgtLabel}".`,
-    pageTitle ? `Ngữ cảnh tiêu đề trang: "${pageTitle}"` : "",
-    `Văn phong: ${styleHint}`,
-    formatGlossarySection(glossary),
-    `QUY TẮC:`,
-    `- Giữ nguyên ý nghĩa, sắc thái, tên riêng/code/URL/biến kỹ thuật khi phù hợp.`,
-    `- Trả về JSON array với đúng ${payload.length} phần tử theo dạng: [{"id": 0, "translated": "..."}]`,
-    `- Không gộp, không bỏ sót bất kỳ id nào.`,
-    `DỮ LIỆU ĐẦU VÀO:\n${JSON.stringify(payload)}`
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-export function buildExplainPrompt({ text, translatedText, targetLang = "vi" }) {
-  const tgtLabel = getLanguageName(targetLang);
-  return [
-    `Giải thích ngắn gọn, dễ hiểu bằng ${tgtLabel} về từ vựng, ngữ pháp, sắc thái hoặc thành ngữ trong câu sau.`,
-    `Câu gốc: "${text}"`,
-    translatedText ? `Bản dịch tham khảo: "${translatedText}"` : "",
-    `Trình bày súc tích theo các gạch đầu dòng ngắn: (1) Nghĩa cốt lõi, (2) Từ/cụm đáng chú ý, (3) Sắc thái/ngữ pháp (không dài dòng).`
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-async function parseErrorFromResponse(res) {
-  const errText = await res.text().catch(() => "");
-  let message = `HTTP ${res.status}`;
-  try {
-    const parsed = JSON.parse(errText);
-    if (parsed?.error?.message) message = `HTTP ${res.status}: ${parsed.error.message}`;
-  } catch {
-    if (errText) message = `HTTP ${res.status}: ${errText.slice(0, 260)}`;
-  }
-  const err = new Error(message);
-  err.status = res.status;
-  err.retryAfterMs = parseRetryAfterMs(res.headers?.get?.("retry-after"));
-  return err;
+function normalizeUserContents(contents) {
+  return (contents || []).map((c) => ({
+    role: c.role || "user",
+    parts: c.parts || []
+  }));
 }
 
 /**
- * Streams Gemini `streamGenerateContent?alt=sse` and invokes `onBubble(bubble)`
- * immediately as each NDJSON dialogue line finishes streaming.
- * Disables thinking overhead (`thinkingBudget: 0`) with automatic fallback if unsupported.
+ * Streams Gemini `streamGenerateContent?alt=sse` with clean v1beta REST payload:
+ * - NO `thinkingConfig`
+ * - NO `responseMimeType: "application/json"` (NDJSON multi-line output!)
+ * - Smart 400 Self-Heal: retries once with Minimal Safe Payload on HTTP 400
  */
 export async function callGeminiStreamComic({
   apiKey,
   model = DEFAULT_MODEL,
   contents,
   includeSfx = true,
-  temperature = 0.25,
-  maxOutputTokens = 4096,
+  temperature = 0.2,
+  maxOutputTokens = 2048,
   signal = null,
   timeoutMs = 45000,
   chunkIdleTimeoutMs = 18000,
   fetchImpl = fetch,
   onBubble = null,
-  disableThinking = true
+  onSafetyBlock = null
 }) {
   const safeModel = stripModelPrefix(model) || DEFAULT_MODEL;
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(safeModel)}:streamGenerateContent?alt=sse`;
+  const normalizedContents = normalizeUserContents(contents);
 
-  const attemptStream = async (useThinkingBudgetZero) => {
-    const generationConfig = { temperature, maxOutputTokens };
-    if (useThinkingBudgetZero && !modelsWithoutThinkingConfig.has(safeModel)) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+  const attemptStream = async (minimalSafeMode) => {
+    const generationConfig = minimalSafeMode
+      ? { temperature: 0.2 }
+      : { temperature, maxOutputTokens };
 
     const timeoutController = new AbortController();
     let timedOutKind = null;
@@ -391,8 +373,10 @@ export async function callGeminiStreamComic({
       signal.addEventListener("abort", onExternalAbort, { once: true });
     }
 
-    // Serialize body right away so large inline base64 strings can be GC'd promptly
-    let bodyString = JSON.stringify({ contents, generationConfig });
+    let bodyString = JSON.stringify({
+      contents: normalizedContents,
+      generationConfig
+    });
 
     try {
       const fetchPromise = fetchWithKeyHeaderOrQuery(url, {
@@ -412,7 +396,11 @@ export async function callGeminiStreamComic({
         throw await parseErrorFromResponse(res);
       }
 
-      const decoder = new GeminiSseStreamDecoder({ includeSfx, onBubble });
+      const decoder = new GeminiSseStreamDecoder({
+        includeSfx,
+        onBubble,
+        onSafetyBlock
+      });
 
       if (res.body && typeof res.body.getReader === "function") {
         const reader = res.body.getReader();
@@ -460,7 +448,10 @@ export async function callGeminiStreamComic({
       }
 
       decoder.flush();
-      return decoder.bubbles;
+      const bubbles = decoder.bubbles;
+      bubbles.safetyBlocked = Boolean(decoder.safetyBlocked);
+      bubbles.noText = Boolean(decoder.noText);
+      return bubbles;
     } catch (err) {
       if (timedOutKind === "CHUNK_IDLE_TIMEOUT") {
         const te = new Error("Quá 18 giây không nhận được dữ liệu stream mới từ Gemini");
@@ -484,11 +475,11 @@ export async function callGeminiStreamComic({
   };
 
   try {
-    return await attemptStream(disableThinking);
+    return await attemptStream(false);
   } catch (err) {
-    if (disableThinking && isThinkingConfigError(err?.status, err?.message)) {
-      modelsWithoutThinkingConfig.add(safeModel);
-      return await attemptStream(false);
+    if (Number(err?.status) === 400 && !/api[_\s]?key/i.test(err?.message || "")) {
+      console.warn("[Wipe Gemini] Stream HTTP 400 — retrying with Minimal Safe Payload:", err.message);
+      return await attemptStream(true);
     }
     throw err;
   }
@@ -501,23 +492,23 @@ export async function callGeminiGenerateContent({
   responseMimeType = null,
   responseSchema = null,
   temperature = 0.2,
-  maxOutputTokens = 8192,
+  maxOutputTokens = 2048,
   signal = null,
   timeoutMs = 35000,
   fetchImpl = fetch,
   allowEmptyOnSafety = false,
-  disableThinking = false
+  onSafetyBlock = null
 }) {
   const safeModel = stripModelPrefix(model) || DEFAULT_MODEL;
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(safeModel)}:generateContent`;
+  const normalizedContents = normalizeUserContents(contents);
 
-  const attemptCall = async (useThinkingZero) => {
-    const generationConfig = { temperature, maxOutputTokens };
-    if (responseMimeType) generationConfig.responseMimeType = responseMimeType;
-    if (responseSchema) generationConfig.responseSchema = responseSchema;
-    if (useThinkingZero && !modelsWithoutThinkingConfig.has(safeModel)) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+  const attemptCall = async (minimalSafeMode) => {
+    const generationConfig = minimalSafeMode
+      ? { temperature: 0.2 }
+      : { temperature, maxOutputTokens };
+    if (!minimalSafeMode && responseMimeType) generationConfig.responseMimeType = responseMimeType;
+    if (!minimalSafeMode && responseSchema) generationConfig.responseSchema = responseSchema;
 
     const timeoutController = new AbortController();
     const timer = setTimeout(() => timeoutController.abort("Gemini request timeout"), timeoutMs);
@@ -533,17 +524,24 @@ export async function callGeminiGenerateContent({
       signal.addEventListener("abort", onExternalAbort, { once: true });
     }
 
+    let bodyString = JSON.stringify({
+      contents: normalizedContents,
+      generationConfig
+    });
+
     try {
-      const res = await fetchWithKeyHeaderOrQuery(url, {
+      const fetchPromise = fetchWithKeyHeaderOrQuery(url, {
         apiKey,
         fetchImpl,
         init: {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ contents, generationConfig }),
+          body: bodyString,
           signal: timeoutController.signal
         }
       });
+      bodyString = null;
+      const res = await fetchPromise;
 
       if (!res.ok) throw await parseErrorFromResponse(res);
 
@@ -560,6 +558,7 @@ export async function callGeminiGenerateContent({
 
       if (!text) {
         if (finishReason === "SAFETY" || finishReason === "RECITATION" || data?.promptFeedback?.blockReason) {
+          onSafetyBlock?.(finishReason || data.promptFeedback.blockReason);
           if (allowEmptyOnSafety) return "";
           const err = new Error(
             `Nội dung bị bộ lọc an toàn Gemini chặn (${finishReason || data.promptFeedback.blockReason}).`
@@ -580,50 +579,26 @@ export async function callGeminiGenerateContent({
   };
 
   try {
-    return await attemptCall(disableThinking);
+    return await attemptCall(false);
   } catch (err) {
-    if (disableThinking && isThinkingConfigError(err?.status, err?.message)) {
-      modelsWithoutThinkingConfig.add(safeModel);
-      return await attemptCall(false);
+    if (Number(err?.status) === 400 && err?.code !== "SAFETY_BLOCK" && !/api[_\s]?key/i.test(err?.message || "")) {
+      console.warn("[Wipe Gemini] Non-stream HTTP 400 — retrying with Minimal Safe Payload:", err.message);
+      return await attemptCall(true);
     }
     throw err;
   }
 }
 
-export const VISION_RESPONSE_SCHEMA = {
-  type: "ARRAY",
-  items: {
-    type: "OBJECT",
-    properties: {
-      box_2d: { type: "ARRAY", items: { type: "INTEGER" } },
-      type: { type: "STRING", enum: ["speech", "thought", "narration", "sfx"] },
-      translated: { type: "STRING" },
-      bgColor: { type: "STRING" },
-      textColor: { type: "STRING" }
-    },
-    required: ["box_2d", "type", "translated"]
-  }
-};
-
-export const TEXT_BATCH_RESPONSE_SCHEMA = {
-  type: "ARRAY",
-  items: {
-    type: "OBJECT",
-    properties: {
-      id: { type: "INTEGER" },
-      translated: { type: "STRING" }
-    },
-    required: ["id", "translated"]
-  }
-};
-
-/**
- * Primary ultra-fast Streaming Vision pipeline (`streamGenerateContent?alt=sse` + NDJSON).
- */
 export async function streamComicImageWithPool(keyPool, params) {
+  const validated = validateImagePayload({
+    base64Data: params.base64Data,
+    mimeType: params.mimeType,
+    width: params.width ?? null,
+    height: params.height ?? null
+  });
   const prompt = buildComicStreamPrompt(params);
-  let cleanBase64 = stripBase64DataUrlPrefix(params.base64Data);
-  const mimeType = params.mimeType || "image/jpeg";
+  let cleanBase64 = validated.cleanBase64;
+  const mimeType = validated.mimeType;
   const fetchImpl = params.fetchImpl || fetch;
 
   try {
@@ -639,24 +614,25 @@ export async function streamComicImageWithPool(keyPool, params) {
               apiKey,
               model: activeModel,
               includeSfx: params.includeSfx !== false,
-              temperature: 0.25,
-              maxOutputTokens: 4096,
+              temperature: 0.2,
+              maxOutputTokens: 2048,
               signal: params.signal,
               timeoutMs: params.timeoutMs ?? 45000,
               chunkIdleTimeoutMs: params.chunkIdleTimeoutMs ?? 18000,
               fetchImpl,
               onBubble: params.onBubble,
-              disableThinking: true,
+              onSafetyBlock: params.onSafetyBlock,
               contents: [
                 {
+                  role: "user",
                   parts: [
-                    { text: prompt },
-                    { inline_data: { mime_type: mimeType, data: cleanBase64 } }
+                    { inline_data: { mime_type: mimeType, data: cleanBase64 } },
+                    { text: prompt }
                   ]
                 }
               ]
             }),
-          { signal: params.signal }
+          { signal: params.signal, onWaitingForKey: params.onWaitingForKey }
         )
     });
   } finally {
@@ -664,119 +640,72 @@ export async function streamComicImageWithPool(keyPool, params) {
   }
 }
 
-/**
- * Non-streaming fallback Vision pipeline.
- */
 export async function translateComicImageWithPool(keyPool, params) {
-  const prompt = buildComicStreamPrompt(params);
-  const cleanBase64 = stripBase64DataUrlPrefix(params.base64Data);
-  const mimeType = params.mimeType || "image/jpeg";
+  const validated = validateImagePayload({
+    base64Data: params.base64Data,
+    mimeType: params.mimeType,
+    width: params.width ?? null,
+    height: params.height ?? null
+  });
+  const prompt = buildComicStreamPrompt(params).replace(
+    /Nếu có chữ, xuất NDJSON thuần[\s\S]*$/,
+    'Nếu có chữ, trả về 1 mảng JSON hợp lệ: [{"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","o":"Original","l":"ko","k":"s","d":0,"s":2}]. Nếu không có chữ, trả về [].'
+  );
+  let cleanBase64 = validated.cleanBase64;
+  const mimeType = validated.mimeType;
   const fetchImpl = params.fetchImpl || fetch;
+  let wasSafetyBlocked = false;
 
-  const rawText = await executeWithModelFallback({
-    initialModel: params.model || DEFAULT_MODEL,
-    keyPool,
-    fetchImpl,
-    onModelAutoSwitched: params.onModelAutoSwitched,
-    runWithModel: (activeModel) =>
-      keyPool.execute(
-        (apiKey) =>
-          callGeminiGenerateContent({
-            apiKey,
-            model: activeModel,
-            responseMimeType: "application/json",
-            responseSchema: VISION_RESPONSE_SCHEMA,
-            temperature: 0.2,
-            maxOutputTokens: 4096,
-            signal: params.signal,
-            timeoutMs: 45000,
-            fetchImpl,
-            allowEmptyOnSafety: true,
-            disableThinking: true,
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  { inline_data: { mime_type: mimeType, data: cleanBase64 } }
-                ]
-              }
-            ]
-          }),
-        { signal: params.signal }
-      )
-  });
+  try {
+    const rawText = await executeWithModelFallback({
+      initialModel: params.model || DEFAULT_MODEL,
+      keyPool,
+      fetchImpl,
+      onModelAutoSwitched: params.onModelAutoSwitched,
+      runWithModel: (activeModel) =>
+        keyPool.execute(
+          (apiKey) =>
+            callGeminiGenerateContent({
+              apiKey,
+              model: activeModel,
+              responseMimeType: "application/json",
+              temperature: 0.2,
+              maxOutputTokens: 2048,
+              signal: params.signal,
+              timeoutMs: 45000,
+              fetchImpl,
+              allowEmptyOnSafety: true,
+              onSafetyBlock: (reason) => {
+                wasSafetyBlocked = true;
+                params.onSafetyBlock?.(reason);
+              },
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    { inline_data: { mime_type: mimeType, data: cleanBase64 } },
+                    { text: prompt }
+                  ]
+                }
+              ]
+            }),
+          { signal: params.signal, onWaitingForKey: params.onWaitingForKey }
+        )
+    });
 
-  if (!rawText) return [];
-  const parsed = parseJsonLenient(rawText, []);
-  return normalizeVisionBlocks(parsed, params.includeSfx !== false);
-}
-
-export async function translateTextBatchWithPool(keyPool, params) {
-  const prompt = buildTextBatchPrompt(params);
-  const fetchImpl = params.fetchImpl || fetch;
-
-  const rawText = await executeWithModelFallback({
-    initialModel: params.model || DEFAULT_MODEL,
-    keyPool,
-    fetchImpl,
-    onModelAutoSwitched: params.onModelAutoSwitched,
-    runWithModel: (activeModel) =>
-      keyPool.execute(
-        (apiKey) =>
-          callGeminiGenerateContent({
-            apiKey,
-            model: activeModel,
-            responseMimeType: "application/json",
-            responseSchema: TEXT_BATCH_RESPONSE_SCHEMA,
-            temperature: 0.2,
-            maxOutputTokens: 4096,
-            signal: params.signal,
-            timeoutMs: 35000,
-            fetchImpl,
-            disableThinking: true,
-            contents: [{ parts: [{ text: prompt }] }]
-          }),
-        { signal: params.signal }
-      )
-  });
-
-  const parsed = parseJsonLenient(rawText, []);
-  return normalizeTextBatchResponse(parsed, params.texts.length);
-}
-
-export async function translateSingleTextWithPool(keyPool, params) {
-  const translations = await translateTextBatchWithPool(keyPool, {
-    ...params,
-    texts: [params.text]
-  });
-  return translations[0] || "";
-}
-
-export async function explainTextWithPool(keyPool, params) {
-  const prompt = buildExplainPrompt(params);
-  const fetchImpl = params.fetchImpl || fetch;
-
-  return executeWithModelFallback({
-    initialModel: params.model || DEFAULT_MODEL,
-    keyPool,
-    fetchImpl,
-    onModelAutoSwitched: params.onModelAutoSwitched,
-    runWithModel: (activeModel) =>
-      keyPool.execute(
-        (apiKey) =>
-          callGeminiGenerateContent({
-            apiKey,
-            model: activeModel,
-            temperature: 0.3,
-            maxOutputTokens: 1024,
-            signal: params.signal,
-            timeoutMs: 25000,
-            fetchImpl,
-            contents: [{ parts: [{ text: prompt }] }]
-          }),
-        { signal: params.signal }
-      )
-  });
+    if (!rawText || /^\s*NONE\s*$/i.test(rawText.trim())) {
+      const empty = [];
+      empty.safetyBlocked = wasSafetyBlocked;
+      empty.noText = !wasSafetyBlocked;
+      return empty;
+    }
+    const parsed = parseJsonLenient(rawText, []);
+    const blocks = normalizeVisionBlocks(parsed, params.includeSfx !== false);
+    blocks.safetyBlocked = wasSafetyBlocked;
+    return blocks;
+  } finally {
+    cleanBase64 = null;
+  }
 }
 
 export async function testGeminiApiKey({
@@ -786,45 +715,47 @@ export async function testGeminiApiKey({
   onModelAutoSwitched
 }) {
   const t0 = Date.now();
-  const initialModel = stripModelPrefix(model) || DEFAULT_MODEL;
-  let usedModel = initialModel;
+  let usedModel = stripModelPrefix(model) || DEFAULT_MODEL;
+  let autoSwitched = false;
+  const singlePool = { acquire: () => ({ key: apiKey }) };
+
   try {
-    const run = (activeModel) => {
-      usedModel = activeModel;
-      return callGeminiGenerateContent({
-        apiKey: String(apiKey || "").trim(),
-        model: activeModel,
-        temperature: 0,
-        maxOutputTokens: 16,
-        timeoutMs: 15000,
-        fetchImpl,
-        contents: [{ parts: [{ text: "Reply with exact word: OK" }] }]
-      });
-    };
-
-    const tempPool = { acquire: () => ({ key: String(apiKey || "").trim() }) };
-    const out = await executeWithModelFallback({
-      initialModel,
-      keyPool: tempPool,
+    const reply = await executeWithModelFallback({
+      initialModel: usedModel,
+      keyPool: singlePool,
       fetchImpl,
-      onModelAutoSwitched,
-      runWithModel: run
+      onModelAutoSwitched: async (nextModel, prevModel) => {
+        usedModel = nextModel;
+        autoSwitched = true;
+        if (typeof onModelAutoSwitched === "function") {
+          await onModelAutoSwitched(nextModel, prevModel);
+        }
+      },
+      runWithModel: (activeModel) =>
+        callGeminiGenerateContent({
+          apiKey,
+          model: activeModel,
+          temperature: 0,
+          maxOutputTokens: 32,
+          timeoutMs: 15000,
+          fetchImpl,
+          contents: [{ role: "user", parts: [{ text: 'Reply with only the word "OK".' }] }]
+        })
     });
-
     return {
       ok: true,
-      model: usedModel,
-      autoSwitched: usedModel !== initialModel,
       latencyMs: Date.now() - t0,
-      reply: out.slice(0, 32)
+      model: usedModel,
+      autoSwitched,
+      reply: reply.slice(0, 40)
     };
   } catch (err) {
     return {
       ok: false,
-      model: usedModel,
       latencyMs: Date.now() - t0,
-      status: err.status || 0,
-      error: err.message || String(err)
+      model: usedModel,
+      status: err?.status || 0,
+      error: err?.message || String(err)
     };
   }
 }

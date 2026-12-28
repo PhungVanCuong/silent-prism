@@ -1,7 +1,39 @@
 import { getComicFontFamily } from "../shared/constants.js";
+import { deriveSeriesId } from "../shared/hash.js";
+import { computeIoU, mergeSliceResults, remapBoxFromSlice } from "../shared/slicing.js";
+import {
+  layoutVietnameseText,
+  computeOriginalScaleFontSize,
+  pickReadableTextColor
+} from "../shared/typesetting.js";
 import { RollingContextBuffer } from "../shared/batching.js";
-import { PriorityConcurrencyQueue } from "../shared/queue.js";
-import { computeAdaptiveConcurrency } from "../shared/key-pool.js";
+import { SequentialSlidingWindowQueue } from "../shared/queue.js";
+import { computeDynamicConcurrency } from "../shared/apiKeyPool.js";
+import { getPaintedImageRect } from "../shared/geometry.js";
+import {
+  YELLOW_INDICATOR_COLOR,
+  ERROR_INDICATOR_COLOR,
+  DEFAULT_DARK_BG_TEXT_COLOR,
+  expandBoxPixels,
+  classifyBubbleInterior,
+  resolveBubbleTextStyle,
+  shouldForceNoBoxOverlay,
+  resolveSfxBubbleCollisions,
+  expandAdjacentWhiteBgLines,
+  buildBubbleWipePatch,
+  sampleGradientFill,
+  planGuaranteedBackdrop,
+  computeYellowIndicatorGeometry
+} from "../shared/inpainting.js";
+import {
+  ChapterProgressTracker,
+  shouldConservativeSkipImage,
+  planManhwaBatches,
+  unmapStitchedBox,
+  unmapStitchedBlocks
+} from "../shared/stitching.js";
+import { sortBubblesForReading } from "../shared/tts-engine.js";
+import { SmoothCameraController } from "../shared/smooth-camera.js";
 import {
   runtimeBridge,
   sendMessageSafe,
@@ -9,89 +41,106 @@ import {
   isContextInvalidatedError,
   CONTEXT_INVALIDATED_MESSAGE
 } from "../shared/runtime-bridge.js";
-import { mergeSliceResults, remapBoxFromSlice, computeIoU } from "../shared/slicing.js";
-import { getPaintedImageRect } from "../shared/geometry.js";
-import {
-  expandBoxPixels,
-  sampleCleanBackgroundRgb,
-  buildBubbleWipePatch,
-  buildEdgeInterpolatedPatch
-} from "../shared/inpainting.js";
-import {
-  fitTextToBox,
-  rgbToHex,
-  pickReadableTextColor
-} from "../shared/typesetting.js";
-import { deriveSeriesId } from "../shared/hash.js";
 import {
   resolveImageSource,
   eagerActivateLazyImage,
   acquireUntaintedImage,
-  buildCompressedSlices
+  captureElementViaVisibleTab,
+  sampleFastSkipThumbnail,
+  detectColorComic,
+  buildCompressedSlices,
+  renderTurboManhwaBatch
 } from "./image-fetcher.js";
 
-const OVERLAY_HOST_ATTR = "data-wipe-overlay-host";
-let fontsInjected = false;
+const OVERLAY_HOST_ATTR = "data-wipe-gemini-overlay";
+const FONT_STYLE_ID = "wipe-gemini-manga-fonts";
 
 /**
- * Registers bundled offline Vietnamese manga fonts (`WipeNunito` & `WipeMali`)
- * from extension `assets/fonts/*.woff2` so <canvas> typesetting works on any site.
+ * Pure helper: sorts comic image items strictly from TOP to BOTTOM (`rect.top + scrollTop`, tie-break `left`).
+ * Exported so automated tests verify exact Index 0 -> N-1 ordering!
  */
+export function sortItemsTopToBottom(items) {
+  return (items || []).slice().sort((a, b) => {
+    const dy = (a.docTop ?? 0) - (b.docTop ?? 0);
+    if (Math.abs(dy) > 4) return dy;
+    return (a.docLeft ?? 0) - (b.docLeft ?? 0);
+  });
+}
+
 function ensureMangaFontsLoaded() {
-  if (fontsInjected || typeof document === "undefined" || !chrome?.runtime?.getURL) return;
-  fontsInjected = true;
+  if (typeof document === "undefined" || document.getElementById(FONT_STYLE_ID)) return;
   try {
-    const url = (name) => chrome.runtime.getURL(`assets/fonts/${name}`);
+    const u = (p) => chrome.runtime.getURL(`assets/fonts/${p}`);
     const style = document.createElement("style");
-    style.id = "wipe-gemini-manga-fonts";
+    style.id = FONT_STYLE_ID;
     style.textContent = `
       @font-face {
-        font-family: 'WipeNunito';
+        font-family: 'WipeBaloo2';
+        src: url('${u("baloo2-800-vi.woff2")}') format('woff2');
+        font-weight: 700 800;
         font-style: normal;
-        font-weight: 700;
         font-display: swap;
-        src: url('${url("nunito-700-vi.woff2")}') format('woff2');
-        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+1EA0-1EF9, U+20AB;
+        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
       }
       @font-face {
-        font-family: 'WipeNunito';
+        font-family: 'WipeBaloo2';
+        src: url('${u("baloo2-800-latin.woff2")}') format('woff2');
+        font-weight: 700 800;
         font-style: normal;
-        font-weight: 700;
         font-display: swap;
-        src: url('${url("nunito-700-latin.woff2")}') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
       }
       @font-face {
         font-family: 'WipeNunito';
-        font-style: italic;
+        src: url('${u("nunito-700-vi.woff2")}') format('woff2');
         font-weight: 700;
+        font-style: normal;
         font-display: swap;
-        src: url('${url("nunito-700i-vi.woff2")}') format('woff2');
-        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+1EA0-1EF9, U+20AB;
+        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
       }
       @font-face {
         font-family: 'WipeNunito';
-        font-style: italic;
+        src: url('${u("nunito-700-latin.woff2")}') format('woff2');
         font-weight: 700;
+        font-style: normal;
         font-display: swap;
-        src: url('${url("nunito-700i-latin.woff2")}') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'WipeNunito';
+        src: url('${u("nunito-700i-vi.woff2")}') format('woff2');
+        font-weight: 700;
+        font-style: italic;
+        font-display: swap;
+        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+      }
+      @font-face {
+        font-family: 'WipeNunito';
+        src: url('${u("nunito-700i-latin.woff2")}') format('woff2');
+        font-weight: 700;
+        font-style: italic;
+        font-display: swap;
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
       }
       @font-face {
         font-family: 'WipeMali';
-        font-style: normal;
+        src: url('${u("mali-700-vi.woff2")}') format('woff2');
         font-weight: 700;
+        font-style: normal;
         font-display: swap;
-        src: url('${url("mali-700-vi.woff2")}') format('woff2');
-        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+1EA0-1EF9, U+20AB;
+        unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
       }
       @font-face {
         font-family: 'WipeMali';
-        font-style: normal;
+        src: url('${u("mali-700-latin.woff2")}') format('woff2');
         font-weight: 700;
+        font-style: normal;
         font-display: swap;
-        src: url('${url("mali-700-latin.woff2")}') format('woff2');
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
+    document.fonts?.load?.("800 18px WipeBaloo2").catch(() => {});
     document.fonts?.load?.("700 16px WipeNunito").catch(() => {});
     document.fonts?.load?.("italic 700 16px WipeNunito").catch(() => {});
     document.fonts?.load?.("700 16px WipeMali").catch(() => {});
@@ -101,33 +150,46 @@ function ensureMangaFontsLoaded() {
 }
 
 export class ComicVisionEngine {
-  constructor(getSettings, onProgress) {
+  constructor(getSettings, onProgress, options = {}) {
     this._getSettings = getSettings;
     this._onProgress = typeof onProgress === "function" ? onProgress : () => {};
+    this._onPlaylistChanged = typeof options.onPlaylistChanged === "function" ? options.onPlaylistChanged : null;
     this._enabled = false;
     this._peeking = false;
     this._overlayModeOverride = null;
-    this._seriesId = deriveSeriesId(location.href);
+    this._seriesId = deriveSeriesId(typeof location !== "undefined" ? location.href : "");
     this._contextBuffer = new RollingContextBuffer(10);
-    this._chapterQueue = new PriorityConcurrencyQueue({
-      concurrency: 2,
-      staggerMs: 250,
+    this._tracker = new ChapterProgressTracker();
+    this._camera = new SmoothCameraController({ enabled: true, focusRatio: 0.4, deadzonePx: 60 });
+    this._chapterQueue = new SequentialSlidingWindowQueue({
+      concurrency: 3,
+      staggerMs: 100,
       jobTimeoutMs: 45000,
+      lookAheadCount: 3,
+      onLookAhead: (task) => this._prewarmRecord(task.id),
       onIdle: () => this._onChapterQueueIdle()
     });
     this._mutationObserver = null;
     this._mutationTimer = null;
     this._resizeObserver = null;
-    this._scrollReprioTimer = null;
     this._records = new Map(); // element -> record
-    this._recordOrder = []; // DOM scan order
-    this._waitingForLoad = new WeakSet(); // lazy images waiting for `load` event
-    this._modifiedContainers = new Map(); // container -> original inline position
-    this._activePorts = new Map(); // element -> Set<Port>
-    this._autoSweepDone = false;
+    this._recordsById = new Map(); // imgId -> record
+    this._recordOrder = [];
+    this._waitingForLoad = new WeakSet();
+    this._modifiedContainers = new Map();
+    this._activePorts = new Map();
+    this._verifyPassCount = 0;
     this._contextInvalidated = false;
-    this._baseConcurrency = 2;
-    this._stats = { total: 0, translated: 0, loading: 0, errors: 0, streaming: false, contextInvalidated: false };
+    this._baseConcurrency = 3;
+    this._readingDirection = "auto";
+    this._poolMetrics = { totalCount: 0, healthyCount: 0, perKeyConcurrency: 2, totalConcurrency: 2 };
+    this._watchdogTimer = null;
+    this._stallThresholdMs = options.stallThresholdMs ?? 25000;
+    this._acquireImageFn = options.acquireUntaintedImage || acquireUntaintedImage;
+    this._captureVisibleTabFn = options.captureElementViaVisibleTab || captureElementViaVisibleTab;
+    this._ttsActive = false;
+    this._onBubbleJump = null;
+    this._stats = this._buildStatsSnapshot();
   }
 
   get enabled() {
@@ -142,13 +204,46 @@ export class ComicVisionEngine {
     return { ...this._stats };
   }
 
+  get camera() {
+    return this._camera;
+  }
+
+  setCameraAutoFollow(enabled) {
+    this._camera.setEnabled(enabled);
+  }
+
+  setReadingDirection(dir) {
+    if (dir === "auto" || dir === "ltr" || dir === "rtl") {
+      this._readingDirection = dir;
+    }
+  }
+
+  setPoolMetrics(metrics) {
+    if (!metrics || typeof metrics !== "object") return;
+    this._poolMetrics = { ...this._poolMetrics, ...metrics };
+    if (Number.isFinite(metrics.totalConcurrency) && metrics.totalConcurrency >= 2) {
+      this._baseConcurrency = metrics.totalConcurrency;
+      this._chapterQueue.setConcurrency(this._baseConcurrency);
+    }
+    this._recomputeStats();
+  }
+
   async start() {
     ensureMangaFontsLoaded();
     const settings = await this._getSettings();
     const keyCount = (settings.apiKeys || []).filter(Boolean).length;
-    this._baseConcurrency = computeAdaptiveConcurrency(keyCount, settings.concurrency);
+    const perKey = Math.max(1, Math.min(3, Number(settings.perKeyConcurrency) || 2));
+    this._baseConcurrency = computeDynamicConcurrency(keyCount, perKey);
+    this._poolMetrics = {
+      totalCount: keyCount,
+      healthyCount: keyCount,
+      perKeyConcurrency: perKey,
+      totalConcurrency: this._baseConcurrency
+    };
     this._chapterQueue.setConcurrency(this._baseConcurrency);
-    this._autoSweepDone = false;
+    this._camera.setEnabled(settings.ttsAutoFollowCamera !== false);
+    this._readingDirection = settings.ttsReadingDirection || "auto";
+    this._verifyPassCount = 0;
     this._contextInvalidated = false;
 
     if (this._enabled) {
@@ -156,8 +251,9 @@ export class ComicVisionEngine {
       return;
     }
     this._enabled = true;
-    this._seriesId = deriveSeriesId(location.href);
+    this._seriesId = deriveSeriesId(typeof location !== "undefined" ? location.href : "");
     runtimeBridge.startKeepAlive();
+    this._startStallWatchdog();
 
     this._resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -166,7 +262,6 @@ export class ComicVisionEngine {
           this._positionOverlay(rec);
           if (rec.blocks?.length) this._renderAllBlocks(rec);
         } else {
-          // Container resized -> sync any child records inside it
           for (const r of this._records.values()) {
             if (r.container === entry.target) {
               this._positionOverlay(r);
@@ -187,12 +282,12 @@ export class ComicVisionEngine {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["src", "data-src", "data-original", "srcset"]
+      attributeFilter: ["src", "data-src", "data-original", "data-lazy-src", "data-url", "srcset", "data-srcset"]
     });
 
-    // Scroll listener ONLY reprioritizes the chapter scheduler — NEVER moves DOM overlays!
-    window.addEventListener("scroll", this._onScrollReprioritize, { passive: true });
-    window.addEventListener("resize", this._onResize, { passive: true });
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", this._onResize, { passive: true });
+    }
 
     await this.scanPage();
   }
@@ -200,15 +295,19 @@ export class ComicVisionEngine {
   stop({ removeOverlays = true } = {}) {
     const wasEnabled = this._enabled;
     this._enabled = false;
+    this._ttsActive = false;
+    this._onBubbleJump = null;
+    this._stopStallWatchdog();
+    this._camera.cancel();
     if (wasEnabled) runtimeBridge.stopKeepAlive();
     this._mutationObserver?.disconnect();
     this._mutationObserver = null;
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
-    window.removeEventListener("scroll", this._onScrollReprioritize);
-    window.removeEventListener("resize", this._onResize);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("resize", this._onResize);
+    }
     clearTimeout(this._mutationTimer);
-    clearTimeout(this._scrollReprioTimer);
 
     this._chapterQueue.clear("Comic mode stopped");
 
@@ -221,31 +320,38 @@ export class ComicVisionEngine {
 
     if (removeOverlays) {
       for (const rec of this._records.values()) {
+        clearTimeout(rec.fadeTimer);
         rec.host?.remove();
         rec.sourceCleanup?.();
         rec.sampleCanvas = null;
         rec.sampleCtx = null;
+        rec.sampleImageData = null;
+        rec.preparedPromise = null;
       }
       this._records.clear();
+      this._recordsById.clear();
       this._recordOrder = [];
+      this._tracker.clear();
 
-      // Restore any container whose inline position we changed from static -> relative
       for (const [container, origPos] of this._modifiedContainers.entries()) {
         if (container?.isConnected) container.style.position = origPos;
       }
       this._modifiedContainers.clear();
 
-      this._stats = { total: 0, translated: 0, loading: 0, errors: 0, streaming: false };
-      this._emitStats();
+      this._recomputeStats();
     }
   }
 
-  resetForSpaNavigation() {
-    this._seriesId = deriveSeriesId(location.href);
+  resetForSpaNavigation(debounceMs = 450) {
+    this._seriesId = deriveSeriesId(typeof location !== "undefined" ? location.href : "");
     this._contextBuffer.reset();
     const wasEnabled = this._enabled;
     this.stop({ removeOverlays: true });
-    if (wasEnabled) this.start();
+    if (wasEnabled) {
+      setTimeout(() => {
+        if (!this._enabled) this.start();
+      }, debounceMs);
+    }
   }
 
   setPeeking(peeking) {
@@ -273,58 +379,477 @@ export class ComicVisionEngine {
   async retranslateCurrentVisible() {
     const target = this._findBestVisibleRecord();
     if (!target) return false;
-    this._enqueueRecord(target, { bypassCache: true, forcePriority: 0 });
+    target.preparedPromise = null;
+    this._enqueueRecordSequential(target, { bypassCache: true, orderOverride: -1 });
     return true;
   }
 
   /**
-   * Retries every failed or still-idle image in the chapter (triggered by Dock button or Auto-Sweep).
+   * 100% Non-Destructive Surgical Retry:
+   * STRICTLY filters and queues ONLY records whose tracker status is `"error"`
+   * (and inside multi-slice Manhwa images, retries ONLY the failed slices while keeping
+   * all succeeded slices intact!). NEVER resets, clears, invalidates cache, or calls
+   * Gemini API for any `"done"`, `"no_text"`, or `"safety_blocked"` image.
    */
   retryFailedImages({ slowSweep = false } = {}) {
     if (this._contextInvalidated) return 0;
     const candidates = [];
-    for (const rec of this._records.values()) {
-      if (!rec.el.isConnected) continue;
-      if (rec.status === "error" || rec.status === "idle") {
-        if (rec.lastErrorCode === "CONTEXT_INVALIDATED" || rec.lastErrorCode === "NO_API_KEYS") continue;
-        candidates.push(rec);
-      }
+    for (const rec of this._recordOrder) {
+      if (!rec.el?.isConnected) continue;
+      const st = this._tracker.get(rec.id)?.status;
+      if (st !== "error") continue;
+      if (rec.lastErrorCode === "CONTEXT_INVALIDATED" || rec.lastErrorCode === "NO_API_KEYS") continue;
+      candidates.push(rec);
     }
     if (candidates.length === 0) return 0;
 
     if (slowSweep) {
-      this._chapterQueue.setConcurrency(1);
+      this._chapterQueue.setConcurrency(Math.max(1, Math.min(2, this._baseConcurrency)));
     } else {
       this._chapterQueue.setConcurrency(this._baseConcurrency);
-      this._autoSweepDone = false;
+      this._verifyPassCount = 0;
     }
 
     for (const rec of candidates) {
-      rec.status = "idle";
-      this._enqueueRecord(rec, { bypassCache: false });
+      const onlyFailedSlices = Boolean(rec.sliceResultsMap?.size > 0 && rec.failedSlices?.length > 0);
+      rec.preparedPromise = null;
+      if (rec.errBanner) rec.errBanner.hidden = true;
+      this._tracker.setState(rec.id, "queued");
+      this._enqueueRecordSequential(rec, { bypassCache: true, onlyFailedSlices });
     }
     this._recomputeStats();
     return candidates.length;
   }
 
+  /**
+   * Surgically retries ONE specific failed image (`imgId`) without touching any other image
+   * (preserving already-succeeded slices if this is a multi-slice Manhwa strip).
+   */
+  retrySingleImage(imgId) {
+    if (this._contextInvalidated) return false;
+    const rec = this._recordsById.get(imgId);
+    if (!rec || !rec.el?.isConnected) return false;
+    if (rec.lastErrorCode === "CONTEXT_INVALIDATED" || rec.lastErrorCode === "NO_API_KEYS") return false;
+
+    const onlyFailedSlices = Boolean(rec.sliceResultsMap?.size > 0 && rec.failedSlices?.length > 0);
+    rec.preparedPromise = null;
+    if (rec.errBanner) rec.errBanner.hidden = true;
+    this._tracker.setState(rec.id, "queued");
+    this._enqueueRecordSequential(rec, { bypassCache: true, orderOverride: -1, onlyFailedSlices });
+    this._recomputeStats();
+    return true;
+  }
+
+  /**
+   * Error Inspector Jump-To-Location:
+   * Smoothly pans the camera straight to the exact failed image (or exact failed slice!),
+   * activates a pulsing red/orange highlight border around it, and shows the inline error
+   * banner with a 1-click `[↻ Dịch lại ảnh này]` button.
+   */
+  jumpToImage(imgId) {
+    const rec = this._recordsById.get(imgId);
+    if (!rec || !rec.el?.isConnected) return false;
+
+    // Clear error highlight on other images cleanly
+    for (const other of this._records.values()) {
+      if (other !== rec && other.errorFocus) {
+        other.errorFocus = false;
+        other.wrap?.classList.remove("error-focus");
+        if (other.errBanner) other.errBanner.hidden = true;
+        if (other.blocks?.length || other.errorSliceNorms?.length) {
+          this._renderAllBlocks(other);
+        }
+      }
+    }
+
+    const entry = this._tracker.get(rec.id);
+    const pageNum = entry?.pageNumber || rec.pageNumber || rec.order + 1;
+    const reason = entry?.reason || "Lỗi không xác định";
+    const sliceTag =
+      entry?.failedSlices?.length > 0 && (entry?.totalSlices || 1) > 1
+        ? ` (Lát ${entry.failedSlices.join(",")}/${entry.totalSlices})`
+        : "";
+
+    rec.errorFocus = true;
+    rec.wrap?.classList.add("error-focus");
+    if (rec.errBanner && rec.errBannerText) {
+      rec.errBannerText.textContent = `⚠ Ảnh #${pageNum}${sliceTag} bị lỗi: ${reason}`;
+      rec.errBanner.hidden = false;
+    }
+
+    this._positionOverlay(rec);
+    if (rec.errorSliceNorms?.length || rec.blocks?.length) {
+      this._renderAllBlocks(rec);
+    }
+
+    const rect = rec.el.getBoundingClientRect();
+    let targetCenterY = rect.top + Math.min(rect.height / 2, 320);
+    if (rec.errorSliceNorms?.length > 0) {
+      const [ny0, ny1] = rec.errorSliceNorms[0];
+      targetCenterY = rect.top + ((ny0 + ny1) / 2) * rect.height;
+    } else if (rect.height > 0 && rect.height <= 1200) {
+      targetCenterY = rect.top + rect.height / 2;
+    }
+
+    this._camera.panToBubble({
+      anchorEl: rec.el,
+      bubbleViewportCenterY: targetCenterY,
+      force: true,
+      focusRatio: 0.5,
+      deadzonePx: 12
+    });
+    return true;
+  }
+
+  _startStallWatchdog() {
+    this._stopStallWatchdog();
+    this._watchdogTimer = setInterval(() => {
+      if (this._enabled && !this._contextInvalidated) {
+        this.runStallWatchdogTick(Date.now());
+      }
+    }, 5000);
+  }
+
+  _stopStallWatchdog() {
+    if (this._watchdogTimer) {
+      clearInterval(this._watchdogTimer);
+      this._watchdogTimer = null;
+    }
+  }
+
+  /**
+   * Auto-Stall Watchdog (runs every 5s while Comic Mode is active):
+   *  1. Any image stuck in `translating` (yellow dashed border) for > 25s is aborted,
+   *     released, reset to `queued`, and immediately re-enqueued on a healthy API key.
+   *  2. If `activeWorkers === 0` while unfinished (`queued` / `error`) images remain,
+   *     immediately wakes up the queue top-to-bottom until 100% of the chapter finishes.
+   */
+  runStallWatchdogTick(nowMs = Date.now()) {
+    if (!this._enabled || this._contextInvalidated) {
+      return { rescuedCount: 0, resumedCount: 0 };
+    }
+    let rescuedCount = 0;
+    let resumedCount = 0;
+
+    for (const rec of this._recordOrder) {
+      if (!rec.el?.isConnected) continue;
+      const st = this._tracker.get(rec.id)?.status;
+      if (
+        st === "translating" &&
+        rec.translatingStartedAt > 0 &&
+        nowMs - rec.translatingStartedAt > this._stallThresholdMs
+      ) {
+        this._chapterQueue.cancel(rec.id, "Auto-Stall Watchdog (>25s)");
+        const ports = this._activePorts.get(rec.el);
+        if (ports) {
+          for (const p of ports) {
+            try { p.disconnect(); } catch { /* ignore */ }
+          }
+          ports.clear();
+        }
+        rec.activeSliceNorm = null;
+        rec.translatingStartedAt = 0;
+        rec.preparedPromise = null;
+        rec.wrap?.classList.remove("translating");
+        this._tracker.setState(rec.id, "queued");
+        this._enqueueRecordSequential(rec, { bypassCache: false });
+        rescuedCount++;
+      }
+    }
+
+    if (this._chapterQueue.activeCount === 0 && this._chapterQueue.size === 0) {
+      for (const rec of this._recordOrder) {
+        if (!rec.el?.isConnected) continue;
+        const st = this._tracker.get(rec.id)?.status;
+        if (st !== "queued" && st !== "error") continue;
+        if (rec.lastErrorCode === "CONTEXT_INVALIDATED" || rec.lastErrorCode === "NO_API_KEYS") continue;
+        const onlyFailedSlices = Boolean(rec.sliceResultsMap?.size > 0 && rec.failedSlices?.length > 0);
+        this._tracker.setState(rec.id, "queued");
+        this._enqueueRecordSequential(rec, { bypassCache: st === "error", onlyFailedSlices });
+        resumedCount++;
+      }
+      if (resumedCount === 0 && typeof document !== "undefined" && document.querySelectorAll) {
+        this.scanPage().catch(() => {});
+      }
+    }
+
+    if (rescuedCount > 0 || resumedCount > 0) {
+      this._recomputeStats();
+    }
+    return { rescuedCount, resumedCount };
+  }
+
+  /**
+   * Button `▶ Dịch tiếp`:
+   * Re-scans the full chapter `#1 -> #N`, gathers ALL untranslated/stalled/error images
+   * while STRICTLY SKIPPING 100% of `done` images (0 cache clears, 0 Gemini calls on `done`),
+   * and launches parallel multi-key translation top-to-bottom!
+   */
+  async resumeUntranslatedImages() {
+    if (this._contextInvalidated) return { queuedCount: 0, skippedDoneCount: 0 };
+    if (typeof document !== "undefined" && document.querySelectorAll) {
+      await this.scanPage();
+    }
+
+    this._chapterQueue.setConcurrency(this._baseConcurrency);
+    this._verifyPassCount = 0;
+
+    let queuedCount = 0;
+    let skippedDoneCount = 0;
+    const nowMs = Date.now();
+
+    for (const rec of this._recordOrder) {
+      if (!rec.el?.isConnected) continue;
+      const st = this._tracker.get(rec.id)?.status;
+      if (st === "done") {
+        skippedDoneCount++;
+        continue;
+      }
+      if (st === "no_text" || st === "safety_blocked") continue;
+      if (rec.lastErrorCode === "CONTEXT_INVALIDATED" || rec.lastErrorCode === "NO_API_KEYS") continue;
+
+      if (st === "translating") {
+        const isActuallyRunning = this._chapterQueue.has(rec.id);
+        const isStalled = rec.translatingStartedAt > 0 && nowMs - rec.translatingStartedAt > 15000;
+        if (isActuallyRunning && !isStalled) continue;
+        this._chapterQueue.cancel(rec.id, "Resume reset stalled image");
+        rec.activeSliceNorm = null;
+        rec.translatingStartedAt = 0;
+        rec.wrap?.classList.remove("translating");
+      }
+
+      const onlyFailedSlices = Boolean(rec.sliceResultsMap?.size > 0 && rec.failedSlices?.length > 0);
+      rec.preparedPromise = null;
+      if (rec.errBanner) rec.errBanner.hidden = true;
+      this._tracker.setState(rec.id, "queued");
+      this._enqueueRecordSequential(rec, {
+        bypassCache: st === "error",
+        onlyFailedSlices
+      });
+      queuedCount++;
+    }
+
+    this._recomputeStats();
+    return { queuedCount, skippedDoneCount };
+  }
+
+  _flashRadarScanFrame() {
+    if (typeof document === "undefined" || !document.body) return;
+    try {
+      const existing = document.getElementById("wipe-gemini-radar-flash");
+      if (existing) existing.remove();
+      const overlay = document.createElement("div");
+      overlay.id = "wipe-gemini-radar-flash";
+      overlay.setAttribute(OVERLAY_HOST_ATTR, "1");
+      overlay.style.cssText =
+        `position:fixed;inset:8px;z-index:2147483635;pointer-events:none;border-radius:14px;` +
+        `border:3px solid ${YELLOW_INDICATOR_COLOR};` +
+        `box-shadow:inset 0 0 28px rgba(250,204,21,0.32),0 0 22px rgba(250,204,21,0.55);` +
+        `transition:opacity 0.35s ease;opacity:1;`;
+      document.body.appendChild(overlay);
+      setTimeout(() => { overlay.style.opacity = "0"; }, 420);
+      setTimeout(() => { overlay.remove(); }, 820);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Button `📸 Quét màn hình` (Capture & High-Recall Scan From Current Viewport):
+   *  - Flashes a golden radar frame around the viewport
+   *  - STRICTLY SKIPS 100% of already-completed (`done`) images
+   *  - For on-screen missed/no_text/error/queued/stalled images: bypasses cache & fast-skip,
+   *    forces High-Res (`1150px`) High-Recall scanning with `captureVisibleTab` fallback if canvas is locked!
+   *  - Immediately checks 1 missed upper neighbor (if any), then sweeps down through the rest of the chapter!
+   */
+  async scanVisibleScreen() {
+    if (this._contextInvalidated) {
+      return { scannedVisibleCount: 0, queuedFollowupCount: 0, skippedDoneCount: 0 };
+    }
+    this._flashRadarScanFrame();
+    if (typeof document !== "undefined" && document.querySelectorAll) {
+      await this.scanPage();
+    }
+
+    const vh = (typeof window !== "undefined" ? window.innerHeight : 800) || 800;
+    const visibleIndices = [];
+    let skippedDoneCount = 0;
+
+    this._recordOrder.forEach((rec, idx) => {
+      if (!rec.el?.isConnected) return;
+      const rect = rec.el.getBoundingClientRect?.();
+      if (!rect || rect.height <= 0) return;
+      if (rect.bottom > 0 && rect.top < vh) {
+        visibleIndices.push(idx);
+      }
+    });
+
+    let scannedVisibleCount = 0;
+    let queuedFollowupCount = 0;
+
+    const launchHighRecall = (rec, orderOverride) => {
+      const st = this._tracker.get(rec.id)?.status;
+      if (st === "done") {
+        skippedDoneCount++;
+        return false;
+      }
+      if (st === "translating") {
+        this._chapterQueue.cancel(rec.id, "Screen scan override");
+        rec.activeSliceNorm = null;
+        rec.translatingStartedAt = 0;
+        rec.wrap?.classList.remove("translating");
+      }
+      rec.preparedPromise = null;
+      if (rec.errBanner) rec.errBanner.hidden = true;
+      this._tracker.setState(rec.id, "queued");
+      this._enqueueRecordSequential(rec, {
+        bypassCache: true,
+        orderOverride,
+        bypassFastSkip: true,
+        highRecall: true,
+        highResMaxWidth: 1150,
+        allowVisibleTabFallback: true
+      });
+      return true;
+    };
+
+    // 1. Highest priority: on-screen missed images (no_text, error, queued, stalled translating — NEVER `done`)
+    const handled = new Set();
+    for (const idx of visibleIndices) {
+      const rec = this._recordOrder[idx];
+      if (!rec) continue;
+      handled.add(idx);
+      if (launchHighRecall(rec, -200 + idx)) scannedVisibleCount++;
+    }
+
+    // 2. Check immediate missed upper neighbor right above viewport (if not done)
+    const firstVis = visibleIndices.length > 0 ? visibleIndices[0] : -1;
+    if (firstVis > 0 && !handled.has(firstVis - 1)) {
+      const aboveRec = this._recordOrder[firstVis - 1];
+      const st = aboveRec ? this._tracker.get(aboveRec.id)?.status : null;
+      if (aboveRec && st !== "done" && (st === "no_text" || st === "error" || st === "queued" || st === "translating")) {
+        handled.add(firstVis - 1);
+        if (launchHighRecall(aboveRec, -50)) queuedFollowupCount++;
+      }
+    }
+
+    // 3. Sweep downwards through remaining untranslated images to end of chapter (skipping all `done`)
+    const startAfter = visibleIndices.length > 0 ? visibleIndices[visibleIndices.length - 1] + 1 : 0;
+    for (let i = startAfter; i < this._recordOrder.length; i++) {
+      if (handled.has(i)) continue;
+      const rec = this._recordOrder[i];
+      if (!rec?.el?.isConnected) continue;
+      const st = this._tracker.get(rec.id)?.status;
+      if (st === "done") {
+        skippedDoneCount++;
+        continue;
+      }
+      if (st === "queued" || st === "error") {
+        this._tracker.setState(rec.id, "queued");
+        this._enqueueRecordSequential(rec, { bypassCache: st === "error" });
+        queuedFollowupCount++;
+      }
+    }
+
+    this._recomputeStats();
+    return { scannedVisibleCount, queuedFollowupCount, skippedDoneCount };
+  }
+
+  /**
+   * Builds a chapter-wide Bilingual Audio TTS playlist strictly ordered top-to-bottom (`#1 -> #N`)
+   * with configurable Reading Direction (`auto` / `ltr` T→P / `rtl` P→T) & Band-Clustered ordering!
+   */
+  buildTtsPlaylist(onJumpCallback) {
+    this._onBubbleJump = typeof onJumpCallback === "function" ? onJumpCallback : null;
+    this._ttsActive = Boolean(onJumpCallback);
+
+    const items = [];
+    for (const rec of this._recordOrder) {
+      if (!rec.el?.isConnected || !rec.blocks?.length) continue;
+      if (rec.canvas?.style) {
+        rec.canvas.style.pointerEvents = this._ttsActive ? "auto" : "none";
+        rec.canvas.style.cursor = this._ttsActive ? "pointer" : "default";
+      }
+
+      const direction =
+        this._readingDirection === "ltr" || this._readingDirection === "rtl"
+          ? this._readingDirection
+          : rec.isLikelyColor
+            ? "ltr"
+            : "rtl";
+      const ordered = sortBubblesForReading(rec.blocks, direction);
+
+      for (const bubble of ordered) {
+        const idxInRec = rec.blocks.indexOf(bubble);
+        const itemIndex = items.length;
+        items.push({
+          id: `${rec.id}:${idxInRec}`,
+          rec,
+          bubbleIndex: idxInRec,
+          text: bubble.translated,
+          translated: bubble.translated,
+          original: bubble.original || "",
+          sourceLang: bubble.sourceLang || "",
+          onHighlight: () => {
+            rec.readingBubbleIndex = idxInRec;
+            this._renderAllBlocks(rec);
+          },
+          onFocusCamera: () => {
+            this._focusBubbleWithCamera(rec, bubble);
+          },
+          onClear: () => {
+            if (rec.readingBubbleIndex === idxInRec) {
+              rec.readingBubbleIndex = -1;
+              this._renderAllBlocks(rec);
+            }
+          }
+        });
+        bubble._ttsPlaylistIndex = itemIndex;
+      }
+    }
+    return items;
+  }
+
+  _focusBubbleWithCamera(rec, bubble) {
+    if (!rec?.canvas || !bubble?.box_2d) return;
+    const cRect = rec.canvas.getBoundingClientRect();
+    if (cRect.height <= 0) return;
+    const [ymin, , ymax] = bubble.box_2d;
+    const bubbleViewportCenterY = cRect.top + (((ymin + ymax) / 2) / 1000) * cRect.height;
+    this._camera.panToBubble({
+      anchorEl: rec.el,
+      bubbleViewportCenterY
+    });
+  }
+
+  clearTtsHighlight() {
+    this._ttsActive = false;
+    this._onBubbleJump = null;
+    this._camera.cancel();
+    for (const rec of this._records.values()) {
+      rec.canvas.style.pointerEvents = "none";
+      rec.canvas.style.cursor = "default";
+      if (rec.readingBubbleIndex !== -1) {
+        rec.readingBubbleIndex = -1;
+        this._renderAllBlocks(rec);
+      }
+    }
+  }
+
+  /**
+   * 100% Zero-Skip Auto-Verify Pass:
+   * When the sequential window finishes, inspects every image `0 -> N-1` and re-translates
+   * any unfinished or transiently failed image automatically!
+   */
   _onChapterQueueIdle() {
     if (!this._enabled || this._contextInvalidated) return;
-    // After first full pass reaches end of chapter, automatically sweep transient failures at concurrency=1
-    if (!this._autoSweepDone) {
-      const hasRetryableErrors = [...this._records.values()].some(
-        (r) =>
-          r.el.isConnected &&
-          r.status === "error" &&
-          r.lastErrorCode !== "CONTEXT_INVALIDATED" &&
-          r.lastErrorCode !== "NO_API_KEYS"
-      );
-      if (hasRetryableErrors) {
-        this._autoSweepDone = true;
-        this.retryFailedImages({ slowSweep: true });
+    if (this._verifyPassCount < 2) {
+      const failedRetried = this.retryFailedImages({ slowSweep: true });
+      if (failedRetried > 0) {
+        this._verifyPassCount++;
         return;
       }
     } else {
-      // Restore normal concurrency once auto-sweep finishes
       this._chapterQueue.setConcurrency(this._baseConcurrency);
     }
     this._recomputeStats();
@@ -353,26 +878,14 @@ export class ComicVisionEngine {
     if (!el) return false;
 
     if (!this._records.has(el)) {
-      this._registerElement(el);
+      this._registerElement(el, 0);
     }
     const rec = this._records.get(el);
     if (!rec) return false;
     this._positionOverlay(rec);
-    await this._translateRecord(rec, { bypassCache: true, priority: 0, standalone: true });
+    await this._translateSingleRecord(rec, { bypassCache: true, standalone: true });
     return true;
   }
-
-  /**
-   * Throttled scroll hook ONLY reorders chapter queue priority when the user
-   * jumps down/up the chapter — overlays are 100% DOM-locked with zero JS lag!
-   */
-  _onScrollReprioritize = () => {
-    clearTimeout(this._scrollReprioTimer);
-    this._scrollReprioTimer = setTimeout(() => {
-      if (!this._enabled) return;
-      this._reprioritizeFullChapter();
-    }, 140);
-  };
 
   _onResize = () => {
     for (const rec of this._records.values()) {
@@ -387,7 +900,8 @@ export class ComicVisionEngine {
     let best = null;
     let bestScore = -Infinity;
 
-    for (const rec of this._records.values()) {
+    for (const rec of this._recordOrder) {
+      if (!rec.el.isConnected) continue;
       const rect = rec.el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
       const visibleTop = Math.max(0, rect.top);
@@ -404,7 +918,12 @@ export class ComicVisionEngine {
     return best;
   }
 
-  _isValidComicElement(el, minSize = 250) {
+  /**
+   * Permissive Zero-Skip Filter:
+   * Only excludes tiny icons/buttons (< 220x220px) and flat horizontal ad banners.
+   * NEVER skips dark/starry Manhwa panels or lazy-loaded chapter images!
+   */
+  _isValidComicElement(el, minSize = 220) {
     if (!el || !el.isConnected) return false;
     if (el.closest?.(`[${OVERLAY_HOST_ATTR}]`) || el.id?.startsWith("wipe-gemini-")) return false;
 
@@ -416,34 +935,38 @@ export class ComicVisionEngine {
 
     const hasLazy = Boolean(
       el.tagName === "IMG" &&
-        (el.getAttribute?.("data-src") || el.getAttribute?.("data-original") || el.getAttribute?.("data-lazy-src"))
+        (el.getAttribute?.("data-src") ||
+          el.getAttribute?.("data-original") ||
+          el.getAttribute?.("data-lazy-src") ||
+          el.getAttribute?.("data-url") ||
+          el.getAttribute?.("data-srcset"))
     );
+
     if (el.tagName === "CANVAS" && (natW < minSize || natH < minSize)) return false;
     if (effW < minSize || effH < minSize) {
-      if (!hasLazy || (rect.width > 0 && rect.width < minSize) || (rect.height > 0 && rect.height < minSize)) {
-        return false;
-      }
+      if (!hasLazy) return false;
+      if ((rect.width > 0 && rect.width < 120) || (rect.height > 0 && rect.height < 120)) return false;
     }
 
     if (rect.width > 0 && rect.height > 0) {
       const aspect = rect.width / rect.height;
-      if (aspect > 4.2 && rect.height < 260) return false;
-      if (rect.width < 120 || rect.height < 120) return false;
+      // Only skip flat horizontal ad banners
+      if (aspect > 4.2 && rect.height < 240) return false;
     }
 
     const src = resolveImageSource(el);
     if (!src) return false;
-    if (!src.startsWith("blob:") && !src.startsWith("canvas:") && /(logo|icon|avatar|emoji|favicon|badge|banner[-_]?ad|button|sprite)/i.test(src)) {
+    if (
+      !src.startsWith("blob:") &&
+      !src.startsWith("canvas:") &&
+      /(logo|icon|avatar|emoji|favicon|badge|banner[-_]?ad|button|sprite)/i.test(src)
+    ) {
       return false;
     }
 
     return true;
   }
 
-  /**
-   * Resolves the direct DOM parent container for 1:1 hardware-locked positioning.
-   * Steps out of <picture> and sets `position: relative` only when `static`.
-   */
   _resolveAnchorContainer(el) {
     let container = el.parentElement;
     if (container && container.tagName === "PICTURE") {
@@ -462,140 +985,564 @@ export class ComicVisionEngine {
     return container;
   }
 
+  /**
+   * Scans EVERY comic image on the page, eagerly activates ALL below-the-fold lazy images,
+   * sorts them STRICTLY top-to-bottom (`rect.top + scrollY`), and enqueues Index 0 -> N-1!
+   */
   async scanPage() {
     if (!this._enabled) return;
     const settings = await this._getSettings();
-    const minSize = Math.max(120, Number(settings.minImageSize) || 250);
-    const candidates = document.querySelectorAll("img, canvas");
+    const minSize = Math.max(120, Number(settings.minImageSize) || 220);
+    const scrollY = window.scrollY || document.documentElement?.scrollTop || 0;
+    const scrollX = window.scrollX || document.documentElement?.scrollLeft || 0;
 
-    for (const el of candidates) {
+    // Step 1: Eagerly activate ALL lazy-load images on the chapter immediately!
+    const rawEls = [...document.querySelectorAll("img, canvas")];
+    for (const el of rawEls) {
+      if (el.tagName === "IMG") eagerActivateLazyImage(el);
+    }
+
+    // Step 2: Sort candidates STRICTLY by vertical document position top -> bottom
+    const positioned = rawEls.map((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        el,
+        docTop: rect.top + scrollY,
+        docLeft: rect.left + scrollX
+      };
+    });
+    const sortedCandidates = sortItemsTopToBottom(positioned);
+
+    const newlyAdded = [];
+    for (const item of sortedCandidates) {
+      const el = item.el;
       if (this._records.has(el)) {
         const rec = this._records.get(el);
         const latestUrl = resolveImageSource(el);
-        if (latestUrl && latestUrl !== rec.imageUrl && rec.status !== "loading") {
+        const curStatus = this._tracker.get(rec.id)?.status;
+        if (latestUrl && latestUrl !== rec.imageUrl && curStatus !== "translating") {
           rec.imageUrl = latestUrl;
-          rec.status = "idle";
           rec.blocks = [];
           rec.sampleCanvas = null;
           rec.sampleCtx = null;
+          rec.sampleImageData = null;
+          rec.preparedPromise = null;
           this._clearCanvas(rec);
-          this._enqueueRecord(rec);
+          this._tracker.setState(rec.id, "queued");
+          newlyAdded.push(rec);
         }
         continue;
       }
 
-      // If an <img> is still lazy-loading (naturalWidth === 0) with no resolved URL or tiny placeholder box,
-      // place it in waitingForLoad instead of dropping it or stalling a worker slot!
       if (el.tagName === "IMG" && (!el.complete || el.naturalWidth === 0)) {
-        eagerActivateLazyImage(el);
         const resolved = resolveImageSource(el);
         const rect = el.getBoundingClientRect();
         const maybeComicSlot =
           rect.width >= minSize ||
           rect.height >= minSize ||
-          Boolean(el.getAttribute("data-src") || el.getAttribute("data-original") || el.getAttribute("data-lazy-src"));
-        if ((!resolved || (!el.complete && !/^https?:\/\//i.test(resolved))) && maybeComicSlot) {
+          Boolean(
+            el.getAttribute("data-src") ||
+              el.getAttribute("data-original") ||
+              el.getAttribute("data-lazy-src") ||
+              el.getAttribute("data-url") ||
+              el.getAttribute("data-srcset")
+          );
+        // If HTTP URL is already resolved, register & let SW fetch immediately without waiting for scroll!
+        if (!resolved && maybeComicSlot) {
           if (!this._waitingForLoad.has(el)) {
             this._waitingForLoad.add(el);
-            el.addEventListener(
-              "load",
-              () => {
-                if (this._enabled) this.scanPage();
-              },
-              { once: true }
-            );
+            el.addEventListener("load", () => { if (this._enabled) this.scanPage(); }, { once: true });
           }
           continue;
         }
       }
 
       if (!this._isValidComicElement(el, minSize)) continue;
-      const rec = this._registerElement(el);
-      if (rec) {
-        eagerActivateLazyImage(el);
-        this._enqueueRecord(rec);
-      }
+      const rec = this._registerElement(el, item.docTop);
+      if (rec) newlyAdded.push(rec);
     }
 
-    this._reprioritizeFullChapter();
+    // Step 3: Keep `_recordOrder` strictly sorted top -> bottom (`0 -> N-1`)
+    this._recordOrder.forEach((rec) => {
+      if (rec.el.isConnected) {
+        const r = rec.el.getBoundingClientRect();
+        rec.docTop = r.top + scrollY;
+        rec.docLeft = r.left + scrollX;
+      }
+    });
+    this._recordOrder = sortItemsTopToBottom(this._recordOrder);
+    this._recordOrder.forEach((rec, idx) => {
+      rec.order = idx;
+      rec.pageNumber = idx + 1;
+      this._tracker.setPageNumber(rec.id, idx + 1);
+      this._chapterQueue.updateOrderIndex(rec.id, idx);
+    });
+
+    // Step 4: Enqueue strictly top-to-bottom `0 -> N-1` (with Turbo 4-Panel Manhwa Batching when applicable)
+    this._scheduleSequentialRecords(newlyAdded, settings);
+
     this._recomputeStats();
   }
 
-  _registerElement(el) {
+  /**
+   * Strict Top-to-Bottom Scheduler (`0 -> N-1`):
+   * - First image runs standalone immediately so bubble #1 streams in ~0.5–0.8s!
+   * - On Manhwa/Manhua chapters with many consecutive vertical panels (`enableTurboManhwaBatch`),
+   *   groups 3–4 consecutive eligible panels into 1 compact JPEG batch (3–4× faster, 75% fewer calls)
+   *   while maintaining strict ascending top-to-bottom order!
+   */
+  _scheduleSequentialRecords(records, settings) {
+    if (!records || records.length === 0) return;
+    const ordered = sortItemsTopToBottom(records);
+    const forceManhwa = settings?.comicStyle === "manhwa" || settings?.comicStyle === "manhua";
+    const forceManga = settings?.comicStyle === "manga";
+
+    // Detect seamlessly stacked vertical Manhwa/Manhua webtoon strips (<= 8px gap between images)
+    // while keeping spaced dense Japanese Manga pages 1-to-1 for maximum box_2d precision!
+    let seamlessVerticalPairs = 0;
+    for (let i = 1; i < Math.min(ordered.length, 6); i++) {
+      const prevRect = ordered[i - 1].el.getBoundingClientRect();
+      const curRect = ordered[i].el.getBoundingClientRect();
+      if (prevRect.height > 100 && Math.abs(curRect.top - prevRect.bottom) <= 8) {
+        seamlessVerticalPairs++;
+      }
+    }
+    const isManhwaLongStrip = !forceManga && (forceManhwa || seamlessVerticalPairs >= 2);
+    const enableTurbo = settings?.enableTurboManhwaBatch !== false && isManhwaLongStrip && ordered.length >= 4;
+
+    if (!enableTurbo) {
+      for (const rec of ordered) this._enqueueRecordSequential(rec);
+      return;
+    }
+
+    // Always launch the very first image standalone for fastest Time-To-First-Bubble
+    this._enqueueRecordSequential(ordered[0]);
+
+    const rest = ordered.slice(1);
+    const candidates = [];
+    for (const rec of rest) {
+      const natW = rec.el.tagName === "CANVAS" ? rec.el.width : rec.el.naturalWidth || rec.el.clientWidth || 0;
+      const natH = rec.el.tagName === "CANVAS" ? rec.el.height : rec.el.naturalHeight || rec.el.clientHeight || 0;
+      if (natW >= 250 && natH >= 250 && natH <= 1450) {
+        candidates.push({ rec, imgId: rec.id, width: natW, height: natH });
+      } else {
+        this._enqueueRecordSequential(rec);
+      }
+    }
+
+    if (candidates.length < 3) {
+      for (const c of candidates) this._enqueueRecordSequential(c.rec);
+      return;
+    }
+
+    const batches = planManhwaBatches(
+      candidates.map((c) => ({ imgId: c.imgId, width: c.width, height: c.height })),
+      {
+        maxPerBatch: 4,
+        maxStitchedHeight: 3200,
+        targetWidth: Math.min(840, Number(settings.maxImageWidth) || 820),
+        dividerHeight: 4
+      }
+    );
+
+    for (const batch of batches) {
+      if (batch.segments.length <= 1) {
+        const rec = this._recordsById.get(batch.segments[0]?.imgId);
+        if (rec) this._enqueueRecordSequential(rec);
+      } else {
+        this._enqueueTurboBatch(batch);
+      }
+    }
+  }
+
+  _enqueueTurboBatch(batch) {
+    const firstRec = this._recordsById.get(batch.segments[0]?.imgId);
+    if (!firstRec) return;
+    const orderIndex = firstRec.order;
+
+    for (const seg of batch.segments) {
+      this._tracker.setState(seg.imgId, "queued");
+    }
+    this._recomputeStats();
+
+    this._chapterQueue
+      .enqueue({
+        id: batch.batchId,
+        orderIndex,
+        run: (signal) => this._translateTurboBatch(batch, { signal })
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          console.warn("[Wipe Gemini] Turbo batch error:", err?.message || err);
+        }
+      });
+  }
+
+  async _translateTurboBatch(batch, { signal = null } = {}) {
+    const settings = await this._getSettings();
+    const uncachedSegments = [];
+    const sourceMap = new Map();
+
+    // 1. Resolve cache hits individually first (0 API calls)
+    for (const seg of batch.segments) {
+      const rec = this._recordsById.get(seg.imgId);
+      if (!rec || !rec.el.isConnected) continue;
+      this._tracker.setState(rec.id, "translating");
+      rec.translatingStartedAt = Date.now();
+      rec.wrap?.classList.add("translating");
+      this._setBadge(rec, "loading", "⚡ Quét nhanh…");
+
+      const imageUrl = resolveImageSource(rec.el) || rec.imageUrl;
+      rec.imageUrl = imageUrl;
+
+      try {
+        if (!imageUrl.startsWith("canvas:")) {
+          const cacheRes = await sendMessageSafe(
+            {
+              type: "COMIC_CACHE_GET",
+              imageUrl,
+              targetLang: settings.targetLang,
+              comicStyle: settings.comicStyle,
+              includeSfx: settings.includeSfx
+            },
+            { retries: 2, timeoutMs: 10000, signal }
+          );
+          if (cacheRes?.ok && cacheRes.hit && Array.isArray(cacheRes.blocks)) {
+            await this._hydrateCachedRecord(rec, imageUrl, cacheRes.blocks, settings);
+            continue;
+          }
+        }
+
+        const imgData = await acquireUntaintedImage(rec.el, imageUrl);
+        rec.sourceCleanup?.();
+        rec.sourceCache = imgData.source;
+        rec.sourceCleanup = imgData.cleanup;
+        rec.sampleCanvas = null;
+        rec.sampleCtx = null;
+        rec.sampleImageData = null;
+        rec.width = imgData.width;
+        rec.height = imgData.height;
+        rec.isLikelyColor = detectColorComic(imgData.source, imgData.width, imgData.height);
+
+        sourceMap.set(rec.id, { source: imgData.source, isLikelyColor: rec.isLikelyColor });
+        const scale = imgData.width > 820 ? 820 / imgData.width : 1;
+        uncachedSegments.push({
+          imgId: rec.id,
+          width: Math.max(1, Math.round(imgData.width * scale)),
+          height: Math.max(1, Math.round(imgData.height * scale)),
+          origWidth: imgData.width,
+          origHeight: imgData.height,
+          scale
+        });
+      } catch (err) {
+        rec.translatingStartedAt = 0;
+        rec.wrap?.classList.remove("translating");
+        this._handleRecordError(rec, err);
+      }
+    }
+
+    this._recomputeStats();
+    if (uncachedSegments.length === 0) return;
+
+    if (uncachedSegments.length === 1) {
+      const onlyRec = this._recordsById.get(uncachedSegments[0].imgId);
+      if (onlyRec) await this._translateSingleRecord(onlyRec, { bypassCache: false, signal });
+      return;
+    }
+
+    // Recompute exact vertical offsets including crisp 4px dividers
+    const dividerHeight = batch.dividerHeight ?? 4;
+    let y = 0;
+    const stitchedWidth = Math.max(...uncachedSegments.map((s) => s.width));
+    const activeBatch = {
+      batchId: batch.batchId,
+      stitchedWidth,
+      stitchedHeight: 0,
+      dividerHeight,
+      segments: uncachedSegments.map((s, idx) => {
+        if (idx > 0) y += dividerHeight;
+        const out = { ...s, yOffset: y };
+        y += s.height;
+        return out;
+      })
+    };
+    activeBatch.stitchedHeight = y;
+
+    const leadRec = this._recordsById.get(activeBatch.segments[0].imgId);
+    const liveByImg = new Map();
+    for (const seg of activeBatch.segments) {
+      const r = this._recordsById.get(seg.imgId);
+      if (!r) continue;
+      r.blocks = [];
+      liveByImg.set(r.id, []);
+      const { ctx, cssW, cssH } = this._prepareOverlayCanvas(r);
+      ctx.clearRect(0, 0, cssW, cssH);
+      this._prepareSampleCanvas(r);
+      this._setBadge(r, "loading", `⚡ Turbo ${activeBatch.segments.length} ảnh…`);
+    }
+
+    try {
+      const rendered = renderTurboManhwaBatch(activeBatch, sourceMap, settings);
+      const seriesProfile = settings.seriesProfiles?.[this._seriesId] || null;
+
+      const streamRes = await this._streamSliceWithBridge(
+        leadRec,
+        {
+          imgId: activeBatch.batchId,
+          requestId: `${activeBatch.batchId}_${Date.now()}`,
+          priority: leadRec.order,
+          base64Data: rendered.base64Data,
+          mimeType: rendered.mimeType,
+          width: rendered.width,
+          height: rendered.height,
+          sourceLang: settings.sourceLang,
+          targetLang: settings.targetLang,
+          comicStyle: settings.comicStyle,
+          includeSfx: settings.includeSfx,
+          contextText: this._contextBuffer.formatForPrompt(),
+          seriesProfile
+        },
+        (rawBubble) => {
+          const mapped = unmapStitchedBox(rawBubble.box_2d, activeBatch);
+          if (!mapped) return;
+          const targetRec = this._recordsById.get(mapped.imgId);
+          if (!targetRec) return;
+          const bucket = liveByImg.get(targetRec.id);
+          if (bucket.some((p) => computeIoU(p.box_2d, mapped.box_2d) > 0.45)) return;
+
+          const item = { ...rawBubble, box_2d: mapped.box_2d, _yellowUntil: performance.now() + 1200 };
+          bucket.push(item);
+          targetRec.blocks = bucket.slice();
+          this._renderAllBlocks(targetRec, settings);
+          this._scheduleYellowFadeRedraw(targetRec, settings);
+          this._setBadge(targetRec, "loading", `⚡ ${bucket.length} thoại…`);
+        },
+        signal
+      );
+
+      rendered.base64Data = null;
+      const fallbackMap = unmapStitchedBlocks(streamRes?.blocks || [], activeBatch);
+      const wasSafety = Boolean(streamRes?.safetyBlocked);
+
+      for (const seg of activeBatch.segments) {
+        const r = this._recordsById.get(seg.imgId);
+        if (!r) continue;
+        r.translatingStartedAt = 0;
+        r.wrap?.classList.remove("translating");
+        const finalBlocks = liveByImg.get(r.id)?.length ? liveByImg.get(r.id) : fallbackMap.get(r.id) || [];
+        r.blocks = finalBlocks;
+        this._renderAllBlocks(r, settings);
+        this._contextBuffer.pushLines(finalBlocks);
+
+        if (finalBlocks.length > 0) {
+          this._tracker.setState(r.id, "done", { items: finalBlocks });
+          this._setBadge(r, "done", `✓ ${finalBlocks.length} thoại`);
+          this._onPlaylistChanged?.();
+        } else if (wasSafety) {
+          this._tracker.setState(r.id, "safety_blocked", { reason: "Bị bộ lọc an toàn chặn" });
+          this._setBadge(r, "muted", "Bị bộ lọc chặn");
+        } else {
+          this._tracker.setState(r.id, "no_text", { reason: "Không có thoại (NONE)" });
+          this._setBadge(r, "muted", "Không thoại");
+        }
+
+        if (!r.imageUrl.startsWith("canvas:") && !wasSafety) {
+          sendMessageSafe(
+            {
+              type: "COMIC_CACHE_SET",
+              imageUrl: r.imageUrl,
+              targetLang: settings.targetLang,
+              comicStyle: settings.comicStyle,
+              includeSfx: settings.includeSfx,
+              blocks: finalBlocks.map(({ _yellowUntil, _ttsPlaylistIndex, ...clean }) => clean),
+              meta: { width: r.width, height: r.height, turboBatch: true }
+            },
+            { retries: 1, timeoutMs: 8000 }
+          ).catch(() => {});
+        }
+      }
+    } catch (err) {
+      for (const seg of activeBatch.segments) {
+        const r = this._recordsById.get(seg.imgId);
+        if (r) {
+          r.translatingStartedAt = 0;
+          r.wrap?.classList.remove("translating");
+          this._handleRecordError(r, err);
+        }
+      }
+    } finally {
+      this._recomputeStats();
+    }
+  }
+
+  _registerElement(el, docTop = 0) {
     const imageUrl = resolveImageSource(el);
     if (!imageUrl) return null;
 
     const container = this._resolveAnchorContainer(el);
     const host = document.createElement("div");
     host.setAttribute(OVERLAY_HOST_ATTR, "1");
-    // 1:1 DOM-locked absolute positioning inside the image's container — ZERO scroll lag!
     host.style.cssText =
-      "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:20;overflow:hidden;";
+      "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:20;overflow:visible;";
     const shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
-        .wrap { position: relative; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
+        .wrap {
+          position: relative; width: 100%; height: 100%; pointer-events: none; overflow: visible;
+          transition: box-shadow 0.22s ease;
+        }
+        .wrap.translating {
+          box-shadow: inset 0 0 0 3px ${YELLOW_INDICATOR_COLOR}, 0 0 18px rgba(250, 204, 21, 0.45);
+          animation: wipeYellowPulse 1.4s ease-in-out infinite;
+        }
+        .wrap.error-focus {
+          box-shadow: inset 0 0 0 4px ${ERROR_INDICATOR_COLOR}, 0 0 26px rgba(239, 68, 68, 0.72);
+          animation: wipeErrorPulse 1.05s ease-in-out infinite;
+        }
+        @keyframes wipeYellowPulse {
+          0%, 100% { box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.95), 0 0 14px rgba(250, 204, 21, 0.38); }
+          50% { box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.55), 0 0 24px rgba(250, 204, 21, 0.65); }
+        }
+        @keyframes wipeErrorPulse {
+          0%, 100% { box-shadow: inset 0 0 0 4px rgba(239, 68, 68, 0.96), 0 0 18px rgba(249, 115, 22, 0.52); }
+          50% { box-shadow: inset 0 0 0 4px rgba(249, 115, 22, 0.92), 0 0 32px rgba(239, 68, 68, 0.85); }
+        }
         canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transition: opacity 0.14s ease; }
+        .err-banner {
+          position: absolute; top: 10px; left: 10px; right: 10px;
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 7px 11px; border-radius: 10px;
+          font: 700 12px/1.3 'Be Vietnam Pro', system-ui, sans-serif;
+          background: rgba(34, 11, 11, 0.94); color: #fecaca;
+          border: 1.5px solid ${ERROR_INDICATOR_COLOR};
+          box-shadow: 0 8px 24px rgba(239, 68, 68, 0.42);
+          backdrop-filter: blur(6px);
+          pointer-events: auto;
+          z-index: 6;
+        }
+        .err-banner[hidden] { display: none; }
+        .err-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .err-banner-btn {
+          all: unset; cursor: pointer; flex-shrink: 0;
+          padding: 4px 10px; border-radius: 999px;
+          background: #ea580c; color: #fff; font-weight: 700; font-size: 11.5px;
+          border: 1px solid #fb923c;
+        }
+        .err-banner-btn:hover { background: #f97316; }
         .badge {
           position: absolute; top: 8px; right: 8px;
           display: inline-flex; align-items: center; gap: 5px;
           padding: 3px 9px; border-radius: 999px;
-          font: 600 11px/1.25 'Be Vietnam Pro', system-ui, sans-serif;
-          background: rgba(11, 20, 17, 0.84); color: #eef4f0;
-          border: 1px solid rgba(16, 185, 129, 0.5);
-          box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+          font: 700 11px/1.25 'Be Vietnam Pro', system-ui, sans-serif;
+          background: rgba(11, 20, 17, 0.88); color: #eef4f0;
+          border: 1px solid rgba(250, 204, 21, 0.72);
+          box-shadow: 0 2px 8px rgba(0,0,0,0.3);
           backdrop-filter: blur(4px);
           transition: opacity 0.2s ease;
           pointer-events: auto;
           cursor: default;
         }
+        .badge.loading { border-color: ${YELLOW_INDICATOR_COLOR}; color: #fef08a; }
         .badge.error { border-color: #f59e0b; color: #fcd34d; cursor: pointer; }
-        .badge.done { opacity: 0; cursor: pointer; }
+        .badge.muted { border-color: rgba(155, 176, 164, 0.45); color: #cbd5cf; opacity: 0.72; }
+        .badge.done { opacity: 0; border-color: rgba(16, 185, 129, 0.55); cursor: pointer; }
         .wrap:hover .badge.done { opacity: 0.92; }
         .spin {
           width: 9px; height: 9px; border-radius: 50%;
-          border: 2px solid rgba(16,185,129,0.35);
-          border-top-color: #10b981;
+          border: 2px solid rgba(250, 204, 21, 0.35);
+          border-top-color: ${YELLOW_INDICATOR_COLOR};
           animation: sp 0.7s linear infinite;
         }
         @keyframes sp { to { transform: rotate(360deg); } }
       </style>
       <div class="wrap">
         <canvas></canvas>
+        <div class="err-banner" hidden>
+          <span class="err-banner-text"></span>
+          <button class="err-banner-btn" type="button">↻ Dịch lại ảnh này</button>
+        </div>
         <div class="badge" hidden></div>
       </div>
     `;
 
+    const wrap = shadow.querySelector(".wrap");
     const canvas = shadow.querySelector("canvas");
     const badge = shadow.querySelector(".badge");
+    const errBanner = shadow.querySelector(".err-banner");
+    const errBannerText = shadow.querySelector(".err-banner-text");
+    const errBannerBtn = shadow.querySelector(".err-banner-btn");
     container.appendChild(host);
 
+    const imgId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const pageNumber = this._recordOrder.length + 1;
     const rec = {
-      id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: imgId,
       order: this._recordOrder.length,
+      pageNumber,
+      docTop,
+      docLeft: 0,
       el,
       container,
       host,
       shadow,
+      wrap,
       canvas,
       badge,
+      errBanner,
+      errBannerText,
       imageUrl,
-      status: "idle", // idle | queued | loading | done | error
       blocks: [],
+      sliceResultsMap: new Map(),
+      failedSlices: [],
+      totalSlices: 1,
+      errorFocus: false,
+      errorSliceNorms: [],
+      translatingStartedAt: 0,
       isLikelyColor: false,
       sourceCache: null,
       sourceCleanup: null,
       sampleCanvas: null,
       sampleCtx: null,
+      sampleImageData: null,
+      preparedPromise: null,
       width: 0,
       height: 0,
-      painted: null
+      painted: null,
+      lastErrorCode: null,
+      activeSliceNorm: null, // [ymin0..1, ymax0..1] for yellow active slice band
+      readingBubbleIndex: -1,
+      fadeTimer: null
     };
+
+    errBannerBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.retrySingleImage(rec.id);
+    });
 
     badge.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (rec.status === "error" || rec.status === "done") {
-        this._enqueueRecord(rec, { bypassCache: true, forcePriority: 0 });
+      const st = this._tracker.get(rec.id)?.status;
+      if (st === "error") {
+        this.retrySingleImage(rec.id);
+      } else if (st === "done" || st === "no_text" || st === "safety_blocked") {
+        rec.preparedPromise = null;
+        this._enqueueRecordSequential(rec, { bypassCache: true, orderOverride: -1 });
+      }
+    });
+
+    canvas.addEventListener("click", (e) => {
+      if (!this._ttsActive || !this._onBubbleJump || !rec.blocks?.length) return;
+      const cRect = canvas.getBoundingClientRect();
+      if (cRect.width <= 0 || cRect.height <= 0) return;
+      const nx = ((e.clientX - cRect.left) / cRect.width) * 1000;
+      const ny = ((e.clientY - cRect.top) / cRect.height) * 1000;
+      const hit = rec.blocks.find((b) => {
+        const [y0, x0, y1, x1] = b.box_2d;
+        return ny >= y0 - 15 && ny <= y1 + 15 && nx >= x0 - 15 && nx <= x1 + 15;
+      });
+      if (hit && Number.isInteger(hit._ttsPlaylistIndex)) {
+        e.stopPropagation();
+        this._onBubbleJump(hit._ttsPlaylistIndex);
       }
     });
 
@@ -607,17 +1554,15 @@ export class ComicVisionEngine {
     }
 
     this._records.set(el, rec);
+    this._recordsById.set(imgId, rec);
     this._recordOrder.push(rec);
+    this._tracker.register(imgId, "queued", pageNumber);
     this._positionOverlay(rec);
     this._resizeObserver?.observe(el);
     this._resizeObserver?.observe(container);
     return rec;
   }
 
-  /**
-   * Aligns overlay host and Retina canvas 1:1 with the element's exact painted
-   * image rectangle (compensating for object-fit: contain/cover/scale-down, padding & borders).
-   */
   _positionOverlay(rec) {
     if (!rec.el.isConnected || !rec.container?.isConnected) {
       rec.host?.remove();
@@ -634,30 +1579,36 @@ export class ComicVisionEngine {
 
     const cRect = rec.container.getBoundingClientRect();
     const cStyle = window.getComputedStyle(rec.container);
-    const cOriginX = cRect.left + (parseFloat(cStyle.borderLeftWidth) || 0);
-    const cOriginY = cRect.top + (parseFloat(cStyle.borderTopWidth) || 0);
+    // Compensate cleanly if the reader applies CSS transform/scale on the container
+    const scaleX = rec.container.offsetWidth > 0 ? cRect.width / rec.container.offsetWidth : 1;
+    const scaleY = rec.container.offsetHeight > 0 ? cRect.height / rec.container.offsetHeight : 1;
+    const sx = Number.isFinite(scaleX) && scaleX > 0.05 ? scaleX : 1;
+    const sy = Number.isFinite(scaleY) && scaleY > 0.05 ? scaleY : 1;
 
-    const baseLeft = painted.rect.left - cOriginX + rec.container.scrollLeft;
-    const baseTop = painted.rect.top - cOriginY + rec.container.scrollTop;
+    const cOriginX = cRect.left + (parseFloat(cStyle.borderLeftWidth) || 0) * sx;
+    const cOriginY = cRect.top + (parseFloat(cStyle.borderTopWidth) || 0) * sy;
+
+    const baseLeft = (painted.rect.left - cOriginX) / sx + rec.container.scrollLeft;
+    const baseTop = (painted.rect.top - cOriginY) / sy + rec.container.scrollTop;
 
     rec.host.style.display = "block";
+    rec.host.style.overflow = painted.clipped ? "hidden" : "visible";
 
     if (painted.clipped) {
-      // Clip host to content box and offset inner canvas to exact painted coordinates
-      rec.host.style.left = `${baseLeft + painted.contentX}px`;
-      rec.host.style.top = `${baseTop + painted.contentY}px`;
-      rec.host.style.width = `${painted.contentWidth}px`;
-      rec.host.style.height = `${painted.contentHeight}px`;
+      rec.host.style.left = `${baseLeft + painted.contentX / sx}px`;
+      rec.host.style.top = `${baseTop + painted.contentY / sy}px`;
+      rec.host.style.width = `${painted.contentWidth / sx}px`;
+      rec.host.style.height = `${painted.contentHeight / sy}px`;
 
-      rec.canvas.style.left = `${painted.offsetX - painted.contentX}px`;
-      rec.canvas.style.top = `${painted.offsetY - painted.contentY}px`;
-      rec.canvas.style.width = `${painted.renderedWidth}px`;
-      rec.canvas.style.height = `${painted.renderedHeight}px`;
+      rec.canvas.style.left = `${(painted.offsetX - painted.contentX) / sx}px`;
+      rec.canvas.style.top = `${(painted.offsetY - painted.contentY) / sy}px`;
+      rec.canvas.style.width = `${painted.renderedWidth / sx}px`;
+      rec.canvas.style.height = `${painted.renderedHeight / sy}px`;
     } else {
-      rec.host.style.left = `${baseLeft + painted.offsetX}px`;
-      rec.host.style.top = `${baseTop + painted.offsetY}px`;
-      rec.host.style.width = `${painted.renderedWidth}px`;
-      rec.host.style.height = `${painted.renderedHeight}px`;
+      rec.host.style.left = `${baseLeft + painted.offsetX / sx}px`;
+      rec.host.style.top = `${baseTop + painted.offsetY / sy}px`;
+      rec.host.style.width = `${painted.renderedWidth / sx}px`;
+      rec.host.style.height = `${painted.renderedHeight / sy}px`;
 
       rec.canvas.style.left = "0px";
       rec.canvas.style.top = "0px";
@@ -703,8 +1654,11 @@ export class ComicVisionEngine {
     if (Number(err?.status) === 404 || /404|model.*not.*found|no longer available/.test(lower)) {
       return "↻ Lỗi 404 model";
     }
-    if (err?.code === "NO_API_KEYS" || /no_api_keys|chưa có.*api key/.test(lower)) {
-      return "↻ Chưa có API Key";
+    if (Number(err?.status) === 400 || /http 400/.test(lower)) {
+      return "↻ Lỗi 400 payload";
+    }
+    if (err?.code === "NO_API_KEYS" || /no_api_keys|aistudio\.google\.com/.test(lower)) {
+      return "↻ Cần API Key";
     }
     if (/chưa tải xong|naturalwidth/.test(lower)) {
       return "↻ Ảnh chưa tải xong";
@@ -718,34 +1672,76 @@ export class ComicVisionEngine {
     return `↻ ${raw.slice(0, 30)}`;
   }
 
-  /**
-   * Full-Chapter Priority Calculation:
-   * - Currently visible on screen -> Priority 0 (CRITICAL)
-   * - Below viewport -> Priority 1..9999 ordered top-to-bottom until 100% chapter done
-   * - Above viewport -> Priority 10000+ (processed right after below-viewport images)
-   */
-  _computeChapterPriority(rec) {
-    const vh = window.innerHeight || 800;
-    const rect = rec.el.getBoundingClientRect();
-    const visible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < vh;
-    if (visible) return 0;
-    if (rect.top >= vh) return 1 + Math.min(9000, Math.round((rect.top - vh) / 40)) + rec.order * 0.001;
-    return 10000 + Math.round(Math.abs(rect.bottom) / 40) + rec.order * 0.001;
+  _formatFriendlyErrorReason(err) {
+    if (isContextInvalidatedError(err) || err?.code === "CONTEXT_INVALIDATED") {
+      return CONTEXT_INVALIDATED_MESSAGE;
+    }
+    const raw = String(err?.message || err || "Lỗi không xác định");
+    const lower = raw.toLowerCase();
+    if (err?.code === "JOB_TIMEOUT" || err?.code === "CHUNK_IDLE_TIMEOUT" || err?.name === "TimeoutError" || /hết thời gian chờ|timeout/.test(lower)) {
+      return "Hết thời gian chờ (Timeout)";
+    }
+    if (Number(err?.status) === 429 || /429|quota|rate limit|resource_exhausted/.test(lower)) {
+      return "Quá tải API 429";
+    }
+    if (Number(err?.status) === 404 || /404|model.*not.*found|no longer available/.test(lower)) {
+      return "Model không khả dụng (404)";
+    }
+    if (Number(err?.status) === 400 || /http 400/.test(lower)) {
+      return "Lỗi định dạng payload (400)";
+    }
+    if (err?.code === "NO_API_KEYS" || /no_api_keys|aistudio\.google\.com/.test(lower)) {
+      return "Chưa nhập Gemini API Key";
+    }
+    if (/json|parse|unexpected token|format/.test(lower)) {
+      return "Lỗi định dạng phản hồi";
+    }
+    if (/chưa tải xong|naturalwidth/.test(lower)) {
+      return "Ảnh chưa tải xong";
+    }
+    if (/could not establish connection|receiving end|port disconnected|sw_unreachable|mất kết nối/.test(lower)) {
+      return "Mất kết nối Service Worker";
+    }
+    if (/failed to fetch|không đọc được|không thể tải|hotlink|cors|securityerror|blob|network/.test(lower)) {
+      return "Lỗi mạng / không tải được ảnh";
+    }
+    return raw.slice(0, 72);
   }
 
-  _enqueueRecord(rec, { bypassCache = false, forcePriority = null } = {}) {
+  _enqueueRecordSequential(
+    rec,
+    {
+      bypassCache = false,
+      orderOverride = null,
+      onlyFailedSlices = false,
+      bypassFastSkip = false,
+      highRecall = false,
+      highResMaxWidth = 0,
+      allowVisibleTabFallback = false
+    } = {}
+  ) {
     if (!rec || (!this._enabled && !bypassCache)) return;
-    if (!bypassCache && (rec.status === "done" || rec.status === "loading" || rec.status === "queued")) return;
+    const curState = this._tracker.get(rec.id)?.status;
+    if (!bypassCache && (curState === "done" || curState === "no_text" || curState === "translating")) return;
 
-    const prio = forcePriority !== null ? forcePriority : this._computeChapterPriority(rec);
-    rec.status = "queued";
+    const orderIndex = orderOverride !== null ? orderOverride : rec.order;
+    this._tracker.setState(rec.id, "queued");
     this._recomputeStats();
 
     this._chapterQueue
       .enqueue({
         id: rec.id,
-        priority: prio,
-        run: (signal) => this._translateRecord(rec, { bypassCache, priority: prio, signal })
+        orderIndex,
+        run: (signal) =>
+          this._translateSingleRecord(rec, {
+            bypassCache,
+            signal,
+            onlyFailedSlices,
+            bypassFastSkip,
+            highRecall,
+            highResMaxWidth,
+            allowVisibleTabFallback
+          })
       })
       .catch((err) => {
         if (err?.name !== "AbortError") {
@@ -754,22 +1750,30 @@ export class ComicVisionEngine {
       });
   }
 
-  _reprioritizeFullChapter() {
-    for (const rec of this._records.values()) {
-      if (!rec.el.isConnected) continue;
-      if (rec.status === "queued") {
-        const nextPrio = this._computeChapterPriority(rec);
-        this._chapterQueue.reprioritize(rec.id, nextPrio);
-      } else if (rec.status === "loading") {
-        const ports = this._activePorts.get(rec.el);
-        if (ports?.size) {
-          const nextPrio = this._computeChapterPriority(rec);
-          for (const p of ports) {
-            try { p.postMessage({ type: "REPRIORITIZE", priority: nextPrio }); } catch { /* ignore */ }
-          }
-        }
+  /**
+   * Look-Ahead Pre-processing Pipeline:
+   * While images `i..i+2` are waiting on Gemini API, pre-decode, compress & slice `i+1..i+3`
+   * in memory so the next API request launches with ~0ms idle delay!
+   */
+  _prewarmRecord(imgId) {
+    const rec = this._recordsById.get(imgId);
+    if (!rec || !rec.el.isConnected || rec.preparedPromise) return;
+    const st = this._tracker.get(rec.id)?.status;
+    if (st !== "queued") return;
+
+    eagerActivateLazyImage(rec.el);
+    rec.preparedPromise = (async () => {
+      try {
+        const settings = await this._getSettings();
+        const imageUrl = resolveImageSource(rec.el) || rec.imageUrl;
+        const imgData = await acquireUntaintedImage(rec.el, imageUrl);
+        const compressed = buildCompressedSlices(imgData.source, imgData.width, imgData.height, settings);
+        return { imageUrl, imgData, compressed };
+      } catch {
+        rec.preparedPromise = null;
+        return null;
       }
-    }
+    })();
   }
 
   _prepareSampleCanvas(rec) {
@@ -784,6 +1788,11 @@ export class ComicVisionEngine {
       sctx.drawImage(rec.sourceCache, 0, 0, sc.width, sc.height);
       rec.sampleCanvas = sc;
       rec.sampleCtx = sctx;
+      try {
+        rec.sampleImageData = sctx.getImageData(0, 0, sc.width, sc.height);
+      } catch {
+        rec.sampleImageData = null;
+      }
       return sctx;
     } catch {
       return null;
@@ -809,11 +1818,6 @@ export class ComicVisionEngine {
     return { ctx, cssW, cssH };
   }
 
-  /**
-   * Streams one compressed slice through fault-tolerant `runtimeBridge`
-   * (auto SW wake-up, per-job short-lived Port, up to 2 Port attempts, automatic
-   * non-streaming fallback on attempt 3, 45s hard timeout).
-   */
   async _streamSliceWithBridge(rec, payload, onBubble, signal) {
     let activePort = null;
     const res = await streamComicSliceWithRecovery(payload, {
@@ -832,32 +1836,92 @@ export class ComicVisionEngine {
     if (activePort) {
       this._activePorts.get(rec.el)?.delete(activePort);
     }
-    return res?.blocks || [];
+    return res;
   }
 
-  async _translateRecord(rec, { bypassCache = false, priority = 0, signal = null, standalone = false } = {}) {
+  async _hydrateCachedRecord(rec, imageUrl, blocks, settings) {
+    try {
+      const imgData = await acquireUntaintedImage(rec.el, imageUrl);
+      rec.sourceCleanup?.();
+      rec.sourceCache = imgData.source;
+      rec.sourceCleanup = imgData.cleanup;
+      rec.sampleCanvas = null;
+      rec.sampleCtx = null;
+      rec.sampleImageData = null;
+      rec.width = imgData.width;
+      rec.height = imgData.height;
+      rec.isLikelyColor = detectColorComic(imgData.source, imgData.width, imgData.height);
+    } catch {
+      // Fallback fill if untainted sample unavailable on cache hit
+    }
+    rec.blocks = blocks;
+    rec.activeSliceNorm = null;
+    rec.wrap?.classList.remove("translating");
+    this._renderAllBlocks(rec, settings);
+    this._contextBuffer.pushLines(blocks);
+    if (blocks.length > 0) {
+      this._tracker.setState(rec.id, "done", { items: blocks });
+      this._setBadge(rec, "done", `⚡ Cache (${blocks.length})`);
+      this._onPlaylistChanged?.();
+    } else {
+      this._tracker.setState(rec.id, "no_text", { reason: "Không có thoại" });
+      this._setBadge(rec, "muted", "Không thoại");
+    }
+  }
+
+  async _translateSingleRecord(
+    rec,
+    {
+      bypassCache = false,
+      signal = null,
+      standalone = false,
+      onlyFailedSlices = false,
+      bypassFastSkip = false,
+      highRecall = false,
+      highResMaxWidth = 0,
+      allowVisibleTabFallback = false
+    } = {}
+  ) {
     if (!rec) return;
     if (this._contextInvalidated) {
-      rec.status = "error";
       rec.lastErrorCode = "CONTEXT_INVALIDATED";
+      this._tracker.setState(rec.id, "error", { reason: CONTEXT_INVALIDATED_MESSAGE });
       this._setBadge(rec, "error", "↻ Cần F5 trang", CONTEXT_INVALIDATED_MESSAGE);
       this._recomputeStats();
       return;
     }
 
-    rec.status = "loading";
+    const surgicalSlices =
+      onlyFailedSlices && rec.sliceResultsMap instanceof Map && rec.sliceResultsMap.size > 0 && rec.failedSlices?.length > 0;
+    const prevFailedSliceSet = surgicalSlices ? new Set(rec.failedSlices) : null;
+
+    this._tracker.setState(rec.id, "translating");
+    rec.translatingStartedAt = Date.now();
     rec.lastErrorCode = null;
-    rec.blocks = [];
+    if (!surgicalSlices) {
+      rec.blocks = [];
+      rec.sliceResultsMap = new Map();
+      rec.failedSlices = [];
+      rec.errorSliceNorms = [];
+    }
+    rec.activeSliceNorm = null;
+    rec.wrap?.classList.remove("error-focus");
+    if (rec.errBanner) rec.errBanner.hidden = true;
+    rec.wrap?.classList.add("translating");
     this._recomputeStats();
-    this._setBadge(rec, "loading", "⚡ Đang kết nối…");
+    const pageTag = `#${rec.pageNumber || rec.order + 1}`;
+    this._setBadge(
+      rec,
+      "loading",
+      highRecall ? `📸 Quét nét cao ${pageTag}…` : surgicalSlices ? `⚡ Dịch bù ${pageTag}…` : `⚡ Đang dịch ${pageTag}…`
+    );
 
     const settings = await this._getSettings();
     const imageUrl = resolveImageSource(rec.el) || rec.imageUrl;
     rec.imageUrl = imageUrl;
 
     try {
-      // 1) Check IndexedDB cache first (0ms, 0 API call) via fault-tolerant bridge
-      if (!bypassCache && !imageUrl.startsWith("canvas:")) {
+      if (!bypassCache && !surgicalSlices && !imageUrl.startsWith("canvas:")) {
         const cacheRes = await sendMessageSafe(
           {
             type: "COMIC_CACHE_GET",
@@ -869,115 +1933,258 @@ export class ComicVisionEngine {
           { retries: 3, timeoutMs: 12000, signal }
         );
         if (cacheRes?.ok && cacheRes.hit && Array.isArray(cacheRes.blocks)) {
-          try {
-            const imgData = await acquireUntaintedImage(rec.el, imageUrl);
-            rec.sourceCleanup?.();
-            rec.sourceCache = imgData.source;
-            rec.sourceCleanup = imgData.cleanup;
-            rec.sampleCanvas = null;
-            rec.sampleCtx = null;
-            rec.width = imgData.width;
-            rec.height = imgData.height;
-          } catch {
-            // Still render cached blocks using clean fallback fills
-          }
-          rec.blocks = cacheRes.blocks;
-          rec.status = "done";
-          this._renderAllBlocks(rec, settings);
-          this._contextBuffer.pushLines(rec.blocks);
-          this._setBadge(rec, "done", rec.blocks.length ? `⚡ Cache (${rec.blocks.length})` : "Không thoại");
+          rec.translatingStartedAt = 0;
+          await this._hydrateCachedRecord(rec, imageUrl, cacheRes.blocks, settings);
           return;
         }
       }
 
-      // 2) Acquire untainted image (Content-Script-First -> SW Fallback)
-      const imgData = await acquireUntaintedImage(rec.el, imageUrl);
+      // Reuse Look-Ahead pre-processed image/slices when ready (0ms wait!)
+      let prewarmed = null;
+      if (rec.preparedPromise && !highResMaxWidth) {
+        prewarmed = await rec.preparedPromise;
+        rec.preparedPromise = null;
+      }
+
+      let imgData;
+      try {
+        imgData =
+          prewarmed && prewarmed.imageUrl === imageUrl
+            ? prewarmed.imgData
+            : await this._acquireImageFn(rec.el, imageUrl);
+      } catch (acquireErr) {
+        if (allowVisibleTabFallback) {
+          imgData = await this._captureVisibleTabFn(rec.el);
+        } else {
+          throw acquireErr;
+        }
+      }
+
       rec.sourceCleanup?.();
       rec.sourceCache = imgData.source;
       rec.sourceCleanup = imgData.cleanup;
       rec.sampleCanvas = null;
       rec.sampleCtx = null;
+      rec.sampleImageData = null;
       rec.width = imgData.width;
       rec.height = imgData.height;
 
-      // 3) Smart Slice & fast <=250KB Grayscale/WebP compression (900px default)
-      const { slices, isLikelyColor } = buildCompressedSlices(
-        imgData.source,
-        imgData.width,
-        imgData.height,
-        settings
-      );
+      // Conservative Fast-Skip Guard: skips ONLY 100% solid uniform blank spacers (variance < 4)
+      if (!bypassFastSkip && !surgicalSlices && !imgData.cropNorm) {
+        const thumb = sampleFastSkipThumbnail(imgData.source, imgData.width, imgData.height);
+        if (thumb) {
+          const skipDecision = shouldConservativeSkipImage({
+            rgba: thumb.rgba,
+            width: imgData.width,
+            height: imgData.height,
+            sampleWidth: thumb.width,
+            sampleHeight: thumb.height,
+            minSize: Math.min(180, Number(settings.minImageSize) || 180)
+          });
+          if (skipDecision.skip) {
+            rec.translatingStartedAt = 0;
+            rec.activeSliceNorm = null;
+            rec.wrap?.classList.remove("translating");
+            this._tracker.setState(rec.id, "no_text", { reason: skipDecision.reason });
+            this._setBadge(rec, "muted", "Trống");
+            return;
+          }
+        }
+      }
+
+      const { slices, isLikelyColor } =
+        prewarmed && prewarmed.imageUrl === imageUrl && !highResMaxWidth
+          ? prewarmed.compressed
+          : buildCompressedSlices(imgData.source, imgData.width, imgData.height, settings, {
+              highResMaxWidth
+            });
       rec.isLikelyColor = isLikelyColor;
+      rec.totalSlices = slices.length;
+
+      const remapIfCropped = (box2d) => {
+        if (!imgData.cropNorm || !Array.isArray(box2d)) return box2d;
+        const { x0, y0, x1, y1 } = imgData.cropNorm;
+        const cw = Math.max(0.01, x1 - x0);
+        const ch = Math.max(0.01, y1 - y0);
+        return [
+          Math.max(0, Math.min(1000, Math.round((y0 + (box2d[0] / 1000) * ch) * 1000))),
+          Math.max(0, Math.min(1000, Math.round((x0 + (box2d[1] / 1000) * cw) * 1000))),
+          Math.max(0, Math.min(1000, Math.round((y0 + (box2d[2] / 1000) * ch) * 1000))),
+          Math.max(0, Math.min(1000, Math.round((x0 + (box2d[3] / 1000) * cw) * 1000)))
+        ];
+      };
 
       const { ctx, cssW, cssH } = this._prepareOverlayCanvas(rec);
-      ctx.clearRect(0, 0, cssW, cssH);
+      if (!surgicalSlices) ctx.clearRect(0, 0, cssW, cssH);
       this._prepareSampleCanvas(rec);
 
       const seriesProfile = settings.seriesProfiles?.[this._seriesId] || null;
-      const sliceResults = [];
-      const liveRenderedBlocks = [];
+      const liveRenderedBlocks = surgicalSlices ? (rec.blocks || []).slice() : [];
+      const failedSliceNumbers = [];
+      const failedSliceNorms = [];
+      let lastSliceError = null;
+      let anySafetyBlocked = false;
 
+      // Strictly translate slices TOP -> BOTTOM (0 .. slices.length-1) — skipping already-succeeded slices on surgical retry!
       for (let i = 0; i < slices.length; i++) {
         if ((!this._enabled && !bypassCache && !standalone) || signal?.aborted) {
           throw Object.assign(new Error("Cancelled"), { name: "AbortError" });
         }
+        const sliceNum = i + 1;
+        if (prevFailedSliceSet && !prevFailedSliceSet.has(sliceNum) && rec.sliceResultsMap.has(i)) {
+          continue;
+        }
+
         const sliceObj = slices[i];
-        const slicePrefix = slices.length > 1 ? `Lát ${i + 1}/${slices.length} · ` : "";
-        this._setBadge(rec, "loading", `⚡ ${slicePrefix}Đang stream…`);
+        const slicePrefix = slices.length > 1 ? `Lát ${sliceNum}/${slices.length} · ` : "";
+        const normTop = sliceObj.slice.y / Math.max(1, sliceObj.slice.imageHeight);
+        const normBot = (sliceObj.slice.y + sliceObj.slice.height) / Math.max(1, sliceObj.slice.imageHeight);
+        rec.activeSliceNorm = [normTop, normBot];
+        this._renderAllBlocks(rec, settings);
+        this._setBadge(rec, "loading", `⚡ ${slicePrefix}Đang dịch…`);
 
-        const sliceBlocks = await this._streamSliceWithBridge(
-          rec,
-          {
-            requestId: `${rec.id}_s${i}_${Date.now()}`,
-            priority: this._computeChapterPriority(rec) ?? priority,
-            base64Data: sliceObj.base64Data,
-            mimeType: sliceObj.mimeType,
-            sourceLang: settings.sourceLang,
-            targetLang: settings.targetLang,
-            comicStyle: settings.comicStyle,
-            includeSfx: settings.includeSfx,
-            contextText: this._contextBuffer.formatForPrompt(),
-            seriesProfile
-          },
-          (rawBubble) => {
-            const mappedBox = remapBoxFromSlice(rawBubble.box_2d, sliceObj.slice);
-            const isDup = liveRenderedBlocks.some((prev) => computeIoU(prev.box_2d, mappedBox) >= 0.42);
-            if (isDup) return;
+        try {
+          const streamRes = await this._streamSliceWithBridge(
+            rec,
+            {
+              imgId: rec.id,
+              requestId: `${rec.id}_s${i}_${Date.now()}`,
+              priority: rec.order,
+              base64Data: sliceObj.base64Data,
+              mimeType: sliceObj.mimeType,
+              width: sliceObj.width,
+              height: sliceObj.height,
+              sourceLang: settings.sourceLang,
+              targetLang: settings.targetLang,
+              comicStyle: settings.comicStyle,
+              includeSfx: settings.includeSfx,
+              highRecall,
+              contextText: this._contextBuffer.formatForPrompt(),
+              seriesProfile
+            },
+            (rawBubble) => {
+              const mappedBox = remapIfCropped(remapBoxFromSlice(rawBubble.box_2d, sliceObj.slice));
+              if (liveRenderedBlocks.some((prev) => computeIoU(prev.box_2d, mappedBox) > 0.45)) return;
 
-            const mappedBubble = { ...rawBubble, box_2d: mappedBox };
-            liveRenderedBlocks.push(mappedBubble);
-            rec.blocks = liveRenderedBlocks.slice();
+              const mappedBubble = {
+                ...rawBubble,
+                box_2d: mappedBox,
+                _yellowUntil: performance.now() + 1200
+              };
+              liveRenderedBlocks.push(mappedBubble);
+              rec.blocks = liveRenderedBlocks.slice();
 
-            const { ctx: liveCtx, cssW: lw, cssH: lh } = this._prepareOverlayCanvas(rec);
-            this._drawSingleBlock(liveCtx, rec, mappedBubble, lw, lh, settings);
-            this._setBadge(rec, "loading", `⚡ ${slicePrefix}${liveRenderedBlocks.length} thoại…`);
-          },
-          signal
-        );
+              this._renderAllBlocks(rec, settings);
+              this._scheduleYellowFadeRedraw(rec, settings);
+              this._setBadge(rec, "loading", `⚡ ${slicePrefix}${liveRenderedBlocks.length} thoại…`);
+            },
+            signal
+          );
 
-        // Free slice base64 immediately in Content Script too
-        sliceObj.base64Data = null;
+          sliceObj.base64Data = null;
+          if (streamRes?.safetyBlocked) anySafetyBlocked = true;
 
-        sliceResults.push({ slice: sliceObj.slice, blocks: sliceBlocks });
-        this._contextBuffer.pushLines(sliceBlocks);
+          const sliceBlocks = (streamRes?.blocks || []).map((b) => ({
+            ...b,
+            box_2d: imgData.cropNorm ? remapIfCropped(b.box_2d) : b.box_2d
+          }));
+          rec.sliceResultsMap.set(i, { slice: sliceObj.slice, blocks: sliceBlocks });
+          this._contextBuffer.pushLines(sliceBlocks);
+        } catch (sliceErr) {
+          sliceObj.base64Data = null;
+          if (
+            sliceErr?.name === "AbortError" ||
+            isContextInvalidatedError(sliceErr) ||
+            sliceErr?.code === "CONTEXT_INVALIDATED" ||
+            sliceErr?.code === "NO_API_KEYS"
+          ) {
+            throw sliceErr;
+          }
+          failedSliceNumbers.push(sliceNum);
+          failedSliceNorms.push([normTop, normBot]);
+          lastSliceError = sliceErr;
+        }
       }
 
-      // 4) Final seam-deduped merge & crisp full redraw
+      rec.activeSliceNorm = null;
+      rec.translatingStartedAt = 0;
+      rec.wrap?.classList.remove("translating");
+
+      const orderedSucceeded = [];
+      for (let i = 0; i < slices.length; i++) {
+        if (rec.sliceResultsMap.has(i)) orderedSucceeded.push(rec.sliceResultsMap.get(i));
+      }
+
       const mergedBlocks =
         slices.length > 1
-          ? mergeSliceResults(sliceResults)
+          ? mergeSliceResults(orderedSucceeded, { iouThreshold: 0.45 })
           : liveRenderedBlocks.length > 0
             ? liveRenderedBlocks
-            : sliceResults[0]?.blocks || [];
-      rec.blocks = mergedBlocks;
-      rec.status = "done";
+            : orderedSucceeded[0]?.blocks || [];
 
-      if (slices.length > 1 || mergedBlocks.length !== liveRenderedBlocks.length) {
+      const nowTs = performance.now();
+      for (const b of mergedBlocks) {
+        if (!b._yellowUntil && liveRenderedBlocks.length === 0) {
+          b._yellowUntil = nowTs + 1100;
+        }
+      }
+      rec.blocks = mergedBlocks;
+
+      if (failedSliceNumbers.length > 0) {
+        rec.failedSlices = failedSliceNumbers;
+        rec.errorSliceNorms = failedSliceNorms;
+        rec.lastErrorCode = lastSliceError?.code || (lastSliceError?.status ? `HTTP_${lastSliceError.status}` : "ERR");
+        const friendlyReason = this._formatFriendlyErrorReason(lastSliceError);
+        this._tracker.setState(rec.id, "error", {
+          reason: friendlyReason,
+          failedSlices: failedSliceNumbers,
+          totalSlices: slices.length,
+          items: mergedBlocks
+        });
+        const badgeTxt =
+          slices.length > 1
+            ? `↻ Lỗi lát ${failedSliceNumbers.join(",")}/${slices.length}`
+            : this._formatShortErrorBadge(lastSliceError);
+        this._setBadge(rec, "error", badgeTxt, `${friendlyReason} — Bấm để thử lại`);
         this._renderAllBlocks(rec, settings);
+        return;
       }
 
-      // 5) Persist full chapter page to IndexedDB for 0ms instant reload
-      if (!imageUrl.startsWith("canvas:")) {
+      // 100% succeeded — clear any red error highlight & error banner cleanly!
+      rec.failedSlices = [];
+      rec.errorSliceNorms = [];
+      rec.errorFocus = false;
+      rec.wrap?.classList.remove("error-focus");
+      if (rec.errBanner) rec.errBanner.hidden = true;
+
+      this._renderAllBlocks(rec, settings);
+      this._scheduleYellowFadeRedraw(rec, settings);
+
+      if (mergedBlocks.length > 0) {
+        this._tracker.setState(rec.id, "done", {
+          items: mergedBlocks,
+          failedSlices: [],
+          totalSlices: slices.length
+        });
+        this._setBadge(rec, "done", `✓ ${mergedBlocks.length} thoại`);
+        this._onPlaylistChanged?.();
+      } else if (anySafetyBlocked) {
+        this._tracker.setState(rec.id, "safety_blocked", {
+          reason: "Bị bộ lọc an toàn chặn",
+          failedSlices: [],
+          totalSlices: slices.length
+        });
+        this._setBadge(rec, "muted", "Bị bộ lọc chặn");
+      } else {
+        this._tracker.setState(rec.id, "no_text", {
+          reason: "Không có thoại",
+          failedSlices: [],
+          totalSlices: slices.length
+        });
+        this._setBadge(rec, "muted", "Không thoại");
+      }
+
+      if (!imageUrl.startsWith("canvas:") && !anySafetyBlocked && !imgData.cropNorm) {
         sendMessageSafe(
           {
             type: "COMIC_CACHE_SET",
@@ -985,32 +2192,49 @@ export class ComicVisionEngine {
             targetLang: settings.targetLang,
             comicStyle: settings.comicStyle,
             includeSfx: settings.includeSfx,
-            blocks: mergedBlocks,
+            blocks: mergedBlocks.map(({ _yellowUntil, _ttsPlaylistIndex, ...clean }) => clean),
             meta: { width: rec.width, height: rec.height, slices: slices.length }
           },
           { retries: 1, timeoutMs: 8000 }
         ).catch(() => {});
       }
-
-      this._setBadge(rec, "done", mergedBlocks.length ? `✓ ${mergedBlocks.length} thoại` : "Không thoại");
     } catch (err) {
-      if (isContextInvalidatedError(err) || err?.code === "CONTEXT_INVALIDATED") {
-        this._contextInvalidated = true;
-        rec.status = "error";
-        rec.lastErrorCode = "CONTEXT_INVALIDATED";
-        this._chapterQueue.clear(CONTEXT_INVALIDATED_MESSAGE);
-        this._setBadge(rec, "error", "↻ Cần F5 trang", CONTEXT_INVALIDATED_MESSAGE);
-      } else if (err?.name === "AbortError") {
-        rec.status = "idle";
-        this._setBadge(rec, "", "");
-      } else {
-        rec.status = "error";
-        rec.lastErrorCode = err?.code || (err?.status ? `HTTP_${err.status}` : "ERR");
-        const fullErr = String(err?.message || "Lỗi không xác định");
-        this._setBadge(rec, "error", this._formatShortErrorBadge(err), `${fullErr} — Bấm để thử lại`);
-      }
+      rec.activeSliceNorm = null;
+      rec.translatingStartedAt = 0;
+      rec.wrap?.classList.remove("translating");
+      this._handleRecordError(rec, err);
     } finally {
+      rec.translatingStartedAt = 0;
       this._recomputeStats();
+    }
+  }
+
+  _scheduleYellowFadeRedraw(rec, settings) {
+    clearTimeout(rec.fadeTimer);
+    rec.fadeTimer = setTimeout(() => {
+      if (!rec.el?.isConnected) return;
+      const now = performance.now();
+      const stillFading = (rec.blocks || []).some((b) => b._yellowUntil && b._yellowUntil > now);
+      this._renderAllBlocks(rec, settings);
+      if (stillFading) this._scheduleYellowFadeRedraw(rec, settings);
+    }, 320);
+  }
+
+  _handleRecordError(rec, err) {
+    if (isContextInvalidatedError(err) || err?.code === "CONTEXT_INVALIDATED") {
+      this._contextInvalidated = true;
+      rec.lastErrorCode = "CONTEXT_INVALIDATED";
+      this._tracker.setState(rec.id, "error", { reason: CONTEXT_INVALIDATED_MESSAGE });
+      this._chapterQueue.clear(CONTEXT_INVALIDATED_MESSAGE);
+      this._setBadge(rec, "error", "↻ Cần F5 trang", CONTEXT_INVALIDATED_MESSAGE);
+    } else if (err?.name === "AbortError") {
+      this._tracker.setState(rec.id, "queued");
+      this._setBadge(rec, "", "");
+    } else {
+      rec.lastErrorCode = err?.code || (err?.status ? `HTTP_${err.status}` : "ERR");
+      const friendlyReason = this._formatFriendlyErrorReason(err);
+      this._tracker.setState(rec.id, "error", { reason: friendlyReason });
+      this._setBadge(rec, "error", this._formatShortErrorBadge(err), `${friendlyReason} — Bấm để thử lại`);
     }
   }
 
@@ -1020,24 +2244,145 @@ export class ComicVisionEngine {
     return rec.isLikelyColor ? "classic" : "wipe";
   }
 
+  /**
+   * Auto-Guard helper: extracts local sample pixels for `block.box_2d` (read-only!)
+   * and returns true if this block MUST use Group B (No-Box Overlay: text + thick outline ONLY,
+   * 0 background rectangles / blurs / gradients).
+   */
+  _isNoBoxBlock(rec, block) {
+    if (!block) return false;
+    if (block.type === "sfx" || block.type === "floating") return true;
+
+    let srcRgba = null;
+    let patchW = 0;
+    let patchH = 0;
+    const sampleCtx = rec?.sampleCtx;
+    const sampleW = rec?.sampleCanvas?.width || 0;
+    const sampleH = rec?.sampleCanvas?.height || 0;
+
+    if (sampleCtx && sampleW > 0 && sampleH > 0 && Array.isArray(block.box_2d)) {
+      try {
+        const { core } = expandBoxPixels(block.box_2d, sampleW, sampleH, 0.02);
+        patchW = Math.max(0, core.x1 - core.x0);
+        patchH = Math.max(0, core.y1 - core.y0);
+        if (patchW >= 8 && patchH >= 8 && patchW * patchH <= 450000) {
+          srcRgba = sampleCtx.getImageData(core.x0, core.y0, patchW, patchH).data;
+        }
+      } catch {
+        srcRgba = null;
+      }
+    }
+
+    return shouldForceNoBoxOverlay({
+      box2d: block.box_2d,
+      srcRgba,
+      patchW,
+      patchH,
+      type: block.type
+    });
+  }
+
   async _renderAllBlocks(rec, settingsArg = null) {
     const settings = settingsArg || (await this._getSettings());
     const { ctx, cssW, cssH } = this._prepareOverlayCanvas(rec);
     ctx.clearRect(0, 0, cssW, cssH);
+
+    // Subtle golden scan band for the slice actively being translated right now
+    if (Array.isArray(rec.activeSliceNorm)) {
+      const [ny0, ny1] = rec.activeSliceNorm;
+      const sy = ny0 * cssH;
+      const sh = Math.max(12, (ny1 - ny0) * cssH);
+      ctx.save();
+      ctx.strokeStyle = YELLOW_INDICATOR_COLOR;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 5]);
+      ctx.strokeRect(2, sy + 2, Math.max(4, cssW - 4), Math.max(4, sh - 4));
+      ctx.restore();
+    }
+
+    // Highlight exact failed slice(s) when user clicks "📍 Xem vị trí" in Error Inspector
+    if (rec.errorFocus && Array.isArray(rec.errorSliceNorms) && rec.errorSliceNorms.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = ERROR_INDICATOR_COLOR;
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([10, 6]);
+      for (const [ny0, ny1] of rec.errorSliceNorms) {
+        const sy = ny0 * cssH;
+        const sh = Math.max(16, (ny1 - ny0) * cssH);
+        ctx.strokeRect(3, sy + 3, Math.max(6, cssW - 6), Math.max(6, sh - 6));
+      }
+      ctx.restore();
+    }
+
     const blocks = rec.blocks || [];
     if (blocks.length === 0) return;
 
     this._prepareSampleCanvas(rec);
-    for (const block of blocks) {
-      this._drawSingleBlock(ctx, rec, block, cssW, cssH, settings);
+    const nowTs = performance.now();
+    const indicatorsToDraw = [];
+
+    // Partition into Group B (SFX/floating/Auto-Guard No-Box) vs Group A (White/Box Speech/Thought/Narration)
+    const groupAEntries = [];
+    const groupBEntries = [];
+    blocks.forEach((block, idx) => {
+      if (this._isNoBoxBlock(rec, block)) {
+        groupBEntries.push({ block, idx });
+      } else {
+        groupAEntries.push({ block, idx });
+      }
+    });
+
+    // Collision Avoidance: shift SFX away from speech bubbles (or hide if engulfed)
+    const resolvedBBlocks = resolveSfxBubbleCollisions(
+      groupBEntries.map((e) => e.block),
+      groupAEntries.map((e) => e.block)
+    );
+
+    const recordIndicator = (rect, block, origIdx) => {
+      if (origIdx === rec.readingBubbleIndex) {
+        indicatorsToDraw.push({ rect, mode: "reading", alpha: 1 });
+      } else if (block._yellowUntil && block._yellowUntil > nowTs) {
+        const remaining = block._yellowUntil - nowTs;
+        const alpha = remaining < 350 ? Math.max(0.15, remaining / 350) : 1;
+        indicatorsToDraw.push({ rect, mode: "translating", alpha });
+      }
+    };
+
+    // STRICT 3-STAGE DRAW ORDER (Zero overlapping text loss!):
+    //   Stage 1: Group B (No-Box SFX/Floating — 0 background fills, stroked text only)
+    //   Stage 2: ALL Group A wipes & opaque backdrops (finishes 100% of backdrops first!)
+    //   Stage 3: ALL Group A translated text ON TOP of every backdrop (dark bg -> #FFE600 + #09090B!)
+    resolvedBBlocks.forEach((resolvedBlock, bIdx) => {
+      if (resolvedBlock.hidden) return;
+      const origIdx = groupBEntries[bIdx].idx;
+      const rect = this._drawSingleBlock(ctx, rec, resolvedBlock, cssW, cssH, settings, { forceNoBox: true });
+      recordIndicator(rect, resolvedBlock, origIdx);
+    });
+
+    const groupATextPlans = [];
+    for (const { block, idx } of groupAEntries) {
+      const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings);
+      groupATextPlans.push({ plan, block, idx });
+    }
+
+    for (const { plan, block, idx } of groupATextPlans) {
+      this._paintGroupAText(ctx, plan);
+      recordIndicator(plan.rect, block, idx);
+    }
+
+    // Draw yellow active frames & pointer arrows ON TOP of all bubbles so they're unmistakably clear
+    for (const ind of indicatorsToDraw) {
+      this._drawYellowActiveIndicator(ctx, ind.rect, cssW, cssH, ind.mode, ind.alpha);
     }
   }
 
-  /**
-   * Smart Pixel-Aware Wiping + Pro Manga Balanced Typesetting for a single bubble.
-   */
-  _drawSingleBlock(ctx, rec, block, cssW, cssH, settings) {
-    const [ymin, xmin, ymax, xmax] = block.box_2d;
+  _drawSingleBlock(ctx, rec, block, cssW, cssH, settings, options = {}) {
+    const [rawY0, rawX0, rawY1, rawX1] = block.box_2d;
+    const ymin = Math.min(rawY0, rawY1);
+    const ymax = Math.max(rawY0, rawY1);
+    const xmin = Math.min(rawX0, rawX1);
+    const xmax = Math.max(rawX0, rawX1);
+
     const bx = (xmin / 1000) * cssW;
     const by = (ymin / 1000) * cssH;
     const bw = Math.max(18, ((xmax - xmin) / 1000) * cssW);
@@ -1045,60 +2390,365 @@ export class ComicVisionEngine {
 
     const effectiveMode = this._resolveOverlayMode(rec, settings);
     const fontFamily = getComicFontFamily(settings.comicFont);
+
+    if (effectiveMode === "subtitle") {
+      this._drawSubtitleBlock(ctx, block.translated, bx, by, bw, bh, fontFamily);
+      return { x: bx, y: by, w: bw, h: bh };
+    }
+
+    // GROUP B (SFX / Floating / Auto-Guard): ZERO background rectangle, ZERO blur, ZERO gradient!
+    const isNoBox = options.forceNoBox === true || (options.forceNoBox !== false && this._isNoBoxBlock(rec, block));
+    if (isNoBox) {
+      this._drawNoBoxSfxText(ctx, rec, block, bx, by, bw, bh, fontFamily, cssW);
+      return { x: bx, y: by, w: bw, h: bh };
+    }
+
+    // GROUP A: Stage 1 (Backdrop) + Stage 2 (Text ON TOP)
+    const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings);
+    this._paintGroupAText(ctx, plan);
+    return plan.rect;
+  }
+
+  /**
+   * Stage 1 of Group A rendering:
+   *  - Classifies TRUE center interior brightness (distinguishes spiky black aura with white center
+   *    from solid black/dark bubbles!)
+   *  - Executes Full-Bubble Flood-Fill + White-Margin Adjacent-Line Eraser + Guaranteed Opaque Backdrop
+   *  - Returns text render plan for Stage 2 so NO backdrop can ever cover another bubble's text!
+   */
+  _planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings) {
+    const [rawY0, rawX0, rawY1, rawX1] = block.box_2d;
+    const ymin = Math.min(rawY0, rawY1);
+    const ymax = Math.max(rawY0, rawY1);
+    const xmin = Math.min(rawX0, rawX1);
+    const xmax = Math.max(rawX0, rawX1);
+
+    let bx = (xmin / 1000) * cssW;
+    let by = (ymin / 1000) * cssH;
+    let bw = Math.max(18, ((xmax - xmin) / 1000) * cssW);
+    let bh = Math.max(16, ((ymax - ymin) / 1000) * cssH);
+
+    const effectiveMode = this._resolveOverlayMode(rec, settings);
+    const fontFamily = getComicFontFamily(settings.comicFont);
     const sampleCtx = rec.sampleCtx;
     const sampleW = rec.sampleCanvas?.width || 0;
     const sampleH = rec.sampleCanvas?.height || 0;
 
-    // Compact subtitle pill mode
     if (effectiveMode === "subtitle") {
-      this._drawSubtitleBlock(ctx, block.translated, bx, by, bw, bh, fontFamily);
-      return;
+      return {
+        subtitle: true,
+        text: block.translated,
+        fontFamily,
+        rect: { x: bx, y: by, w: bw, h: bh }
+      };
     }
 
-    // Type 1: Floating text / SFX over artwork / dark aura -> Edge-Color Patch Interpolation + thick strokeText!
-    if (block.type === "floating" || block.type === "sfx") {
-      const bgHex = this._applyEdgeInterpolatedWipe(ctx, sampleCtx, sampleW, sampleH, block.box_2d, cssW, cssH, block.bgColor);
-      const textColor = pickReadableTextColor(bgHex, block.darkBg ? "#ffffff" : block.textColor);
-      this._drawFloatingOrSfxText(ctx, block.translated, bx, by, bw, bh, fontFamily, textColor, bgHex);
-      return;
-    }
-
-    // Type 2: Narration box -> clean interior rectangle matching sampled box color, preserving outer border
-    if (block.type === "narration") {
-      const bgHex = this._sampleNarrationBg(sampleCtx, sampleW, sampleH, block.box_2d, block.darkBg, block.bgColor);
-      const textColor = pickReadableTextColor(bgHex, block.textColor);
-      this._drawNarrationFill(ctx, bx, by, bw, bh, bgHex);
-      this._drawProMangaText(ctx, block.translated, bx, by, bw, bh, fontFamily, textColor, "narration");
-      return;
-    }
-
-    // Type 3: Speech / Thought bubble -> Bounded Flood-Fill / Contour-Safe Smart Wipe!
-    let bgHex = block.bgColor || (block.darkBg ? "#111111" : "#ffffff");
-    let wiped = false;
-
+    // Measure actual center luminance to distinguish spiky-black-halo white-center bubbles from solid black bubbles!
+    let coreRgba = null;
+    let coreW = 0;
+    let coreH = 0;
     if (sampleCtx && sampleW > 0 && sampleH > 0) {
-      const result = this._applyBoundedBubbleWipe(ctx, sampleCtx, sampleW, sampleH, block.box_2d, cssW, cssH, block.darkBg, bgHex, effectiveMode);
-      if (result) {
-        bgHex = result.bgHex;
-        wiped = result.wiped;
+      try {
+        const { core } = expandBoxPixels(block.box_2d, sampleW, sampleH, 0.02);
+        coreW = Math.max(0, core.x1 - core.x0);
+        coreH = Math.max(0, core.y1 - core.y0);
+        if (coreW >= 6 && coreH >= 6 && coreW * coreH <= 450000) {
+          coreRgba = sampleCtx.getImageData(core.x0, core.y0, coreW, coreH).data;
+        }
+      } catch {
+        coreRgba = null;
       }
     }
 
-    if (!wiped) {
-      this._drawSoftRoundedFill(ctx, bx, by, bw, bh, bgHex);
+    const interior = classifyBubbleInterior({
+      srcRgba: coreRgba,
+      patchW: coreW,
+      patchH: coreH,
+      darkBgHint: Boolean(block.darkBg),
+      darkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR
+    });
+    const effectiveDarkBg = interior.effectiveDarkBg;
+
+    const isManhwaClassic = effectiveMode === "classic";
+    const useUppercase =
+      !isManhwaClassic &&
+      settings?.mangaUppercase !== false &&
+      block.type !== "thought" &&
+      block.type !== "narration";
+    const displayStr = useUppercase
+      ? String(block.translated || "").toLocaleUpperCase("vi-VN")
+      : String(block.translated || "");
+    const fontStyle = block.type === "thought" ? "italic " : "";
+    const fontWeight = useUppercase || effectiveDarkBg || (block.fontScale || 2) >= 3 ? "800" : "700";
+
+    // Layer 2: Full-Bubble Bounded Interior Flood-Fill (erases 100% of top & bottom lines inside white bubbles,
+    // AND preserves 100% of black spiky outer halos on white-center spiky bubbles!)
+    let sampledBgHex = effectiveDarkBg ? "#111111" : "#ffffff";
+    let floodEnclosed = false;
+    let innerRect = null;
+    let rawInnerRect = null;
+
+    if (block.type === "narration") {
+      const fillInfo = this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, sampledBgHex);
+      sampledBgHex = fillInfo.solidHex;
+    } else if (sampleCtx && sampleW > 0 && sampleH > 0) {
+      const wipeRes = this._applyBubbleWipe(ctx, sampleCtx, sampleW, sampleH, block.box_2d, cssW, cssH, effectiveDarkBg, sampledBgHex);
+      if (wipeRes) {
+        sampledBgHex = wipeRes.bgHex;
+        floodEnclosed = Boolean(wipeRes.enclosed);
+        innerRect = wipeRes.innerRect || null;
+        rawInnerRect = wipeRes.rawInnerRect || null;
+      }
     }
 
-    const textColor = pickReadableTextColor(bgHex, block.textColor);
-    this._drawProMangaText(ctx, block.translated, bx, by, bw, bh, fontFamily, textColor, block.type);
+    // Layer 3: White-Margin Adjacent-Line Eraser (catches missed top/bottom lines on white strips!)
+    let expandedByWhiteScan = false;
+    if (!effectiveDarkBg && (block.type === "narration" || !floodEnclosed) && sampleW > 0 && sampleH > 0) {
+      let fullRgba = rec.sampleImageData?.data || null;
+      if (!fullRgba && sampleCtx) {
+        try {
+          fullRgba = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+        } catch {
+          fullRgba = null;
+        }
+      }
+      if (fullRgba) {
+        const adj = expandAdjacentWhiteBgLines({
+          sampleRgba: fullRgba,
+          sampleW,
+          sampleH,
+          boxRectPx: {
+            x0: (xmin / 1000) * sampleW,
+            y0: (ymin / 1000) * sampleH,
+            x1: (xmax / 1000) * sampleW,
+            y1: (ymax / 1000) * sampleH
+          },
+          maxGapPx: 26
+        });
+        if (adj.expanded) {
+          const scaleX = cssW / sampleW;
+          const scaleY = cssH / sampleH;
+          bx = adj.rect.x0 * scaleX;
+          by = adj.rect.y0 * scaleY;
+          bw = Math.max(18, (adj.rect.x1 - adj.rect.x0) * scaleX);
+          bh = Math.max(16, (adj.rect.y1 - adj.rect.y0) * scaleY);
+          sampledBgHex = "#ffffff";
+          expandedByWhiteScan = true;
+        }
+      }
+    }
+
+    // Compute exact 100% word-locked Vietnamese text layout matching original font scale `s` (1..4)
+    const layoutArea = floodEnclosed && innerRect ? innerRect : { x: bx, y: by, w: bw, h: bh };
+    const targetFontSize = computeOriginalScaleFontSize({
+      boxWidth: layoutArea.w,
+      boxHeight: layoutArea.h,
+      fontScale: block.fontScale ?? 2,
+      renderedWidth: cssW,
+      isManhwa: rec.isLikelyColor || isManhwaClassic,
+      type: block.type
+    });
+
+    const layout = layoutVietnameseText(
+      ctx,
+      displayStr,
+      layoutArea.w,
+      layoutArea.h,
+      targetFontSize,
+      {
+        fontFamily,
+        fontWeight,
+        fontStyle,
+        lineHeight: useUppercase ? 1.18 : 1.22,
+        minFontSize: (block.fontScale || 2) >= 3 ? 13 : 10,
+        maxFontSize: Math.max(targetFontSize * 1.15, 38),
+        maxExpandedWidth:
+          floodEnclosed && innerRect
+            ? Math.max(innerRect.w, bw * 1.15)
+            : Math.min(cssW * 0.42, Math.max(bw * 2.8, 150))
+      }
+    );
+
+    const backdrop = planGuaranteedBackdrop({
+      boxRect: { x: bx, y: by, w: bw, h: bh },
+      layoutWidth: layout.layoutWidth,
+      layoutHeight: layout.layoutHeight,
+      canvasW: cssW,
+      canvasH: cssH,
+      darkBg: effectiveDarkBg,
+      sampledBgHex,
+      type: block.type,
+      floodEnclosed
+    });
+
+    const checkOuter = rawInnerRect || innerRect;
+    const fitsCleanlyInsideFlood =
+      !expandedByWhiteScan &&
+      floodEnclosed &&
+      innerRect &&
+      checkOuter &&
+      layout.layoutWidth <= checkOuter.w * 1.04 &&
+      layout.layoutHeight <= checkOuter.h * 1.04 &&
+      bx >= checkOuter.x - 12 &&
+      bx + bw <= checkOuter.x + checkOuter.w + 12;
+
+    if (block.type === "narration") {
+      const fillInfo = expandedByWhiteScan
+        ? null
+        : this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, backdrop.fillHex);
+      this._drawGuaranteedBackdrop(ctx, backdrop, fillInfo);
+    } else if (!fitsCleanlyInsideFlood) {
+      this._drawGuaranteedBackdrop(ctx, backdrop, null);
+    }
+
+    const textStyle = resolveBubbleTextStyle({
+      effectiveDarkBg,
+      darkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR,
+      fontSize: layout.fontSize
+    });
+    const drawCenterX = fitsCleanlyInsideFlood ? innerRect.x + innerRect.w / 2 : backdrop.centerX;
+    const drawCenterY = fitsCleanlyInsideFlood ? innerRect.y + innerRect.h / 2 : backdrop.centerY;
+
+    return {
+      subtitle: false,
+      effectiveDarkBg,
+      font: `${fontStyle}${fontWeight} ${layout.fontSize}px ${fontFamily}`,
+      lines: layout.lines,
+      lineHeight: layout.lineHeight,
+      textStyle,
+      drawCenterX,
+      drawCenterY,
+      rect: fitsCleanlyInsideFlood
+        ? innerRect
+        : { x: backdrop.x, y: backdrop.y, w: backdrop.w, h: backdrop.h }
+    };
   }
 
-  _applyBoundedBubbleWipe(ctx, sampleCtx, sampleW, sampleH, box2d, cssW, cssH, darkBg, fallbackBgHex, effectiveMode) {
+  /**
+   * Stage 2 of Group A rendering (executed AFTER all backdrops finish so text is NEVER covered!):
+   *  - Dark/Black background: bright yellow `#FFE600` (or custom color) + `#09090B` bold outline stroke!
+   *  - White/Spiky-white-center background: crisp `#111111` ink!
+   */
+  _paintGroupAText(ctx, plan) {
+    if (!plan) return;
+    if (plan.subtitle) {
+      const r = plan.rect;
+      this._drawSubtitleBlock(ctx, plan.text, r.x, r.y, r.w, r.h, plan.fontFamily);
+      return;
+    }
+
+    ctx.save();
+    ctx.font = plan.font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const totalH = plan.lines.length * plan.lineHeight;
+    const startY = plan.drawCenterY - totalH / 2;
+
+    if (plan.textStyle.strokeColor && plan.textStyle.strokeWidth > 0) {
+      ctx.lineJoin = plan.textStyle.lineJoin || "round";
+      ctx.miterLimit = 2;
+      ctx.lineWidth = plan.textStyle.strokeWidth;
+      ctx.strokeStyle = plan.textStyle.strokeColor;
+    }
+    ctx.fillStyle = plan.textStyle.fillColor;
+
+    for (let i = 0; i < plan.lines.length; i++) {
+      const ly = startY + (i + 0.5) * plan.lineHeight;
+      if (plan.textStyle.strokeColor && plan.textStyle.strokeWidth > 0) {
+        ctx.strokeText(plan.lines[i], plan.drawCenterX, ly);
+      }
+      ctx.fillText(plan.lines[i], plan.drawCenterX, ly);
+    }
+    ctx.restore();
+  }
+
+  _drawGuaranteedBackdrop(ctx, backdrop, gradientFillInfo = null) {
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = gradientFillInfo
+      ? this._createFillStyle(ctx, backdrop.x, backdrop.y, backdrop.w, backdrop.h, gradientFillInfo)
+      : backdrop.fillHex;
+    ctx.beginPath();
+    ctx.roundRect(backdrop.x, backdrop.y, backdrop.w, backdrop.h, backdrop.radius);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * Draws the Yellow Active Indicator (`#FACC15` glowing frame + pointer arrow + mini pill)
+   * pointing directly at the speech bubble being translated or read by Audio Chị Google!
+   */
+  _drawYellowActiveIndicator(ctx, rect, cssW, cssH, mode = "reading", alpha = 1) {
+    const geom = computeYellowIndicatorGeometry({
+      x: rect.x,
+      y: rect.y,
+      w: rect.w,
+      h: rect.h,
+      canvasW: cssW,
+      canvasH: cssH,
+      mode
+    });
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = geom.color;
+    ctx.lineWidth = mode === "reading" ? 3.2 : 2.4;
+    ctx.shadowColor = geom.glow;
+    ctx.shadowBlur = mode === "reading" ? 14 : 10;
+
+    // 1. Glowing golden frame around bubble
+    ctx.beginPath();
+    ctx.roundRect(geom.frame.x, geom.frame.y, geom.frame.w, geom.frame.h, geom.frame.radius);
+    ctx.stroke();
+
+    // 2. Yellow pointer triangle pointing directly at bubble
+    ctx.fillStyle = geom.color;
+    ctx.beginPath();
+    ctx.moveTo(geom.arrow.tipX, geom.arrow.tipY);
+    ctx.lineTo(geom.arrow.base1X, geom.arrow.base1Y);
+    ctx.lineTo(geom.arrow.base2X, geom.arrow.base2Y);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Bright circular anchor dot behind arrow
+    ctx.beginPath();
+    ctx.arc(geom.dot.x, geom.dot.y, geom.dot.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4. Compact yellow status tag above frame
+    ctx.shadowBlur = 4;
+    ctx.font = "700 10.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    const textW = ctx.measureText(geom.label).width;
+    const pillW = textW + 12;
+    const pillH = 18;
+    const px = Math.max(4, Math.min(cssW - pillW - 4, geom.frame.x + geom.frame.w / 2 - pillW / 2));
+    const py = geom.frame.y >= pillH + 6 ? geom.frame.y - pillH - 4 : geom.frame.y + 4;
+
+    ctx.fillStyle = "rgba(17, 24, 20, 0.92)";
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 999);
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = geom.color;
+    ctx.stroke();
+
+    ctx.fillStyle = "#FEF08A";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(geom.label, px + pillW / 2, py + pillH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  /**
+   * Full-Bubble Bounded Interior Flood-Fill (Section 2, Layer 2):
+   * Generous search margins let BFS reach 100% of a white bubble cavity (both top AND bottom lines)
+   * even if Gemini's `box_2d` only covered the top half — stopping dead at the black bubble border!
+   */
+  _applyBubbleWipe(ctx, sampleCtx, sampleW, sampleH, box2d, cssW, cssH, darkBg, fallbackBgHex) {
     try {
-      // Safe +8% box expansion for complete letter erasure
-      const { core, expanded } = expandBoxPixels(box2d, sampleW, sampleH, 0.08);
-      // Larger local flood window (+22% capped at 44px) so flood-fill finds the full closed bubble wall
-      const floodMarginX = Math.min(44, Math.max(10, Math.round(expanded.width * 0.22)));
-      const floodMarginY = Math.min(44, Math.max(10, Math.round(expanded.height * 0.22)));
+      const { expanded } = expandBoxPixels(box2d, sampleW, sampleH, 0.06);
+      const floodMarginX = Math.min(Math.round(sampleW * 0.36), Math.max(90, Math.round(expanded.width * 1.1)));
+      const floodMarginY = Math.min(Math.round(sampleH * 0.38), Math.max(120, Math.round(expanded.height * 1.6)));
       const wx0 = Math.max(0, expanded.x0 - floodMarginX);
       const wy0 = Math.max(0, expanded.y0 - floodMarginY);
       const wx1 = Math.min(sampleW, expanded.x1 + floodMarginX);
@@ -1106,21 +2756,13 @@ export class ComicVisionEngine {
       const patchW = wx1 - wx0;
       const patchH = wy1 - wy0;
 
-      if (patchW < 8 || patchH < 8 || patchW * patchH > 550000) return null;
+      if (patchW < 8 || patchH < 8 || patchW * patchH > 950000) return null;
 
       const srcImg = sampleCtx.getImageData(wx0, wy0, patchW, patchH);
+      const scaleX = cssW / sampleW;
+      const scaleY = cssH / sampleH;
 
-      // In Classic mode (colored Manhwa/Webtoon), still sample clean interior bg color
-      if (effectiveMode === "classic") {
-        const rgb = sampleCleanBackgroundRgb(srcImg.data, patchW, patchH, darkBg, fallbackBgHex);
-        const bgHex = rgbToHex(rgb.r, rgb.g, rgb.b);
-        const sx = cssW / sampleW;
-        const sy = cssH / sampleH;
-        this._drawSoftRoundedFill(ctx, expanded.x0 * sx, expanded.y0 * sy, expanded.width * sx, expanded.height * sy, bgHex);
-        return { bgHex, wiped: true };
-      }
-
-      const { outRgba, bgHex } = buildBubbleWipePatch({
+      const { outRgba, bgHex, enclosed, innerBounds } = buildBubbleWipePatch({
         srcRgba: srcImg.data,
         patchW,
         patchH,
@@ -1138,115 +2780,118 @@ export class ComicVisionEngine {
       patchCanvas.width = patchW;
       patchCanvas.height = patchH;
       patchCanvas.getContext("2d").putImageData(new ImageData(outRgba, patchW, patchH), 0, 0);
-
-      const scaleX = cssW / sampleW;
-      const scaleY = cssH / sampleH;
       ctx.drawImage(patchCanvas, wx0 * scaleX, wy0 * scaleY, patchW * scaleX, patchH * scaleY);
-      return { bgHex, wiped: true };
+
+      let innerRect = null;
+      let rawInnerRect = null;
+      if (enclosed && innerBounds) {
+        const iw = (innerBounds.x1 - innerBounds.x0) * scaleX;
+        const ih = (innerBounds.y1 - innerBounds.y0) * scaleY;
+        const maxW = Math.min(cssW * 0.72, expanded.width * scaleX * 2.8);
+        const maxH = Math.min(cssH * 0.65, expanded.height * scaleY * 3.4);
+        if (iw >= 20 && ih >= 20 && iw <= maxW && ih <= maxH) {
+          rawInnerRect = {
+            x: (wx0 + innerBounds.x0) * scaleX,
+            y: (wy0 + innerBounds.y0) * scaleY,
+            w: iw,
+            h: ih
+          };
+          innerRect = {
+            x: rawInnerRect.x + iw * 0.06,
+            y: rawInnerRect.y + ih * 0.06,
+            w: iw * 0.88,
+            h: ih * 0.88
+          };
+        }
+      }
+
+      return { bgHex, wiped: true, enclosed, innerRect, rawInnerRect };
     } catch {
       return null;
     }
   }
 
-  _applyEdgeInterpolatedWipe(ctx, sampleCtx, sampleW, sampleH, box2d, cssW, cssH, fallbackBgHex) {
-    if (!sampleCtx || !sampleW || !sampleH) return fallbackBgHex || "#111111";
+  /**
+   * Read-only luminance sampler for Group B (SFX/floating) text contrast selection.
+   * NEVER paints any fill, box, blur, or patch onto the overlay canvas!
+   */
+  _sampleAverageLuminanceReadOnly(rec, box2d, darkBgHint = false) {
+    const sampleCtx = rec?.sampleCtx;
+    const sampleW = rec?.sampleCanvas?.width || 0;
+    const sampleH = rec?.sampleCanvas?.height || 0;
+    if (!sampleCtx || !sampleW || !sampleH || !Array.isArray(box2d)) {
+      return darkBgHint ? 40 : 220;
+    }
     try {
-      const { expanded } = expandBoxPixels(box2d, sampleW, sampleH, 0.1);
-      const pw = expanded.width;
-      const ph = expanded.height;
-      if (pw < 6 || ph < 6 || pw * ph > 400000) return fallbackBgHex || "#111111";
-
-      const srcImg = sampleCtx.getImageData(expanded.x0, expanded.y0, pw, ph);
-      const { outRgba, bgHex } = buildEdgeInterpolatedPatch(srcImg.data, pw, ph);
-
-      const patchCanvas = document.createElement("canvas");
-      patchCanvas.width = pw;
-      patchCanvas.height = ph;
-      patchCanvas.getContext("2d").putImageData(new ImageData(outRgba, pw, ph), 0, 0);
-
-      const scaleX = cssW / sampleW;
-      const scaleY = cssH / sampleH;
-      ctx.drawImage(patchCanvas, expanded.x0 * scaleX, expanded.y0 * scaleY, pw * scaleX, ph * scaleY);
-      return bgHex;
+      const { core } = expandBoxPixels(box2d, sampleW, sampleH, 0.02);
+      const pw = Math.max(4, core.x1 - core.x0);
+      const ph = Math.max(4, core.y1 - core.y0);
+      if (pw * ph > 400000) return darkBgHint ? 40 : 220;
+      const data = sampleCtx.getImageData(core.x0, core.y0, pw, ph).data;
+      const sx = Math.max(1, Math.floor(pw / 16));
+      const sy = Math.max(1, Math.floor(ph / 16));
+      let sum = 0;
+      let cnt = 0;
+      for (let y = 0; y < ph; y += sy) {
+        for (let x = 0; x < pw; x += sx) {
+          const i = (y * pw + x) * 4;
+          sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          cnt++;
+        }
+      }
+      return cnt > 0 ? sum / cnt : darkBgHint ? 40 : 220;
     } catch {
-      return fallbackBgHex || "#111111";
+      return darkBgHint ? 40 : 220;
     }
   }
 
-  _sampleNarrationBg(sampleCtx, sampleW, sampleH, box2d, darkBg, fallbackHex) {
-    if (!sampleCtx || !sampleW || !sampleH) return fallbackHex || "#ffffff";
+  _sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, box2d, darkBg, fallbackHex) {
+    if (!sampleCtx || !sampleW || !sampleH) {
+      return { isGradient: false, solidHex: fallbackHex || "#ffffff" };
+    }
     try {
       const { core } = expandBoxPixels(box2d, sampleW, sampleH, 0.05);
       const w = Math.max(4, core.x1 - core.x0);
       const h = Math.max(4, core.y1 - core.y0);
       const img = sampleCtx.getImageData(core.x0, core.y0, w, h);
-      const rgb = sampleCleanBackgroundRgb(img.data, w, h, darkBg, fallbackHex);
-      return rgbToHex(rgb.r, rgb.g, rgb.b);
+      return sampleGradientFill(img.data, w, h, darkBg, fallbackHex);
     } catch {
-      return fallbackHex || "#ffffff";
+      return { isGradient: false, solidHex: fallbackHex || "#ffffff" };
     }
   }
 
-  _drawNarrationFill(ctx, x, y, w, h, bgHex) {
-    const padX = Math.max(3, Math.min(8, w * 0.05));
-    const padY = Math.max(3, Math.min(8, h * 0.05));
-    ctx.save();
-    ctx.fillStyle = bgHex;
-    ctx.globalAlpha = 0.98;
-    ctx.beginPath();
-    ctx.roundRect(x - padX, y - padY, w + padX * 2, h + padY * 2, 3);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  _drawSoftRoundedFill(ctx, x, y, w, h, bgHex) {
-    const padX = Math.max(4, Math.min(12, w * 0.07));
-    const padY = Math.max(4, Math.min(12, h * 0.07));
-    const rx = x - padX;
-    const ry = y - padY;
-    const rw = w + padX * 2;
-    const rh = h + padY * 2;
-    const radius = Math.min(22, rw * 0.28, rh * 0.28);
-
-    ctx.save();
-    ctx.fillStyle = bgHex;
-    ctx.shadowColor = bgHex;
-    ctx.shadowBlur = 4;
-    ctx.globalAlpha = 0.99;
-    ctx.beginPath();
-    ctx.roundRect(rx, ry, rw, rh, radius);
-    ctx.fill();
-    ctx.restore();
+  _createFillStyle(ctx, x, y, w, h, fillInfo) {
+    if (fillInfo?.isGradient) {
+      const grad =
+        fillInfo.direction === "horizontal"
+          ? ctx.createLinearGradient(x, y, x + w, y)
+          : ctx.createLinearGradient(x, y, x, y + h);
+      grad.addColorStop(0, fillInfo.startHex);
+      grad.addColorStop(1, fillInfo.endHex);
+      return grad;
+    }
+    return fillInfo?.solidHex || "#ffffff";
   }
 
   _drawSubtitleBlock(ctx, text, x, y, w, h, fontFamily) {
-    const fitted = fitTextToBox(text, Math.max(w, 96), Math.max(h, 28), {
-      minFontSize: 11,
-      maxFontSize: 18,
+    const fitted = layoutVietnameseText(ctx, text, Math.max(w, 110), Math.max(h, 30), 16, {
+      fontFamily,
+      fontWeight: "700",
+      minFontSize: 12,
+      maxFontSize: 20,
       paddingX: 6,
-      paddingY: 4,
-      measureText: (t, sz) => {
-        ctx.font = `700 ${sz}px ${fontFamily}`;
-        return ctx.measureText(t).width;
-      }
+      paddingY: 4
     });
 
     const totalH = fitted.lines.length * fitted.lineHeight + 8;
-    const maxLineW = Math.max(
-      44,
-      ...fitted.lines.map((line) => {
-        ctx.font = `700 ${fitted.fontSize}px ${fontFamily}`;
-        return ctx.measureText(line).width;
-      })
-    );
-    const pillW = maxLineW + 14;
+    const pillW = Math.max(52, fitted.maxLineWidth + 16);
     const px = x + w / 2 - pillW / 2;
     const py = y + h / 2 - totalH / 2;
 
     ctx.save();
     ctx.fillStyle = "rgba(11, 20, 17, 0.88)";
     ctx.beginPath();
-    ctx.roundRect(px, py, pillW, totalH, 6);
+    ctx.roundRect(px, py, pillW, totalH, 7);
     ctx.fill();
 
     ctx.font = `700 ${fitted.fontSize}px ${fontFamily}`;
@@ -1259,98 +2904,73 @@ export class ComicVisionEngine {
     ctx.restore();
   }
 
-  _drawProMangaText(ctx, text, x, y, w, h, fontFamily, textColor, type) {
-    // Allow generous expanded safe area inside wiped bubble so text stays crisp & well-balanced
-    const safeW = w * 1.06;
-    const safeH = h * 1.06;
-    const italic = type === "thought" ? "italic " : "";
-    const weight = "700";
-
-    const fitted = fitTextToBox(text, safeW, safeH, {
-      minFontSize: 11,
-      maxFontSize: Math.min(32, Math.max(13, Math.round(safeH * 0.44))),
-      lineHeight: 1.22,
-      paddingX: Math.max(3, Math.min(10, safeW * 0.06)),
-      paddingY: Math.max(3, Math.min(10, safeH * 0.06)),
-      measureText: (t, sz) => {
-        ctx.font = `${italic}${weight} ${sz}px ${fontFamily}`;
-        return ctx.measureText(t).width;
-      }
+  /**
+   * Group B Renderer (SFX / Floating Text Outside White Bubbles):
+   * Draws ONLY crisp bold/italic text with thick contrasting outline stroke + soft shadow.
+   * ZERO background rectangles, ZERO blur, ZERO gradient — preserves 100% of artwork underneath!
+   */
+  _drawNoBoxSfxText(ctx, rec, block, x, y, w, h, fontFamily, cssW = 800) {
+    const displayStr = String(block.translated || "").toLocaleUpperCase("vi-VN");
+    const targetFontSize = computeOriginalScaleFontSize({
+      boxWidth: w,
+      boxHeight: h,
+      fontScale: block.fontScale ?? 3,
+      renderedWidth: cssW,
+      type: "sfx"
     });
-
-    ctx.save();
-    ctx.font = `${italic}${weight} ${fitted.fontSize}px ${fontFamily}`;
-    ctx.fillStyle = textColor;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    const totalH = fitted.lines.length * fitted.lineHeight;
-    const startY = y + h / 2 - totalH / 2;
-    for (let i = 0; i < fitted.lines.length; i++) {
-      const ly = startY + (i + 0.5) * fitted.lineHeight;
-      ctx.fillText(fitted.lines[i], x + w / 2, ly, safeW + 2);
-    }
-    ctx.restore();
-  }
-
-  _drawFloatingOrSfxText(ctx, text, x, y, w, h, fontFamily, textColor, bgHex) {
-    const fitted = fitTextToBox(text, w * 1.08, h * 1.08, {
-      minFontSize: 11,
-      maxFontSize: 32,
-      lineHeight: 1.2,
+    const fitted = layoutVietnameseText(ctx, displayStr, Math.max(w * 1.15, 64), Math.max(h * 1.15, 28), targetFontSize, {
+      fontFamily,
+      fontWeight: "800",
+      fontStyle: "italic ",
+      minFontSize: 13,
+      maxFontSize: 44,
+      lineHeight: 1.15,
       paddingX: 2,
-      paddingY: 2,
-      measureText: (t, sz) => {
-        ctx.font = `700 ${sz}px ${fontFamily}`;
-        return ctx.measureText(t).width;
-      }
+      paddingY: 2
     });
 
-    const isDarkText = textColor === "#111814" || textColor === "#111111";
-    const strokeColor = isDarkText ? "#ffffff" : bgHex || "#0b1411";
+    const avgLum = this._sampleAverageLuminanceReadOnly(rec, block.box_2d, Boolean(block.darkBg));
+    const useLightText = Boolean(block.darkBg) || avgLum < 135;
+    const fillColor = useLightText ? "#FFFFFF" : "#111111";
+    const strokeColor = useLightText ? "#111111" : "#FFFFFF";
 
     ctx.save();
-    ctx.font = `700 ${fitted.fontSize}px ${fontFamily}`;
+    ctx.font = `italic 800 ${fitted.fontSize}px ${fontFamily}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
     ctx.miterLimit = 2;
-    ctx.lineWidth = Math.max(3.5, Math.min(5, fitted.fontSize * 0.24));
+    ctx.lineWidth = Math.max(4, fitted.fontSize * 0.22);
     ctx.strokeStyle = strokeColor;
-    ctx.shadowColor = isDarkText ? "rgba(255,255,255,0.65)" : "rgba(0,0,0,0.75)";
+    ctx.shadowColor = useLightText ? "rgba(0, 0, 0, 0.65)" : "rgba(255, 255, 255, 0.72)";
     ctx.shadowBlur = 4;
-    ctx.fillStyle = textColor;
+    ctx.fillStyle = fillColor;
 
     const totalH = fitted.lines.length * fitted.lineHeight;
     const startY = y + h / 2 - totalH / 2;
     for (let i = 0; i < fitted.lines.length; i++) {
       const ly = startY + (i + 0.5) * fitted.lineHeight;
-      ctx.strokeText(fitted.lines[i], x + w / 2, ly, w * 1.15);
-      ctx.fillText(fitted.lines[i], x + w / 2, ly, w * 1.15);
+      ctx.strokeText(fitted.lines[i], x + w / 2, ly);
+      ctx.fillText(fitted.lines[i], x + w / 2, ly);
     }
     ctx.restore();
   }
 
-  _recomputeStats() {
-    let total = 0;
-    let translated = 0;
-    let loading = 0;
-    let errors = 0;
-    for (const rec of this._records.values()) {
-      if (!rec.el.isConnected) continue;
-      total++;
-      if (rec.status === "done") translated++;
-      else if (rec.status === "loading" || rec.status === "queued") loading++;
-      else if (rec.status === "error") errors++;
+  _buildStatsSnapshot() {
+    for (const [el, rec] of this._records.entries()) {
+      if (!el.isConnected) {
+        this._tracker.remove(rec.id);
+      }
     }
-    this._stats = {
-      total,
-      translated,
-      loading,
-      errors,
-      streaming: loading > 0,
+    return {
+      ...this._tracker.getSummary(),
+      poolMetrics: { ...this._poolMetrics },
       contextInvalidated: this._contextInvalidated
     };
+  }
+
+  _recomputeStats() {
+    this._stats = this._buildStatsSnapshot();
     this._emitStats();
   }
 

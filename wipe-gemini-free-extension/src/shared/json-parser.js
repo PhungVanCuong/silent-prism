@@ -187,20 +187,25 @@ export function normalizeVisionBlocks(parsed, includeSfx = true) {
         ? parsed.items
         : [];
 
-  const validTypes = new Set(["speech", "thought", "narration", "sfx"]);
+  const validTypes = new Set(["speech", "thought", "narration", "floating", "sfx"]);
+  const shortMap = { s: "speech", th: "thought", n: "narration", f: "floating" };
   const out = [];
 
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
-    const translated = String(item.translated ?? item.text ?? "").trim();
-    const original = String(item.original ?? "").trim();
+    const translated = String(item.t ?? item.translated ?? item.text ?? "").trim();
+    const original = String(item.o ?? item.original ?? "").trim();
+    const sourceLang = String(item.l ?? item.sourceLang ?? item.lang ?? "")
+      .trim()
+      .toLowerCase();
     if (!translated) continue;
 
-    const rawType = String(item.type || "speech").toLowerCase().trim();
-    const type = validTypes.has(rawType) ? rawType : "speech";
+    const rawType = String(item.k ?? item.type ?? "speech").toLowerCase().trim();
+    const mapped = shortMap[rawType] || rawType;
+    const type = validTypes.has(mapped) ? mapped : "speech";
     if (type === "sfx" && !includeSfx) continue;
 
-    const box = item.box_2d;
+    const box = item.b ?? item.box_2d;
     if (!Array.isArray(box) || box.length !== 4) continue;
     const nums = box.map((n) => Number(n));
     if (nums.some((n) => !Number.isFinite(n))) continue;
@@ -212,13 +217,19 @@ export function normalizeVisionBlocks(parsed, includeSfx = true) {
 
     if (ymax - ymin < 6 || xmax - xmin < 6) continue;
 
+    const darkBg = item.d === 1 || item.d === true || item.darkBg === true;
+    const rawScale = Number(item.s ?? item.fontScale ?? 2);
+    const fontScale = Number.isFinite(rawScale) ? Math.max(1, Math.min(4, Math.round(rawScale))) : 2;
     out.push({
       box_2d: [Math.round(ymin), Math.round(xmin), Math.round(ymax), Math.round(xmax)],
       type,
       original,
+      sourceLang,
       translated,
-      bgColor: normalizeHexColor(item.bgColor, "#ffffff"),
-      textColor: normalizeHexColor(item.textColor, "#111111")
+      darkBg,
+      fontScale,
+      bgColor: normalizeHexColor(item.bgColor, darkBg ? "#111111" : "#ffffff"),
+      textColor: normalizeHexColor(item.textColor, darkBg ? "#f8faf9" : "#111111")
     });
   }
 
