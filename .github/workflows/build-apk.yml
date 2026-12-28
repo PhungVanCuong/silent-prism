@@ -1,0 +1,168 @@
+name: Build Android APK & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Tag phiên bản tùy chọn (ví dụ: v2.0.1)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Sync extension assets & build content-bundle.js
+        run: node scripts/sync-to-android.mjs
+
+      - name: Run Extension unit tests
+        run: npm --prefix wipe-gemini-free-extension test
+
+      - name: Run Android Chrome Shim unit tests
+        run: node tests/android-shim.test.mjs
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle 8.11.1 (no wrapper jar needed)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Resolve version & optional Release Keystore
+        id: meta
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          INPUT_TAG: ${{ github.event.inputs.version_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "$REF_NAME" == v* ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v2.0.${GITHUB_RUN_NUMBER}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "keystore_path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "Using Release Keystore signing (assembleRelease)."
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "No Release Keystore secret found — building standard signed Debug APK (assembleDebug)."
+          fi
+
+      - name: Build Android APK
+        working-directory: ./android-app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.meta.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle "${{ steps.meta.outputs.build_task }}" -PappVersionName="${{ steps.meta.outputs.version }}" --no-daemon --stacktrace
+
+      - name: Rename APK & verify size > 1MB
+        id: apk
+        run: |
+          mkdir -p dist-apk
+          if [ "${{ steps.meta.outputs.has_keystore }}" = "true" ]; then
+            SRC_APK=$(find android-app/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          else
+            SRC_APK=$(find android-app/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+          if [ -z "$SRC_APK" ]; then
+            SRC_APK=$(find android-app/app/build/outputs/apk -name "*.apk" | head -n 1)
+          fi
+          if [ -z "$SRC_APK" ]; then
+            echo "ERROR: No APK file generated!"
+            exit 1
+          fi
+
+          SIZE_BYTES=$(stat -c%s "$SRC_APK")
+          echo "Found APK: $SRC_APK (${SIZE_BYTES} bytes)"
+          if [ "$SIZE_BYTES" -le 1048576 ]; then
+            echo "ERROR: APK size (${SIZE_BYTES} bytes) is <= 1MB — invalid build!"
+            exit 1
+          fi
+
+          VER="${{ steps.meta.outputs.version }}"
+          cp "$SRC_APK" "dist-apk/wipe-gemini-android-latest.apk"
+          cp "$SRC_APK" "dist-apk/wipe-gemini-v${VER}.apk"
+          ls -lh dist-apk/
+          echo "latest=dist-apk/wipe-gemini-android-latest.apk" >> "$GITHUB_OUTPUT"
+          echo "versioned=dist-apk/wipe-gemini-v${VER}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK to GitHub Actions Artifacts (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wipe-gemini-android-apk
+          path: dist-apk/*.apk
+          retention-days: 30
+
+      - name: Publish directly to GitHub Release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Android APK — Bản Mới Nhất (Build #${{ github.run_number }})"
+          body: |
+            📱 **Hướng dẫn tải & cài đặt trực tiếp trên điện thoại Android (KHÔNG cần giải nén `.zip`):**
+
+            1. Bấm thẳng vào file **`wipe-gemini-android-latest.apk`** ở mục **Assets** bên dưới để tải về điện thoại.
+            2. Chạm mở file `.apk` vừa tải -> nếu Android hỏi quyền, bật **Cho phép cài đặt ứng dụng không rõ nguồn gốc** -> bấm **Cài đặt**.
+            3. Mở ứng dụng, vào tab **Cài đặt → API Keys & Model** để dán Gemini API Key miễn phí từ Google AI Studio.
+
+            - Phiên bản build: `v${{ steps.meta.outputs.version }}` (Build `#${{ github.run_number }}`)
+            - Chế độ ký: `${{ steps.meta.outputs.build_task }}`
+            - Commit: `${{ github.sha }}`
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          files: |
+            ${{ steps.apk.outputs.latest }}
+            ${{ steps.apk.outputs.versioned }}
+
+      - name: Publish versioned GitHub Release (when tag pushed or manual version_tag)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.version_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Wipe Gemini Android ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            ${{ steps.apk.outputs.versioned }}
+            ${{ steps.apk.outputs.latest }}

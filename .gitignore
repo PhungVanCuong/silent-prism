@@ -1,5 +1,6 @@
 # Cloned third-party analysis tools (excluded from repo)
 tools/
+tools/rea/
 
 # Secrets & local environment
 .env
@@ -7,6 +8,17 @@ tools/
 *.key
 *.pem
 config.local.json
+
+# Android signing & build artifacts (NEVER commit keystores or build output)
+*.keystore
+*.jks
+keystore.properties
+local.properties
+android-app/.gradle/
+android-app/app/build/
+android-app/build/
+android-app/local.properties
+dist-apk/
 
 # OS & editor artifacts
 .DS_Store

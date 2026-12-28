@@ -1,0 +1,271 @@
+package com.wipegemini.reader
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.wipegemini.reader.databinding.FragmentSettingsBinding
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
+
+class SettingsFragment : Fragment() {
+
+    private var _binding: FragmentSettingsBinding? = null
+    private val binding get() = _binding!!
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingExportJson: String? = null
+
+    private val importJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        filePathCallback?.onReceiveValue(if (uris.isNullOrEmpty()) null else uris.toTypedArray())
+        filePathCallback = null
+    }
+
+    private val exportJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val content = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && content != null) {
+            try {
+                requireContext().contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(StandardCharsets.UTF_8))
+                }
+                Toast.makeText(requireContext(), "Đã xuất file cấu hình JSON ✓", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(requireContext(), "Lỗi ghi file: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentSettingsBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val app = requireActivity().application as WipeApp
+        val host = app.runtimeHost
+
+        val wv = binding.webviewSettings
+        host.registerStorageObserver(wv)
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+        wv.addJavascriptInterface(SettingsBridge(), "AndroidBridge")
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (_binding == null) return
+                binding.settingsProgress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
+                binding.settingsProgress.progress = newProgress
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                importJsonLauncher.launch(arrayOf("application/json", "text/plain"))
+                return true
+            }
+        }
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                val urlStr = request.url.toString()
+                if (urlStr.startsWith(ExtensionRuntimeHost.OPTIONS_URL)) {
+                    return serveInjectedOptionsHtml()
+                }
+                val res = host.assetLoader.shouldInterceptRequest(request.url)
+                if (res != null) {
+                    val headers = HashMap(res.responseHeaders ?: emptyMap())
+                    headers["Access-Control-Allow-Origin"] = "*"
+                    res.responseHeaders = headers
+                }
+                return res
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                if (!url.startsWith("https://appassets.androidplatform.net/")) {
+                    openExternal(url)
+                    return true
+                }
+                return false
+            }
+        }
+
+        wv.loadUrl(ExtensionRuntimeHost.OPTIONS_URL)
+    }
+
+    /**
+     * Injects `android-chrome-shim.js`, `mobile-overrides.css`, and `mobile-options-addon.js`
+     * straight into `options.html` BEFORE `options.js` parses — zero race condition,
+     * zero edits to the PC Chrome Extension!
+     */
+    private fun serveInjectedOptionsHtml(): WebResourceResponse? {
+        return try {
+            val raw = requireContext().assets.open("ext/src/options/options.html").bufferedReader().use { it.readText() }
+            val injected = raw
+                .replace("<head>", "<head>\n    <script src=\"../../android-chrome-shim.js\"></script>")
+                .replace("</head>", "    <link rel=\"stylesheet\" href=\"../../mobile-overrides.css\" />\n  </head>")
+                .replace("</body>", "    <script src=\"../../mobile-options-addon.js\"></script>\n  </body>")
+            val headers = mapOf("Access-Control-Allow-Origin" to "*")
+            WebResourceResponse(
+                "text/html",
+                "UTF-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream(injected.toByteArray(StandardCharsets.UTF_8))
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun openExternal(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(requireContext(), "Không mở được liên kết.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onDestroyView() {
+        _binding?.webviewSettings?.let { wv ->
+            (requireActivity().application as WipeApp).runtimeHost.unregisterStorageObserver(wv)
+            wv.destroy()
+        }
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        super.onDestroyView()
+        _binding = null
+    }
+
+    private inner class SettingsBridge {
+        private val host get() = (requireActivity().application as WipeApp).runtimeHost
+        private val store get() = (requireActivity().application as WipeApp).dataStore
+
+        @JavascriptInterface
+        fun storageGetAll(): String = store.getAllExtStorageJson()
+
+        @JavascriptInterface
+        fun storageSet(itemsJson: String) {
+            val changes = store.setExtStorageJson(itemsJson)
+            _binding?.webviewSettings?.let { host.broadcastStorageChanged(changes, exclude = it) }
+        }
+
+        @JavascriptInterface
+        fun storageRemove(keysJson: String) {
+            val changes = store.removeExtStorageJson(keysJson)
+            _binding?.webviewSettings?.let { host.broadcastStorageChanged(changes, exclude = it) }
+        }
+
+        @JavascriptInterface
+        fun storageClear() {
+            val changes = store.clearExtStorage()
+            _binding?.webviewSettings?.let { host.broadcastStorageChanged(changes, exclude = it) }
+        }
+
+        @JavascriptInterface
+        fun sendMessage(reqId: String, messageJson: String, senderUrl: String) {
+            val wv = _binding?.webviewSettings ?: return
+            host.routeSendMessage(wv, reqId, messageJson, senderUrl)
+        }
+
+        @JavascriptInterface
+        fun portConnect(portId: String, name: String, senderUrl: String) {
+            val wv = _binding?.webviewSettings ?: return
+            host.routePortConnect(wv, portId, name, senderUrl)
+        }
+
+        @JavascriptInterface
+        fun portPostMessage(portId: String, payloadJson: String) {
+            host.routePortPostMessage(portId, payloadJson)
+        }
+
+        @JavascriptInterface
+        fun portDisconnect(portId: String) {
+            host.routePortDisconnect(portId)
+        }
+
+        @JavascriptInterface
+        fun exportJson(fileName: String, jsonContent: String) {
+            activity?.runOnUiThread {
+                pendingExportJson = jsonContent
+                exportJsonLauncher.launch(fileName.ifBlank { "wipe-gemini-config.json" })
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersion(): String = BuildConfig.VERSION_NAME
+
+        @JavascriptInterface
+        fun checkAppUpdate() {
+            lifecycleScope.launch {
+                val res = UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
+                val payload = JSONObject()
+                    .put("hasUpdate", res.hasUpdate)
+                    .put("latestTag", res.latestTag)
+                    .put("apkUrl", res.apkDownloadUrl ?: "")
+                    .put("releaseUrl", res.releasePageUrl)
+                if (res.error != null) payload.put("error", res.error)
+
+                val js = "window.__androidOnUpdateCheckResult && window.__androidOnUpdateCheckResult(${JSONObject.quote(payload.toString())});"
+                _binding?.webviewSettings?.evaluateJavascript(js, null)
+
+                if (res.hasUpdate && !res.apkDownloadUrl.isNullOrBlank()) {
+                    openExternal(res.apkDownloadUrl)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(url: String) {
+            activity?.runOnUiThread { openExternal(url) }
+        }
+
+        @JavascriptInterface
+        fun onToast(message: String) {
+            activity?.runOnUiThread {
+                Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}

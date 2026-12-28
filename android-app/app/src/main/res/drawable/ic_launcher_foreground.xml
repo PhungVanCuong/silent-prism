@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Manga Speech Bubble Outer Glow -->
+    <path
+        android:fillColor="#2610B981"
+        android:pathData="M54,23 C73,23 86,35 86,51 C86,67 73,79 54,79 L44,79 L32,87 L35,75 C26,70 22,61 22,51 C22,35 35,23 54,23 Z" />
+    <!-- Crisp Speech Bubble -->
+    <path
+        android:fillColor="#F1F5F9"
+        android:pathData="M54,27 C70.5,27 82,37.2 82,50.5 C82,63.8 70.5,74 54,74 L44.5,74 L34.5,81 L37.2,71.2 C29.8,66.8 26,59.2 26,50.5 C26,37.2 37.5,27 54,27 Z"
+        android:strokeColor="#10B981"
+        android:strokeWidth="2.8" />
+    <!-- Stylized Bold W Letter -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M37,43 L43.5,60 L54,47 L64.5,60 L71,43"
+        android:strokeColor="#090D16"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.4" />
+    <!-- Yellow Gemini AI Spark -->
+    <path
+        android:fillColor="#FACC15"
+        android:pathData="M78,24 L80.2,30.2 L86.5,32.5 L80.2,34.8 L78,41 L75.8,34.8 L69.5,32.5 L75.8,30.2 Z" />
+</vector>

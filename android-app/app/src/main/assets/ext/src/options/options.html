@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cài đặt — Wipe Gemini Free</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <img src="../../icons/icon48.png" alt="Wipe Gemini" />
+          <div>
+            <h1>Wipe Gemini</h1>
+            <span>FREE • 0 XU · Comic AI</span>
+          </div>
+        </div>
+        <nav class="nav">
+          <button class="nav-item active" data-sec="sec-keys" type="button">🔑 API Keys & Model</button>
+          <button class="nav-item" data-sec="sec-comic" type="button">🖼 Truyện tranh & Audio</button>
+          <button class="nav-item" data-sec="sec-context" type="button">📚 Từ điển & Hồ sơ NV</button>
+          <button class="nav-item" data-sec="sec-data" type="button">💾 Cache & Sao lưu</button>
+        </nav>
+        <div class="side-foot">
+          <button id="btn-theme" class="btn ghost full" type="button">◐ Đổi Light / Dark</button>
+          <button id="btn-save-all" class="btn primary full" type="button">Lưu toàn bộ cài đặt</button>
+        </div>
+      </aside>
+
+      <main class="content">
+        <section id="sec-keys" class="section active">
+          <h2>Quản lý Đa Gemini API Key (Cân Bằng Tải Song Song & Đổi Key 0ms)</h2>
+          <p class="desc">
+            Thêm 1 hoặc nhiều key miễn phí từ các Google Cloud Project khác nhau để chạy song song tối đa 12 luồng và đổi Key 0ms khi gặp 429:
+            <a href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy thêm API Key Gemini miễn phí tại Google AI Studio ↗</a>.
+            Hỗ trợ trọn vẹn cả định dạng <code>AQ.</code> và <code>AIza…</code>. Key chỉ lưu cục bộ trong <code>chrome.storage.local</code> và gửi qua header <code>x-goog-api-key</code>.
+          </p>
+
+          <div class="card">
+            <div class="card-head-row">
+              <div>
+                <h3 style="margin:0">Bảng sức khỏe trực tiếp Multi-Key Pool</h3>
+                <div id="pool-summary-line" class="profile-meta">Đang đọc trạng thái pool…</div>
+              </div>
+              <div class="btn-row">
+                <button id="btn-refresh-pool" class="btn ghost" type="button">↻ Cập nhật</button>
+                <button id="btn-test-all-keys" class="btn primary" type="button">🧪 Test tất cả Key cùng lúc</button>
+              </div>
+            </div>
+            <div id="shared-project-banner" class="shared-warn-banner" hidden></div>
+            <div id="keys-list" class="keys-list" style="margin-top:12px"></div>
+            <div class="add-key-row">
+              <input id="new-key-input" type="password" placeholder="Dán 1 Gemini API Key (AQ.… hoặc AIza…) rồi bấm Thêm" />
+              <button id="btn-toggle-new-key" class="btn ghost" type="button">Hiện</button>
+              <button id="btn-add-key" class="btn primary" type="button">+ Thêm Key</button>
+            </div>
+            <div class="bulk-paste-box">
+              <label for="bulk-keys-input"><strong>⚡ Dán nhanh nhiều API Key cùng lúc (2–20 Keys)</strong> — mỗi dòng 1 Key hoặc cách nhau bằng dấu phẩy / khoảng trắng (tự lọc trùng):</label>
+              <textarea id="bulk-keys-input" rows="3" placeholder="AQ.key_project_1&#10;AQ.key_project_2&#10;AIza_key_project_3"></textarea>
+              <div class="btn-row" style="margin-top:8px">
+                <button id="btn-bulk-add-keys" class="btn primary" type="button">+ Thêm hàng loạt Key</button>
+                <span id="bulk-paste-status" class="profile-meta" style="align-self:center"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card grid-2">
+            <div class="field">
+              <label for="opt-model">Model mặc định (đồng bộ từ Google API)</label>
+              <select id="opt-model"></select>
+              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                <button id="btn-load-models" class="btn ghost" type="button">↻ Tải lại danh sách model</button>
+                <span id="model-load-status" class="profile-meta"></span>
+              </div>
+            </div>
+            <div class="field" id="custom-model-wrap" hidden>
+              <label for="opt-custom-model">Tên model tùy chỉnh</label>
+              <input id="opt-custom-model" placeholder="VD: gemini-3.5-flash-lite" />
+            </div>
+            <div class="field">
+              <label for="opt-per-key-concurrency">Số luồng song song trên mỗi Key: <strong id="val-per-key-concurrency">2</strong> luồng/Key</label>
+              <input id="opt-per-key-concurrency" type="range" min="1" max="3" step="1" />
+              <div id="val-total-concurrency" class="profile-meta" style="margin-top:6px">Tổng tốc độ song song hiện tại: 2 luồng</div>
+            </div>
+            <div class="field checkbox-field" style="grid-column:1 / -1">
+              <label class="chk">
+                <input id="opt-model-fallback" type="checkbox" />
+                <span><strong>Ma trận Key × Model 0ms:</strong> Tự đổi sang Model Flash dự phòng khi mọi Key chạm giới hạn trên Model chính (xóa chờ 18s)</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec-comic" class="section">
+          <h2>Dịch Truyện Siêu Tốc & Audio Chị Google Song Ngữ (1x–3x)</h2>
+          <p class="desc">
+            Tiện ích chạy <strong>100% Zero-Footprint</strong> trên các trang web thường — chỉ kích hoạt khi bạn bấm <strong>Dịch Ảnh Truyện</strong>.
+            Dịch nghiêm ngặt tuần tự từ trên xuống dưới (Index 0 → N-1), cắt lát <code>1300px</code> gối <code>200px</code> chống sót bóng thoại.
+          </p>
+          <div class="card grid-2">
+            <div class="field">
+              <label for="opt-overlay-mode">Kiểu ô chữ mặc định</label>
+              <select id="opt-overlay-mode"></select>
+            </div>
+            <div class="field">
+              <label for="opt-comic-font">Font chữ truyện tranh</label>
+              <select id="opt-comic-font"></select>
+            </div>
+            <div class="field">
+              <label for="opt-dark-bg-color">Màu chữ nổi bật trên nền đen / tối</label>
+              <select id="opt-dark-bg-color"></select>
+            </div>
+            <div class="field">
+              <label for="opt-tts-direction">Hướng đọc Audio mặc định</label>
+              <select id="opt-tts-direction"></select>
+            </div>
+            <div class="field">
+              <label for="opt-max-width">Chiều ngang nén tối đa (px): <strong id="val-max-width">900</strong></label>
+              <input id="opt-max-width" type="range" min="640" max="1400" step="40" />
+            </div>
+            <div class="field">
+              <label for="opt-quality">Chất lượng nén ảnh: <strong id="val-quality">0.74</strong></label>
+              <input id="opt-quality" type="range" min="0.60" max="0.90" step="0.02" />
+            </div>
+            <div class="field">
+              <label for="opt-min-size">Ngưỡng lọc icon nhỏ (px tối thiểu)</label>
+              <input id="opt-min-size" type="number" min="120" max="500" step="10" />
+            </div>
+            <div class="field">
+              <label for="opt-tts-mode">Chế độ Audio Chị Google mặc định</label>
+              <select id="opt-tts-mode"></select>
+            </div>
+            <div class="field">
+              <label for="opt-tts-rate">Tốc độ Audio Chị Google mặc định: <strong id="val-tts-rate">1.25x</strong></label>
+              <input id="opt-tts-rate" type="range" min="1.0" max="3.0" step="0.1" />
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-tts-camera" type="checkbox" />
+                <span>Tự động lia màn hình mượt 60fps theo đúng bóng thoại đang đọc</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-tts-codeswitch" type="checkbox" />
+                <span>Tự động phát âm tiếng Anh chuẩn khi câu tiếng Việt có xen từ/chiêu thức tiếng Anh</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-turbo-manhwa" type="checkbox" />
+                <span>Chế độ Turbo Fast-Scan Manhwa/Manhua (gộp 3–4 lát/lần gọi, nhanh 3–4×)</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-manga-uppercase" type="checkbox" />
+                <span>In hoa chữ thoại Manga đậm chuẩn scanlation (chế độ Wipe)</span>
+              </label>
+            </div>
+            <div class="field checkbox-field">
+              <label class="chk">
+                <input id="opt-include-sfx" type="checkbox" />
+                <span>Dịch hiệu ứng âm thanh (SFX) với viền chữ nổi bật</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>🎨 Phối Màu & Tương Phản Tự Động (AdaptiveColorEngine · 0 API call)</h3>
+            <p class="desc">Đổi Preset cập nhật lại toàn bộ chữ dịch ngay lập tức (&lt;50ms, không gọi lại Gemini API).</p>
+            <div class="grid-2" style="margin-bottom:12px">
+              <div class="field">
+                <label for="opt-color-preset">Bộ phối màu (Color Preset)</label>
+                <select id="opt-color-preset"></select>
+              </div>
+              <div class="field checkbox-field">
+                <label class="chk">
+                  <input id="opt-preserve-accent" type="checkbox" />
+                  <span>Giữ màu nhấn gốc của truyện (VD: chữ đỏ sát khí — tự nâng sáng WCAG nếu thiếu tương phản)</span>
+                </label>
+              </div>
+            </div>
+            <div id="color-preview-grid" class="color-preview-grid"></div>
+          </div>
+        </section>
+
+        <section id="sec-context" class="section">
+          <h2>Từ điển thuật ngữ & Hồ sơ bộ truyện đã lưu</h2>
+          <div class="card">
+            <h3>Từ điển thuật ngữ (Glossary)</h3>
+            <p class="desc">Áp dụng cố định cho mọi lần dịch ảnh truyện.</p>
+            <div id="glossary-list"></div>
+            <button id="btn-add-glossary" class="btn ghost" type="button">+ Thêm thuật ngữ</button>
+          </div>
+
+          <div class="card">
+            <h3>Hồ sơ bộ truyện & Khóa xưng hô</h3>
+            <div id="profiles-list"></div>
+          </div>
+        </section>
+
+        <section id="sec-data" class="section">
+          <h2>Cache IndexedDB & Xuất / Nhập cấu hình</h2>
+          <div class="card">
+            <h3>Dung lượng Cache cục bộ (unlimitedStorage)</h3>
+            <p id="cache-stats-text" class="desc">Đang tính toán…</p>
+            <div class="btn-row">
+              <button id="btn-refresh-cache" class="btn ghost" type="button">↻ Cập nhật thống kê</button>
+              <button id="btn-clear-cache" class="btn warn" type="button">🗑 Xóa toàn bộ Cache</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Sao lưu & Khôi phục JSON</h3>
+            <p class="desc">Lưu ý: file xuất có thể chứa API Key nếu bạn bật tùy chọn bao gồm key.</p>
+            <label class="chk" style="margin-bottom: 10px">
+              <input id="chk-export-keys" type="checkbox" />
+              <span>Bao gồm danh sách API Keys trong file xuất</span>
+            </label>
+            <div class="btn-row">
+              <button id="btn-export-json" class="btn primary" type="button">⬇ Xuất cấu hình JSON</button>
+              <label class="btn ghost file-btn">
+                ⬆ Nhập cấu hình JSON
+                <input id="import-file" type="file" accept="application/json" hidden />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <div id="toast" class="toast" hidden></div>
+      </main>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

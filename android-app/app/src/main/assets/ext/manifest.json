@@ -1,0 +1,57 @@
+{
+  "manifest_version": 3,
+  "name": "Wipe Gemini Free — Dịch Truyện Tranh Siêu Tốc & Audio Chị Google",
+  "short_name": "Wipe Gemini",
+  "version": "2.0.0",
+  "description": "Chuyên dịch truyện tranh (Manga, Manhwa, Manhua, Webtoon, Comic) siêu tốc tuần tự từ trên xuống dưới bằng Gemini API miễn phí + Audio Chị Google song ngữ 1x–3x + Camera lia mượt. 100% Zero-Footprint trên web thường.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Wipe Gemini Free — Dịch Truyện Tranh",
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "unlimitedStorage",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "https://generativelanguage.googleapis.com/*",
+    "https://translate.google.com/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/content/*.js",
+        "src/shared/*.js",
+        "assets/fonts/*.woff2",
+        "icons/*.png"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}
