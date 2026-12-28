@@ -10,6 +10,11 @@ import {
   AI_STUDIO_LINK_LABEL
 } from "../shared/constants.js";
 import { parseBulkApiKeys, computeDynamicConcurrency } from "../shared/apiKeyPool.js";
+import {
+  COLOR_PRESETS,
+  buildSolidZoneFromHex,
+  resolveAdaptiveTextStyle
+} from "../shared/colorContrastEngine.js";
 import { clampTtsRate } from "../shared/tts-engine.js";
 import { sendMessageSafe } from "../shared/runtime-bridge.js";
 
@@ -107,12 +112,19 @@ function formatKeyHealthBadge(entry, idx) {
     return { cls: "healthy", text: `Key #${idx + 1} (🟢 Sẵn sàng • 0 ảnh)` };
   }
   const done = entry.successCount || 0;
+  if (entry.status === "daily_exhausted") {
+    return { cls: "invalid", text: `Key #${idx + 1} (⛔ Hết quota ngày • ${done} ảnh)` };
+  }
   if (entry.status === "invalid") {
     return { cls: "invalid", text: `Key #${idx + 1} (🔴 Key sai${entry.lastError ? ` · ${entry.lastError.slice(0, 32)}` : ""})` };
   }
+  if (entry.status === "token_exhausted") {
+    const secs = Math.max(1, Math.ceil((entry.cooldownRemainingMs || 4000) / 1000));
+    return { cls: "cooldown", text: `Key #${idx + 1} (🪙 Hết TPM ${secs}s • ${done} ảnh)` };
+  }
   if (entry.status === "cooldown" && entry.cooldownRemainingMs > 0) {
     const secs = Math.max(1, Math.ceil(entry.cooldownRemainingMs / 1000));
-    return { cls: "cooldown", text: `Key #${idx + 1} (🟡 Nghỉ ${secs}s • ${done} ảnh)` };
+    return { cls: "cooldown", text: `Key #${idx + 1} (🟡 RPM nghỉ ${secs}s • ${done} ảnh)` };
   }
   return { cls: "healthy", text: `Key #${idx + 1} (🟢 Sẵn sàng • ${done} ảnh)` };
 }
@@ -128,10 +140,100 @@ function updateConcurrencySummary() {
       `Tổng luồng song song hiện tại: ${totalConc} ảnh cùng lúc (${Math.max(0, keysCount)} Key × ${perKey} luồng/Key, tối đa 12)`;
   }
   if ($("pool-summary-line")) {
+    const modelCount = poolMetrics?.models?.length || 1;
     $("pool-summary-line").textContent =
       keysCount === 0
         ? "Chưa có Key — hãy dán 1 hoặc nhiều Key miễn phí phía dưới."
-        : `⚡ ${healthyCount}/${keysCount} Key khỏe mạnh • Chạy song song ${totalConc} luồng (Failover 0ms khi gặp 429)`;
+        : `⚡ ${healthyCount}/${keysCount} Key khỏe • ${modelCount} Model Matrix • ${totalConc} luồng (Failover 0ms)`;
+  }
+  const sharedBanner = $("shared-project-banner");
+  if (sharedBanner) {
+    const warn = poolMetrics?.sharedProjectWarning || "";
+    sharedBanner.textContent = warn;
+    sharedBanner.hidden = !warn;
+  }
+}
+
+const PREVIEW_SCENARIOS = [
+  { label: "1. Nền trắng", sample: "TÔI ĐÃ HIỂU RỒI!", zone: () => buildSolidZoneFromHex("#FFFFFF"), type: "speech" },
+  { label: "2. Nền đen tuyền", sample: "KẾT THÚC RỒI!", zone: () => buildSolidZoneFromHex("#0A0A0A"), type: "speech", darkBgHint: true },
+  { label: "3. Bóng gai ruột trắng", sample: "CHỈ LÀ MƠ SAO?!", zone: () => buildSolidZoneFromHex("#FFFFFF", { isSpikyWhiteCore: true }), type: "speech", stageCls: "spiky" },
+  { label: "4. RPG Xanh tối", sample: "[HỆ THỐNG] THĂNG CẤP!", zone: () => buildSolidZoneFromHex("#0B192C"), type: "narration", darkBgHint: true },
+  { label: "5. Nền vàng/be", sample: "CẨN THẬN PHÍA SAU!", zone: () => buildSolidZoneFromHex("#FACC15"), type: "narration" },
+  { label: "6. Hồng pastel", sample: "Cảm ơn cậu nhiều lắm…", zone: () => buildSolidZoneFromHex("#FCE7F3"), type: "thought" },
+  {
+    label: "7. Gradient Trắng→Đen",
+    sample: "BÓNG TỐI TRÀN VỀ",
+    zone: () =>
+      buildSolidZoneFromHex("#808080", {
+        isGradient: true,
+        gradientStops: { top: [255, 255, 255], mid: [130, 130, 130], bottom: [15, 15, 18] }
+      }),
+    type: "speech",
+    bgCss: "linear-gradient(180deg, #FFFFFF 0%, #828282 50%, #0F0F12 100%)"
+  },
+  {
+    label: "8. SFX + Màu nhấn đỏ",
+    sample: "BỤP!! SÁT KHÍ!",
+    zone: () => buildSolidZoneFromHex("#7F1D1D", { bgStdDev: 72 }),
+    type: "sfx",
+    stageCls: "sfx-bg",
+    fgColorHint: "#DC2626"
+  }
+];
+
+function renderColorPreviewSandbox() {
+  const grid = $("color-preview-grid");
+  if (!grid) return;
+  const preset = $("opt-color-preset")?.value || settings?.colorPreset || "standard";
+  const customDarkBgTextColor = $("opt-dark-bg-color")?.value || settings?.darkBgTextColor || "#FFE600";
+  const preserveAccentColor = $("opt-preserve-accent")?.checked !== false;
+
+  grid.textContent = "";
+  for (const sc of PREVIEW_SCENARIOS) {
+    const z = sc.zone();
+    const st = resolveAdaptiveTextStyle(z, {
+      type: sc.type,
+      darkBgHint: Boolean(sc.darkBgHint),
+      fgColorHint: sc.fgColorHint || null,
+      text: sc.sample,
+      fontSize: 14,
+      preset,
+      customDarkBgTextColor,
+      preserveAccentColor
+    });
+
+    const tile = document.createElement("div");
+    tile.className = "preview-tile";
+
+    const stage = document.createElement("div");
+    stage.className = `preview-stage ${sc.stageCls || ""}`;
+    if (sc.bgCss) {
+      stage.style.background = sc.bgCss;
+    } else if (!sc.stageCls) {
+      stage.style.background = st.backdropHex || "#FFFFFF";
+    }
+
+    const span = document.createElement("span");
+    span.textContent = sc.sample;
+    span.style.color = st.fillColor;
+    if (st.strokeColor && st.strokeWidth > 0) {
+      const sw = Math.max(1.5, Math.min(3, st.strokeWidth * 0.6));
+      span.style.webkitTextStroke = `${sw}px ${st.strokeColor}`;
+      span.style.paintOrder = "stroke fill";
+    }
+    stage.appendChild(span);
+
+    const meta = document.createElement("div");
+    meta.className = "preview-meta";
+    const lbl = document.createElement("span");
+    lbl.textContent = sc.label;
+    const cr = document.createElement("strong");
+    cr.textContent = st.backdropMode === "NONE" ? "NO-BOX" : `${st.contrast}:1`;
+    meta.append(lbl, cr);
+
+    tile.append(stage, meta);
+    grid.appendChild(tile);
   }
 }
 
@@ -368,10 +470,13 @@ function collectFormPartial() {
     apiKeys: (settings.apiKeys || []).map((k) => k.trim()).filter(Boolean),
     model: $("opt-model").value,
     customModel: $("opt-custom-model").value.trim(),
+    enableModelFallback: $("opt-model-fallback").checked,
     perKeyConcurrency: perKeyConc,
     concurrency: computeDynamicConcurrency((settings.apiKeys || []).filter(Boolean).length, perKeyConc),
     overlayMode: $("opt-overlay-mode").value,
     comicFont: $("opt-comic-font").value,
+    colorPreset: $("opt-color-preset").value || "standard",
+    preserveAccentColor: $("opt-preserve-accent").checked,
     darkBgTextColor: $("opt-dark-bg-color").value || "#FFE600",
     maxImageWidth: Number($("opt-max-width").value) || 860,
     jpegQuality: Number($("opt-quality").value) || 0.72,
@@ -396,11 +501,15 @@ function populateForm() {
 
   const perKey = Math.max(1, Math.min(3, Number(settings.perKeyConcurrency) || 2));
   $("opt-per-key-concurrency").value = String(perKey);
+  $("opt-model-fallback").checked = settings.enableModelFallback !== false;
   renderApiKeys();
 
   populateSelect($("opt-overlay-mode"), OVERLAY_MODES, settings.overlayMode, (m) => m.label, (m) => m.id);
   populateSelect($("opt-comic-font"), COMIC_FONTS, settings.comicFont, (f) => f.label, (f) => f.id);
+  populateSelect($("opt-color-preset"), COLOR_PRESETS, settings.colorPreset || "standard", (p) => p.label, (p) => p.id);
+  $("opt-preserve-accent").checked = settings.preserveAccentColor !== false;
   populateSelect($("opt-dark-bg-color"), DARK_BG_TEXT_COLORS, settings.darkBgTextColor || "#FFE600", (c) => c.label, (c) => c.hex);
+  renderColorPreviewSandbox();
   populateSelect($("opt-tts-mode"), TTS_AUDIO_MODES, settings.ttsAudioMode || "vi", (m) => m.label, (m) => m.id);
   populateSelect($("opt-tts-direction"), TTS_READING_DIRECTIONS, settings.ttsReadingDirection || "auto", (d) => `${d.label}${d.id === "ltr" ? " (Manhwa/Webtoon)" : d.id === "rtl" ? " (Manga Nhật)" : " (Tự động)"}`, (d) => d.id);
   $("opt-max-width").value = settings.maxImageWidth ?? 860;
@@ -530,6 +639,19 @@ async function init() {
   });
   $("btn-load-models").addEventListener("click", () => loadDynamicModels());
   $("opt-per-key-concurrency").addEventListener("input", () => updateConcurrencySummary());
+
+  // Instant 0-API-call live preview + real-time re-render on active reading tabs!
+  const applyInstantColorChange = async () => {
+    renderColorPreviewSandbox();
+    await saveSettings({
+      colorPreset: $("opt-color-preset").value || "standard",
+      darkBgTextColor: $("opt-dark-bg-color").value || "#FFE600",
+      preserveAccentColor: $("opt-preserve-accent").checked
+    });
+  };
+  $("opt-color-preset").addEventListener("change", applyInstantColorChange);
+  $("opt-dark-bg-color").addEventListener("change", applyInstantColorChange);
+  $("opt-preserve-accent").addEventListener("change", applyInstantColorChange);
   $("opt-max-width").addEventListener("input", (e) => ($("val-max-width").textContent = e.target.value));
   $("opt-quality").addEventListener("input", (e) => ($("val-quality").textContent = e.target.value));
   $("opt-tts-rate").addEventListener("input", (e) => {

@@ -220,6 +220,9 @@ export function normalizeVisionBlocks(parsed, includeSfx = true) {
     const darkBg = item.d === 1 || item.d === true || item.darkBg === true;
     const rawScale = Number(item.s ?? item.fontScale ?? 2);
     const fontScale = Number.isFinite(rawScale) ? Math.max(1, Math.min(4, Math.round(rawScale))) : 2;
+    const rawFg = String(item.fg ?? item.accentColor ?? "").trim();
+    const fgColor = /^#[0-9a-f]{6}$/i.test(rawFg) ? rawFg.toUpperCase() : null;
+
     out.push({
       box_2d: [Math.round(ymin), Math.round(xmin), Math.round(ymax), Math.round(xmax)],
       type,
@@ -228,6 +231,7 @@ export function normalizeVisionBlocks(parsed, includeSfx = true) {
       translated,
       darkBg,
       fontScale,
+      fgColor,
       bgColor: normalizeHexColor(item.bgColor, darkBg ? "#111111" : "#ffffff"),
       textColor: normalizeHexColor(item.textColor, darkBg ? "#f8faf9" : "#111111")
     });

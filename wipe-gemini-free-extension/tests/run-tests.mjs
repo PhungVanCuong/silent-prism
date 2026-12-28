@@ -42,9 +42,24 @@ import { SequentialSlidingWindowQueue, PriorityConcurrencyQueue } from "../src/s
 import { RollingContextBuffer } from "../src/shared/batching.js";
 import {
   ApiKeyPoolManager,
+  SHARED_PROJECT_WARNING_TEXT,
   parseBulkApiKeys,
   computeDynamicConcurrency
 } from "../src/shared/apiKeyPool.js";
+import {
+  ERROR_CODES,
+  classifyGeminiError,
+  formatDiagnosticLog
+} from "../src/shared/errorDiagnostics.js";
+import {
+  COLOR_PRESETS,
+  relativeLuminance,
+  contrastRatio,
+  hasColorCollision,
+  sampleBubbleColorZones,
+  buildSolidZoneFromHex,
+  resolveAdaptiveTextStyle
+} from "../src/shared/colorContrastEngine.js";
 import { GeminiKeyPool, parseRetryAfterMs, computeAdaptiveConcurrency } from "../src/shared/key-pool.js";
 import { createRuntimeBridge, CONTEXT_INVALIDATED_MESSAGE } from "../src/shared/runtime-bridge.js";
 import { computePaintedImageRect } from "../src/shared/geometry.js";
@@ -2092,6 +2107,446 @@ await test("Master Test 7 (High-Recall Skip Guard & HTTP 400 Safe SSE Payload): 
   assert.equal(capturedBody.generationConfig.responseMimeType, undefined, "SSE payload MUST NEVER include responseMimeType");
   assert.equal(capturedBody.contents[0].role, "user");
   assert.ok(capturedBody.contents[0].parts[0].inline_data?.data?.length >= 200);
+});
+
+// ============================================================================
+// KEY×MODEL MATRIX, EXACT ERROR DIAGNOSTICS & ADAPTIVE COLOR ENGINE (15 SUITES)
+// ============================================================================
+
+// --- GROUP A: 6 Scenarios (Speed, Key×Model Matrix & Exact Error Diagnostics) ---
+
+await test("Group A Test 1 (QUOTA_DAILY_EXHAUSTED vs RATE_LIMIT_RPM): Daily quota marks pair exhausted with 0ms wait (never 18s!) & stops when all exhausted", async () => {
+  const dailyBody = JSON.stringify({
+    error: {
+      code: 429,
+      status: "RESOURCE_EXHAUSTED",
+      message: "You exceeded your current quota, please check your plan and billing details.",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          violations: [
+            {
+              quotaMetric: "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+              quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+            }
+          ]
+        }
+      ]
+    }
+  });
+  const rpmBody = JSON.stringify({
+    error: {
+      code: 429,
+      status: "RESOURCE_EXHAUSTED",
+      message: "Quota exceeded for quota metric RequestsPerMinute.",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" }]
+        },
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "4s" }
+      ]
+    }
+  });
+
+  const diagDaily = classifyGeminiError({ status: 429, rawBody: dailyBody }, { keyIndex: 0, model: "gemini-3.5-flash-lite" });
+  assert.equal(diagDaily.code, ERROR_CODES.QUOTA_DAILY_EXHAUSTED);
+  assert.equal(diagDaily.pairState, "daily_exhausted");
+  assert.equal(diagDaily.retryDelayMs, null);
+
+  const diagRpm = classifyGeminiError({ status: 429, rawBody: rpmBody }, { keyIndex: 1, model: "gemini-3.5-flash-lite" });
+  assert.equal(diagRpm.code, ERROR_CODES.RATE_LIMIT_RPM);
+  assert.equal(diagRpm.pairState, "rpm_cooldown");
+  assert.equal(diagRpm.retryDelayMs, 4000);
+
+  // Key #1 daily exhausted -> 0ms swap to Key #2 succeeds without waiting 18s!
+  const sleeps1 = [];
+  const pool1 = new ApiKeyPoolManager(["AQ.k1_aaaaaaaaaaaa", "AQ.k2_bbbbbbbbbbbb"], {
+    models: ["gemini-3.5-flash-lite"],
+    sleep: async (ms) => sleeps1.push(ms)
+  });
+  const out1 = await pool1.executeMatrix(async (_k, meta) => {
+    if (meta.keyId === "key_1") throw Object.assign(new Error("Daily quota"), { status: 429, rawBody: dailyBody });
+    return `ok:${meta.keyId}`;
+  });
+  assert.equal(out1, "ok:key_2");
+  assert.equal(sleeps1.length, 0, "Daily exhausted Key #1 MUST failover at 0ms!");
+  assert.equal(pool1.getStatus()[0].status, "daily_exhausted");
+  pool1.destroy();
+
+  // ALL Key×Model pairs daily exhausted -> STOPS IMMEDIATELY (0ms wait!) with fatalExhausted alert!
+  const sleepsAll = [];
+  const poolAll = new ApiKeyPoolManager(["AQ.k1_aaaaaaaaaaaa", "AQ.k2_bbbbbbbbbbbb"], {
+    models: ["gemini-3.5-flash-lite"],
+    sleep: async (ms) => sleepsAll.push(ms)
+  });
+  await assert.rejects(
+    () =>
+      poolAll.executeMatrix(async () => {
+        throw Object.assign(new Error("Daily quota"), { status: 429, rawBody: dailyBody });
+      }),
+    (err) => err.code === ERROR_CODES.QUOTA_DAILY_EXHAUSTED && err.fatalExhausted === true && err.keySummary.includes("Hết quota ngày")
+  );
+  assert.equal(sleepsAll.length, 0, "All daily-exhausted MUST stop immediately with ZERO 18s sleeps!");
+  poolAll.destroy();
+});
+
+await test("Group A Test 2 (Exact Error Codes): TOKEN_LIMIT_EXCEEDED, REQUEST_SEND_FAILED & AUTH_KEY_INVALID keep full rawMessage", () => {
+  const tpmErr = classifyGeminiError(
+    {
+      status: 429,
+      rawBody: JSON.stringify({
+        error: {
+          code: 429,
+          status: "RESOURCE_EXHAUSTED",
+          message: "Input token count exceeded TokensPerMinute limit for model.",
+          details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId: "GenerateContentInputTokensPerModelPerMinute" }] }]
+        }
+      })
+    },
+    { keyIndex: 0, model: "gemini-3.5-flash-lite" }
+  );
+  assert.equal(tpmErr.code, ERROR_CODES.TOKEN_LIMIT_EXCEEDED);
+  assert.equal(tpmErr.subReason, "TPM");
+  assert.ok(tpmErr.rawMessage.includes("TokensPerMinute"));
+
+  const maxTokErr = classifyGeminiError({ status: 400, message: "Request exceeds the maximum number of tokens allowed." }, { finishReason: "MAX_TOKENS" });
+  assert.equal(maxTokErr.code, ERROR_CODES.TOKEN_LIMIT_EXCEEDED);
+  assert.equal(maxTokErr.subReason, "MAX_TOKENS");
+
+  const netErr = classifyGeminiError(new TypeError("Failed to fetch"));
+  assert.equal(netErr.code, ERROR_CODES.REQUEST_SEND_FAILED);
+  assert.equal(netErr.subReason, "OFFLINE_OR_BLOCKED");
+  assert.ok(netErr.userMessage.includes("Không gửi được yêu cầu"));
+  assert.equal(netErr.rawMessage, "Failed to fetch");
+
+  const toErr = classifyGeminiError(Object.assign(new Error("AbortError timeout"), { name: "TimeoutError", code: "JOB_TIMEOUT" }));
+  assert.equal(toErr.code, ERROR_CODES.REQUEST_SEND_FAILED);
+  assert.equal(toErr.subReason, "TIMEOUT");
+
+  const authErr = classifyGeminiError({
+    status: 403,
+    rawBody: JSON.stringify({
+      error: {
+        code: 403,
+        status: "PERMISSION_DENIED",
+        message: "API key not valid. Please pass a valid API key.",
+        details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_INVALID" }]
+      }
+    })
+  });
+  assert.equal(authErr.code, ERROR_CODES.AUTH_KEY_INVALID);
+  assert.equal(authErr.rawMessage, "API key not valid. Please pass a valid API key.");
+  assert.ok(formatDiagnosticLog(authErr).includes("AUTH_KEY_INVALID"));
+});
+
+await test("Group A Test 3 (Key × Model Matrix 0ms Failover): 2 Keys × 2 Models swaps to Model B at 0ms when both keys hit RPM on Model A", async () => {
+  const sleeps = [];
+  const attempts = [];
+  const pool = new ApiKeyPoolManager(["AQ.k1_aaaaaaaaaaaa", "AQ.k2_bbbbbbbbbbbb"], {
+    models: ["gemini-3.5-flash-lite", "gemini-3.5-flash"],
+    enableModelFallback: true,
+    sleep: async (ms) => sleeps.push(ms)
+  });
+
+  const result = await pool.executeMatrix(async (_key, meta) => {
+    attempts.push(`${meta.keyId}:${meta.model}`);
+    if (meta.model === "gemini-3.5-flash-lite") {
+      throw Object.assign(new Error("RPM limit reached on flash-lite"), { status: 429 });
+    }
+    return `translated_via_${meta.keyId}_${meta.model}`;
+  });
+
+  assert.equal(result, "translated_via_key_1_gemini-3.5-flash");
+  assert.deepEqual(attempts, [
+    "key_1:gemini-3.5-flash-lite",
+    "key_2:gemini-3.5-flash-lite",
+    "key_1:gemini-3.5-flash"
+  ]);
+  assert.equal(sleeps.length, 0, "Matrix failover from Model A to Model B MUST take 0ms!");
+  pool.destroy();
+});
+
+await test("Group A Test 4 (Shared-Project Keys Warning): Detects >=2 keys hitting 429 within <3s window", async () => {
+  let fakeNow = 200_000;
+  const pool = new ApiKeyPoolManager(["AQ.k1_aaaaaaaaaaaa", "AQ.k2_bbbbbbbbbbbb", "AQ.k3_cccccccccccc"], {
+    models: ["gemini-3.5-flash-lite"],
+    now: () => fakeNow,
+    sleep: async (ms) => { fakeNow += ms; }
+  });
+
+  assert.equal(pool.sharedProjectWarning, null);
+  await pool.executeMatrix(async (_k, meta) => {
+    if (meta.keyId === "key_1") {
+      throw Object.assign(new Error("429 RESOURCE_EXHAUSTED"), { status: 429 });
+    }
+    if (meta.keyId === "key_2") {
+      fakeNow += 500; // within < 3000ms window!
+      throw Object.assign(new Error("429 RESOURCE_EXHAUSTED"), { status: 429 });
+    }
+    return "ok";
+  });
+
+  assert.equal(pool.sharedProjectWarning, SHARED_PROJECT_WARNING_TEXT);
+  assert.equal(pool.getPoolMetrics().sharedProjectWarning, SHARED_PROJECT_WARNING_TEXT);
+  pool.destroy();
+});
+
+await test("Group A Test 5 (Turbo Manhwa 4-Slice Batching): Compresses 4 strips into 1 API call & unmaps boxes accurately", () => {
+  const fourStrips = [
+    { imgId: "s1", width: 800, height: 600 },
+    { imgId: "s2", width: 800, height: 600 },
+    { imgId: "s3", width: 800, height: 600 },
+    { imgId: "s4", width: 800, height: 600 }
+  ];
+  const batches = planManhwaBatches(fourStrips, { maxPerBatch: 4, maxStitchedHeight: 2600, targetWidth: 820, dividerHeight: 4 });
+  assert.equal(batches.length, 1, "4 strips MUST merge into 1 single Gemini request (75% fewer calls)");
+  assert.equal(batches[0].segments.length, 4);
+
+  const totalH = batches[0].stitchedHeight; // 2412px
+  const s2Seg = batches[0].segments[1]; // yOffset = 604, height = 600
+  const s3Seg = batches[0].segments[2]; // yOffset = 1208, height = 600
+  const stitched = [
+    { box_2d: [Math.round(((s2Seg.yOffset + 120) / totalH) * 1000), 100, Math.round(((s2Seg.yOffset + 300) / totalH) * 1000), 500], translated: "Strip 2" },
+    { box_2d: [Math.round(((s3Seg.yOffset + 240) / totalH) * 1000), 200, Math.round(((s3Seg.yOffset + 420) / totalH) * 1000), 700], translated: "Strip 3" }
+  ];
+  const unmapped = unmapStitchedBlocks(stitched, batches[0]);
+  assert.equal(unmapped.get("s2").length, 1);
+  assert.equal(unmapped.get("s3").length, 1);
+  assert.ok(Math.abs(unmapped.get("s2")[0].box_2d[0] - 200) <= 3);
+  assert.ok(Math.abs(unmapped.get("s3")[0].box_2d[0] - 400) <= 3);
+});
+
+await test("Group A Test 6 (No Infinite Wait on Exhausted Pool): Stops queue cleanly (active=0), raises Fatal Alert Banner & supports ▶ Thử gửi lại", async () => {
+  const eng = new ComicVisionEngine(async () => ({}), () => {});
+  eng._enabled = true;
+  eng._chapterQueue = new SequentialSlidingWindowQueue({ concurrency: 2, staggerMs: 0 });
+
+  const rec = {
+    id: "img_1",
+    order: 0,
+    pageNumber: 1,
+    el: { isConnected: true },
+    wrap: { classList: { add: () => {}, remove: () => {} } },
+    badge: null,
+    errBanner: { hidden: true }
+  };
+  eng._records.set(rec.el, rec);
+  eng._recordsById.set(rec.id, rec);
+  eng._recordOrder.push(rec);
+  eng._tracker.register(rec.id, "queued", 1);
+
+  const fatalErr = Object.assign(new Error("⛔ Toàn bộ 2 API Key đã hết hạn mức / token hôm nay"), {
+    code: ERROR_CODES.QUOTA_DAILY_EXHAUSTED,
+    status: 429,
+    fatalExhausted: true,
+    keySummary: "Key #1: Hết quota ngày • Key #2: Hết quota ngày",
+    diagnostics: {
+      code: ERROR_CODES.QUOTA_DAILY_EXHAUSTED,
+      httpStatus: 429,
+      title: "⛔ Toàn bộ 2 API Key đã hết hạn mức / token hôm nay",
+      userMessage: "⛔ Toàn bộ 2 API Key đã hết hạn mức / token hôm nay",
+      rawMessage: "GenerateRequestsPerDayPerProjectPerModel"
+    }
+  });
+
+  eng._handleRecordError(rec, fatalErr);
+  eng._recomputeStats();
+
+  assert.equal(eng._chapterQueue.activeCount, 0);
+  assert.equal(eng._chapterQueue.size, 0);
+  assert.ok(eng.stats.fatalAlert, "Fatal Alert Banner MUST be populated immediately");
+  assert.equal(eng.stats.fatalAlert.code, ERROR_CODES.QUOTA_DAILY_EXHAUSTED);
+  assert.ok(eng.stats.fatalAlert.keySummary.includes("Hết quota ngày"));
+
+  // Watchdog MUST NOT spin infinitely while fatalAlert is active!
+  const wd = eng.runStallWatchdogTick(Date.now());
+  assert.equal(wd.rescuedCount, 0);
+  assert.equal(wd.resumedCount, 0);
+
+  // User clicks ▶ Thử gửi lại -> clears fatalAlert & retries cleanly!
+  let retried = 0;
+  eng._translateSingleRecord = async () => { retried++; };
+  await eng.resumeUntranslatedImages();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(eng.stats.fatalAlert, null);
+  assert.equal(retried, 1);
+});
+
+// --- GROUP B: 9 Scenarios (AdaptiveColorEngine) ---
+
+await test("Group B Test 7 (White / Cream #FFFFFF & #F5F5F0): Picks #111111 with contrast >= 15", () => {
+  for (const hex of ["#FFFFFF", "#F5F5F0"]) {
+    const style = resolveAdaptiveTextStyle(buildSolidZoneFromHex(hex), { type: "speech", fontSize: 16 });
+    assert.equal(style.fillColor, "#111111");
+    assert.ok(style.contrast >= 15, `Expected contrast >= 15 on ${hex}, got ${style.contrast}`);
+  }
+});
+
+await test("Group B Test 8 (Dark / Pure Black #0A0A0A & #18181B): Picks #FFE600 + #09090B stroke with contrast >= 13", () => {
+  for (const hex of ["#0A0A0A", "#18181B"]) {
+    const style = resolveAdaptiveTextStyle(buildSolidZoneFromHex(hex), { type: "speech", darkBgHint: true, fontSize: 18 });
+    assert.equal(style.fillColor, "#FFE600");
+    assert.equal(style.strokeColor, "#09090B");
+    assert.ok(style.strokeWidth >= 3);
+    assert.ok(style.contrast >= 13, `Expected contrast >= 13 on ${hex}, got ${style.contrast}`);
+  }
+});
+
+await test("Group B Test 9 (Spiky Black Halo White Core): 3-zone sampler sets isSpikyWhiteCore=true -> #111111 on white (never yellow or black fill)", () => {
+  const W = 80, H = 80;
+  const buf = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const d = Math.hypot(x - 40, y - 40);
+      const v = d < 24 ? 255 : 10; // White core inside thick black spiky ring
+      buf[i] = v; buf[i + 1] = v; buf[i + 2] = v; buf[i + 3] = 255;
+    }
+  }
+  const zones = sampleBubbleColorZones(buf, W, H, { darkBgHint: true });
+  assert.equal(zones.isSpikyWhiteCore, true, "Must detect spiky black outer ring with white inner core");
+  assert.equal(zones.isGradient, false);
+
+  const style = resolveAdaptiveTextStyle(zones, { type: "speech", darkBgHint: true, fontSize: 16 });
+  assert.equal(style.effectiveDarkBg, false);
+  assert.equal(style.fillColor, "#111111");
+  assert.equal(style.backdropHex, "#FFFFFF");
+});
+
+await test("Group B Test 10 (Yellow / Orange / Beige #FACC15 & #FEF08A): Detects yellow hue collision & forces #111111 (contrast >= 10)", () => {
+  assert.equal(hasColorCollision([48, 0.96, 0.53], [54, 1.0, 0.5], [250, 204, 21], [255, 230, 0]), true);
+  for (const hex of ["#FACC15", "#FEF08A"]) {
+    const style = resolveAdaptiveTextStyle(buildSolidZoneFromHex(hex), { type: "narration", fontSize: 16 });
+    assert.equal(style.fillColor, "#111111", `NEVER yellow text on ${hex}!`);
+    assert.ok(style.contrast >= 10, `Expected contrast >= 10 on ${hex}, got ${style.contrast}`);
+  }
+});
+
+await test("Group B Test 11 (RPG Dark Blue Box #0B192C): #F0F9FF body & #FFE600 [HỆ THỐNG] title + #020617 stroke (contrast >= 7.0)", () => {
+  const z = buildSolidZoneFromHex("#0B192C");
+  const bodyStyle = resolveAdaptiveTextStyle(z, { type: "narration", text: "Sức mạnh tăng +5 điểm", fontSize: 16 });
+  assert.equal(bodyStyle.fillColor, "#F0F9FF");
+  assert.equal(bodyStyle.strokeColor, "#020617");
+  assert.ok(bodyStyle.contrast >= 7.0);
+
+  const titleStyle = resolveAdaptiveTextStyle(z, { type: "narration", text: "[HỆ THỐNG] THĂNG CẤP!", fontSize: 18 });
+  assert.equal(titleStyle.fillColor, "#FFE600");
+  assert.equal(titleStyle.strokeColor, "#020617");
+  assert.ok(titleStyle.contrast >= 7.0);
+});
+
+await test("Group B Test 12 (Pastel Pink #FCE7F3): Picks deep dark ink #1A0A0D / #111111", () => {
+  const style = resolveAdaptiveTextStyle(buildSolidZoneFromHex("#FCE7F3"), { type: "thought", fontSize: 16 });
+  assert.ok(style.fillColor === "#1A0A0D" || style.fillColor === "#111111");
+  assert.ok(style.contrast >= 10);
+});
+
+await test("Group B Test 13 (Gradient Bubble White→Black): Detects isGradient=true & enables contrasting stroke >= 20% fontSize", () => {
+  const W = 60, H = 90;
+  const grad = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const v = Math.round(255 * (1 - y / (H - 1)));
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      grad[i] = v; grad[i + 1] = v; grad[i + 2] = v; grad[i + 3] = 255;
+    }
+  }
+  const zones = sampleBubbleColorZones(grad, W, H);
+  assert.equal(zones.isGradient, true, "Vertical white->black transition MUST set isGradient=true");
+  assert.ok(zones.gradientStops.top[0] > 200 && zones.gradientStops.bottom[0] < 55);
+
+  const style = resolveAdaptiveTextStyle(zones, { type: "speech", fontSize: 20 });
+  assert.equal(style.backdropMode, "gradient");
+  assert.ok(style.strokeWidth >= 20 * 0.2, `Expected stroke >= 20% of fontSize (4px), got ${style.strokeWidth}`);
+  assert.ok(style.strokeColor === "#FFFFFF" || style.strokeColor === "#09090B");
+});
+
+await test("Group B Test 14 (Story Accent `fg` Color): Keeps #DC2626 on white, lifts #DC2626 on black, rejects #FEF08A on white", () => {
+  // 1. #DC2626 on white -> contrast ~4.83 >= 4.5 -> preserved!
+  const redOnWhite = resolveAdaptiveTextStyle(buildSolidZoneFromHex("#FFFFFF"), {
+    type: "speech", fgColorHint: "#DC2626", preserveAccentColor: true, fontSize: 16
+  });
+  assert.equal(redOnWhite.fillColor, "#DC2626");
+  assert.equal(redOnWhite.accentApplied, true);
+
+  // 2. #DC2626 on black -> too dark raw (~3.8:1) -> auto-brightened to high-contrast light red + #09090B stroke!
+  const redOnBlack = resolveAdaptiveTextStyle(buildSolidZoneFromHex("#0A0A0A"), {
+    type: "speech", darkBgHint: true, fgColorHint: "#DC2626", preserveAccentColor: true, fontSize: 16
+  });
+  assert.equal(redOnBlack.accentApplied, true);
+  assert.equal(redOnBlack.accentAdjusted, true);
+  assert.notEqual(redOnBlack.fillColor, "#DC2626");
+  assert.equal(redOnBlack.strokeColor, "#09090B");
+  assert.ok(redOnBlack.contrast >= 4.5);
+
+  // 3. #FEF08A on white -> fails WCAG (<1.2:1) -> rejected cleanly -> falls back to #111111!
+  const yellowOnWhite = resolveAdaptiveTextStyle(buildSolidZoneFromHex("#FFFFFF"), {
+    type: "speech", fgColorHint: "#FEF08A", preserveAccentColor: true, fontSize: 16
+  });
+  assert.equal(yellowOnWhite.accentApplied, false);
+  assert.equal(yellowOnWhite.fillColor, "#111111");
+});
+
+await test("Group B Test 15 (SFX No-Box, Stroke-Before-Fill & 0-API Preset Switch): 0 fillRect on SFX, strokeText before fillText, 0 API calls on preset change", async () => {
+  assert.equal(COLOR_PRESETS.length, 4);
+  assert.ok(relativeLuminance(255, 255, 255) > 0.99 && relativeLuminance(0, 0, 0) === 0);
+  assert.ok(contrastRatio([255, 255, 255], [0, 0, 0]) > 20.9);
+
+  // SFX style always has backdropMode === "NONE"
+  const sfxStyle = resolveAdaptiveTextStyle(buildSolidZoneFromHex("#222222", { bgStdDev: 68 }), { type: "sfx", fontSize: 22 });
+  assert.equal(sfxStyle.backdropMode, "NONE");
+  assert.ok(sfxStyle.strokeWidth >= 4);
+
+  // Canvas draw sequence verification + 0-API preset switch via rerenderAll()
+  let apiCalled = 0;
+  let activePreset = "standard";
+  const ops = [];
+  const mockCtx = {
+    font: "", fillStyle: "", strokeStyle: "", lineWidth: 0, lineJoin: "", lineCap: "", miterLimit: 0,
+    shadowColor: "", shadowBlur: 0, globalAlpha: 1, textAlign: "", textBaseline: "",
+    save: () => {}, restore: () => {}, clearRect: () => {}, beginPath: () => {},
+    fillRect: () => ops.push({ op: "fillRect" }),
+    roundRect: () => ops.push({ op: "roundRect" }),
+    fill: () => ops.push({ op: "fill", color: mockCtx.fillStyle }),
+    strokeText: (t) => ops.push({ op: "strokeText", t, color: mockCtx.strokeStyle, cap: mockCtx.lineCap, join: mockCtx.lineJoin }),
+    fillText: (t) => ops.push({ op: "fillText", t, color: mockCtx.fillStyle }),
+    measureText: (t) => ({ width: defaultMeasureText(t, 16) })
+  };
+
+  const eng = new ComicVisionEngine(
+    async () => ({ colorPreset: activePreset, darkBgTextColor: "#FFE600", overlayMode: "classic", comicFont: "wipe-baloo2" }),
+    () => {}
+  );
+  eng._streamSliceWithBridge = async () => { apiCalled++; return { blocks: [] }; };
+  eng._prepareOverlayCanvas = () => ({ ctx: mockCtx, cssW: 800, cssH: 1200 });
+  eng._prepareSampleCanvas = () => null;
+
+  // Test SFX alone: 0 fillRect/roundRect/fill, strokeText strictly BEFORE fillText!
+  const sfxRec = {
+    el: { isConnected: true },
+    blocks: [{ box_2d: [200, 200, 320, 480], type: "sfx", translated: "BỤP!", darkBg: true }],
+    readingBubbleIndex: -1,
+    isLikelyColor: true,
+    sampleCanvas: null,
+    sampleCtx: null
+  };
+  eng._records.set(sfxRec.el, sfxRec);
+  await eng.rerenderAll();
+
+  assert.equal(ops.filter((o) => o.op === "fillRect" || o.op === "roundRect" || o.op === "fill").length, 0, "SFX must execute ZERO background fills");
+  const stIdx = ops.findIndex((o) => o.op === "strokeText");
+  const ftIdx = ops.findIndex((o) => o.op === "fillText");
+  assert.ok(stIdx !== -1 && ftIdx !== -1 && stIdx < ftIdx, "strokeText MUST be called strictly BEFORE fillText");
+  assert.equal(ops[stIdx].cap, "round");
+  assert.equal(ops[stIdx].join, "round");
+
+  // Switch preset to night_soft (#FFD166) and rerender -> 0 API calls and color updates instantly!
+  ops.length = 0;
+  activePreset = "night_soft";
+  await eng.rerenderAll();
+  assert.equal(apiCalled, 0, "Changing Color Preset MUST incur 0 Gemini API calls");
+  assert.equal(ops.find((o) => o.op === "fillText")?.color, "#FFD166");
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!\n`);

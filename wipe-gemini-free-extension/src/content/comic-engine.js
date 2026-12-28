@@ -15,8 +15,6 @@ import {
   ERROR_INDICATOR_COLOR,
   DEFAULT_DARK_BG_TEXT_COLOR,
   expandBoxPixels,
-  classifyBubbleInterior,
-  resolveBubbleTextStyle,
   shouldForceNoBoxOverlay,
   resolveSfxBubbleCollisions,
   expandAdjacentWhiteBgLines,
@@ -25,6 +23,12 @@ import {
   planGuaranteedBackdrop,
   computeYellowIndicatorGeometry
 } from "../shared/inpainting.js";
+import {
+  sampleBubbleColorZones,
+  resolveAdaptiveTextStyle,
+  rgbArrayToHex
+} from "../shared/colorContrastEngine.js";
+import { classifyGeminiError, ERROR_CODES } from "../shared/errorDiagnostics.js";
 import {
   ChapterProgressTracker,
   shouldConservativeSkipImage,
@@ -180,9 +184,11 @@ export class ComicVisionEngine {
     this._activePorts = new Map();
     this._verifyPassCount = 0;
     this._contextInvalidated = false;
+    this._fatalAlert = null;
     this._baseConcurrency = 3;
     this._readingDirection = "auto";
     this._poolMetrics = { totalCount: 0, healthyCount: 0, perKeyConcurrency: 2, totalConcurrency: 2 };
+    this._fatalAlert = null;
     this._watchdogTimer = null;
     this._stallThresholdMs = options.stallThresholdMs ?? 25000;
     this._acquireImageFn = options.acquireUntaintedImage || acquireUntaintedImage;
@@ -218,6 +224,11 @@ export class ComicVisionEngine {
     }
   }
 
+  dismissFatalAlert() {
+    this._fatalAlert = null;
+    this._recomputeStats();
+  }
+
   setPoolMetrics(metrics) {
     if (!metrics || typeof metrics !== "object") return;
     this._poolMetrics = { ...this._poolMetrics, ...metrics };
@@ -245,6 +256,7 @@ export class ComicVisionEngine {
     this._readingDirection = settings.ttsReadingDirection || "auto";
     this._verifyPassCount = 0;
     this._contextInvalidated = false;
+    this._fatalAlert = null;
 
     if (this._enabled) {
       await this.scanPage();
@@ -393,6 +405,7 @@ export class ComicVisionEngine {
    */
   retryFailedImages({ slowSweep = false } = {}) {
     if (this._contextInvalidated) return 0;
+    this._fatalAlert = null;
     const candidates = [];
     for (const rec of this._recordOrder) {
       if (!rec.el?.isConnected) continue;
@@ -427,6 +440,7 @@ export class ComicVisionEngine {
    */
   retrySingleImage(imgId) {
     if (this._contextInvalidated) return false;
+    this._fatalAlert = null;
     const rec = this._recordsById.get(imgId);
     if (!rec || !rec.el?.isConnected) return false;
     if (rec.lastErrorCode === "CONTEXT_INVALIDATED" || rec.lastErrorCode === "NO_API_KEYS") return false;
@@ -525,7 +539,7 @@ export class ComicVisionEngine {
    *     immediately wakes up the queue top-to-bottom until 100% of the chapter finishes.
    */
   runStallWatchdogTick(nowMs = Date.now()) {
-    if (!this._enabled || this._contextInvalidated) {
+    if (!this._enabled || this._contextInvalidated || this._fatalAlert) {
       return { rescuedCount: 0, resumedCount: 0 };
     }
     let rescuedCount = 0;
@@ -587,6 +601,7 @@ export class ComicVisionEngine {
    */
   async resumeUntranslatedImages() {
     if (this._contextInvalidated) return { queuedCount: 0, skippedDoneCount: 0 };
+    this._fatalAlert = null;
     if (typeof document !== "undefined" && document.querySelectorAll) {
       await this.scanPage();
     }
@@ -666,6 +681,7 @@ export class ComicVisionEngine {
     if (this._contextInvalidated) {
       return { scannedVisibleCount: 0, queuedFollowupCount: 0, skippedDoneCount: 0 };
     }
+    this._fatalAlert = null;
     this._flashRadarScanFrame();
     if (typeof document !== "undefined" && document.querySelectorAll) {
       await this.scanPage();
@@ -842,7 +858,7 @@ export class ComicVisionEngine {
    * any unfinished or transiently failed image automatically!
    */
   _onChapterQueueIdle() {
-    if (!this._enabled || this._contextInvalidated) return;
+    if (!this._enabled || this._contextInvalidated || this._fatalAlert) return;
     if (this._verifyPassCount < 2) {
       const failedRetried = this.retryFailedImages({ slowSweep: true });
       if (failedRetried > 0) {
@@ -2227,14 +2243,44 @@ export class ComicVisionEngine {
       this._tracker.setState(rec.id, "error", { reason: CONTEXT_INVALIDATED_MESSAGE });
       this._chapterQueue.clear(CONTEXT_INVALIDATED_MESSAGE);
       this._setBadge(rec, "error", "↻ Cần F5 trang", CONTEXT_INVALIDATED_MESSAGE);
-    } else if (err?.name === "AbortError") {
+      return;
+    }
+    if (err?.name === "AbortError") {
       this._tracker.setState(rec.id, "queued");
       this._setBadge(rec, "", "");
+      return;
+    }
+
+    const diag = err?.diagnostics || classifyGeminiError(err, { pageNumber: rec.pageNumber || rec.order + 1 });
+    rec.lastDiagnostics = diag;
+    rec.lastErrorCode = diag.code || err?.code || (err?.status ? `HTTP_${err.status}` : "ERR");
+    if (err?.sharedProjectWarning) {
+      this._poolMetrics = { ...this._poolMetrics, sharedProjectWarning: err.sharedProjectWarning };
+    }
+
+    const fullReason = diag.userMessage || this._formatFriendlyErrorReason(err);
+    this._tracker.setState(rec.id, "error", { reason: fullReason });
+
+    // Never leave users spinning when 100% of Key×Model pairs are permanently exhausted / invalid or offline!
+    const isFatalStop =
+      Boolean(err?.fatalExhausted) ||
+      diag.code === ERROR_CODES.QUOTA_DAILY_EXHAUSTED ||
+      (diag.code === ERROR_CODES.AUTH_KEY_INVALID && diag.fatalIfAllExhausted) ||
+      (diag.code === ERROR_CODES.REQUEST_SEND_FAILED && diag.subReason === "OFFLINE_OR_BLOCKED");
+
+    if (isFatalStop) {
+      this._fatalAlert = {
+        code: diag.code,
+        title: diag.title || fullReason,
+        userMessage: fullReason,
+        keySummary: err?.keySummary || "",
+        sharedProjectWarning: err?.sharedProjectWarning || this._poolMetrics?.sharedProjectWarning || null,
+        diagnostics: diag
+      };
+      this._chapterQueue.clear(diag.title || "Pool exhausted");
+      this._setBadge(rec, "error", diag.code === ERROR_CODES.QUOTA_DAILY_EXHAUSTED ? "⛔ Hết quota ngày" : this._formatShortErrorBadge(err), fullReason);
     } else {
-      rec.lastErrorCode = err?.code || (err?.status ? `HTTP_${err.status}` : "ERR");
-      const friendlyReason = this._formatFriendlyErrorReason(err);
-      this._tracker.setState(rec.id, "error", { reason: friendlyReason });
-      this._setBadge(rec, "error", this._formatShortErrorBadge(err), `${friendlyReason} — Bấm để thử lại`);
+      this._setBadge(rec, "error", this._formatShortErrorBadge(err), `${fullReason}\n${diag.rawMessage || ""}`);
     }
   }
 
@@ -2399,7 +2445,7 @@ export class ComicVisionEngine {
     // GROUP B (SFX / Floating / Auto-Guard): ZERO background rectangle, ZERO blur, ZERO gradient!
     const isNoBox = options.forceNoBox === true || (options.forceNoBox !== false && this._isNoBoxBlock(rec, block));
     if (isNoBox) {
-      this._drawNoBoxSfxText(ctx, rec, block, bx, by, bw, bh, fontFamily, cssW);
+      this._drawNoBoxSfxText(ctx, rec, block, bx, by, bw, bh, fontFamily, cssW, settings);
       return { x: bx, y: by, w: bw, h: bh };
     }
 
@@ -2460,14 +2506,12 @@ export class ComicVisionEngine {
       }
     }
 
-    const interior = classifyBubbleInterior({
-      srcRgba: coreRgba,
-      patchW: coreW,
-      patchH: coreH,
-      darkBgHint: Boolean(block.darkBg),
-      darkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR
+    // AdaptiveColorEngine: 3-zone pixel sampling (`innerCore`, `outerRing`, `gradientStrips`)
+    // distinguishes spiky black-halo white-core bubbles, RPG dark blue boxes, yellow/sepia, pastel pink,
+    // gradients, and pure dark bubbles automatically with WCAG >= 4.5..7.0 contrast!
+    const colorZones = sampleBubbleColorZones(coreRgba, coreW, coreH, {
+      darkBgHint: Boolean(block.darkBg)
     });
-    const effectiveDarkBg = interior.effectiveDarkBg;
 
     const isManhwaClassic = effectiveMode === "classic";
     const useUppercase =
@@ -2479,11 +2523,23 @@ export class ComicVisionEngine {
       ? String(block.translated || "").toLocaleUpperCase("vi-VN")
       : String(block.translated || "");
     const fontStyle = block.type === "thought" ? "italic " : "";
+
+    const previewStyle = resolveAdaptiveTextStyle(colorZones, {
+      type: block.type,
+      darkBgHint: Boolean(block.darkBg),
+      fgColorHint: block.fgColor || null,
+      text: displayStr,
+      fontSize: 16,
+      preset: settings?.colorPreset || "standard",
+      customDarkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR,
+      preserveAccentColor: settings?.preserveAccentColor !== false
+    });
+    const effectiveDarkBg = previewStyle.effectiveDarkBg;
     const fontWeight = useUppercase || effectiveDarkBg || (block.fontScale || 2) >= 3 ? "800" : "700";
 
     // Layer 2: Full-Bubble Bounded Interior Flood-Fill (erases 100% of top & bottom lines inside white bubbles,
     // AND preserves 100% of black spiky outer halos on white-center spiky bubbles!)
-    let sampledBgHex = effectiveDarkBg ? "#111111" : "#ffffff";
+    let sampledBgHex = previewStyle.backdropHex || (effectiveDarkBg ? "#111111" : "#ffffff");
     let floodEnclosed = false;
     let innerRect = null;
     let rawInnerRect = null;
@@ -2532,7 +2588,7 @@ export class ComicVisionEngine {
           by = adj.rect.y0 * scaleY;
           bw = Math.max(18, (adj.rect.x1 - adj.rect.x0) * scaleX);
           bh = Math.max(16, (adj.rect.y1 - adj.rect.y0) * scaleY);
-          sampledBgHex = "#ffffff";
+          sampledBgHex = settings?.colorPreset === "night_soft" ? "#F8F5EE" : "#ffffff";
           expandedByWhiteScan = true;
         }
       }
@@ -2549,6 +2605,13 @@ export class ComicVisionEngine {
       type: block.type
     });
 
+    const adaptiveLineHeight =
+      previewStyle.strokeWidth >= 3
+        ? Math.max(1.26, previewStyle.lineHeightMultiplier || 1.28)
+        : useUppercase
+          ? 1.18
+          : 1.22;
+
     const layout = layoutVietnameseText(
       ctx,
       displayStr,
@@ -2559,7 +2622,7 @@ export class ComicVisionEngine {
         fontFamily,
         fontWeight,
         fontStyle,
-        lineHeight: useUppercase ? 1.18 : 1.22,
+        lineHeight: adaptiveLineHeight,
         minFontSize: (block.fontScale || 2) >= 3 ? 13 : 10,
         maxFontSize: Math.max(targetFontSize * 1.15, 38),
         maxExpandedWidth:
@@ -2569,6 +2632,17 @@ export class ComicVisionEngine {
       }
     );
 
+    const finalStyle = resolveAdaptiveTextStyle(colorZones, {
+      type: block.type,
+      darkBgHint: Boolean(block.darkBg),
+      fgColorHint: block.fgColor || null,
+      text: displayStr,
+      fontSize: layout.fontSize,
+      preset: settings?.colorPreset || "standard",
+      customDarkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR,
+      preserveAccentColor: settings?.preserveAccentColor !== false
+    });
+
     const backdrop = planGuaranteedBackdrop({
       boxRect: { x: bx, y: by, w: bw, h: bh },
       layoutWidth: layout.layoutWidth,
@@ -2576,7 +2650,7 @@ export class ComicVisionEngine {
       canvasW: cssW,
       canvasH: cssH,
       darkBg: effectiveDarkBg,
-      sampledBgHex,
+      sampledBgHex: finalStyle.backdropHex || sampledBgHex,
       type: block.type,
       floodEnclosed
     });
@@ -2584,6 +2658,7 @@ export class ComicVisionEngine {
     const checkOuter = rawInnerRect || innerRect;
     const fitsCleanlyInsideFlood =
       !expandedByWhiteScan &&
+      !finalStyle.gradientStops &&
       floodEnclosed &&
       innerRect &&
       checkOuter &&
@@ -2592,7 +2667,17 @@ export class ComicVisionEngine {
       bx >= checkOuter.x - 12 &&
       bx + bw <= checkOuter.x + checkOuter.w + 12;
 
-    if (block.type === "narration") {
+    if (finalStyle.backdropMode === "gradient" && finalStyle.gradientStops) {
+      const gradInfo = {
+        isGradient: true,
+        direction: "vertical",
+        startHex: rgbArrayToHex(finalStyle.gradientStops.top),
+        midHex: rgbArrayToHex(finalStyle.gradientStops.mid),
+        endHex: rgbArrayToHex(finalStyle.gradientStops.bottom),
+        solidHex: backdrop.fillHex
+      };
+      this._drawGuaranteedBackdrop(ctx, backdrop, gradInfo);
+    } else if (block.type === "narration") {
       const fillInfo = expandedByWhiteScan
         ? null
         : this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, backdrop.fillHex);
@@ -2601,11 +2686,6 @@ export class ComicVisionEngine {
       this._drawGuaranteedBackdrop(ctx, backdrop, null);
     }
 
-    const textStyle = resolveBubbleTextStyle({
-      effectiveDarkBg,
-      darkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR,
-      fontSize: layout.fontSize
-    });
     const drawCenterX = fitsCleanlyInsideFlood ? innerRect.x + innerRect.w / 2 : backdrop.centerX;
     const drawCenterY = fitsCleanlyInsideFlood ? innerRect.y + innerRect.h / 2 : backdrop.centerY;
 
@@ -2615,7 +2695,13 @@ export class ComicVisionEngine {
       font: `${fontStyle}${fontWeight} ${layout.fontSize}px ${fontFamily}`,
       lines: layout.lines,
       lineHeight: layout.lineHeight,
-      textStyle,
+      textStyle: {
+        fillColor: finalStyle.fillColor,
+        strokeColor: finalStyle.strokeColor,
+        strokeWidth: finalStyle.strokeWidth,
+        lineJoin: "round",
+        lineCap: "round"
+      },
       drawCenterX,
       drawCenterY,
       rect: fitsCleanlyInsideFlood
@@ -2625,9 +2711,8 @@ export class ComicVisionEngine {
   }
 
   /**
-   * Stage 2 of Group A rendering (executed AFTER all backdrops finish so text is NEVER covered!):
-   *  - Dark/Black background: bright yellow `#FFE600` (or custom color) + `#09090B` bold outline stroke!
-   *  - White/Spiky-white-center background: crisp `#111111` ink!
+   * Stage 2 of Group A rendering — Stroke-Behind-Fill Vietnamese Diacritics Safety:
+   * Always calls `strokeText(...)` BEFORE `fillText(...)` with `lineJoin = "round"`, `lineCap = "round"`!
    */
   _paintGroupAText(ctx, plan) {
     if (!plan) return;
@@ -2645,7 +2730,8 @@ export class ComicVisionEngine {
     const startY = plan.drawCenterY - totalH / 2;
 
     if (plan.textStyle.strokeColor && plan.textStyle.strokeWidth > 0) {
-      ctx.lineJoin = plan.textStyle.lineJoin || "round";
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
       ctx.miterLimit = 2;
       ctx.lineWidth = plan.textStyle.strokeWidth;
       ctx.strokeStyle = plan.textStyle.strokeColor;
@@ -2655,7 +2741,7 @@ export class ComicVisionEngine {
     for (let i = 0; i < plan.lines.length; i++) {
       const ly = startY + (i + 0.5) * plan.lineHeight;
       if (plan.textStyle.strokeColor && plan.textStyle.strokeWidth > 0) {
-        ctx.strokeText(plan.lines[i], plan.drawCenterX, ly);
+        ctx.strokeText?.(plan.lines[i], plan.drawCenterX, ly);
       }
       ctx.fillText(plan.lines[i], plan.drawCenterX, ly);
     }
@@ -2861,12 +2947,13 @@ export class ComicVisionEngine {
   }
 
   _createFillStyle(ctx, x, y, w, h, fillInfo) {
-    if (fillInfo?.isGradient) {
+    if (fillInfo?.isGradient && typeof ctx.createLinearGradient === "function") {
       const grad =
         fillInfo.direction === "horizontal"
           ? ctx.createLinearGradient(x, y, x + w, y)
           : ctx.createLinearGradient(x, y, x, y + h);
       grad.addColorStop(0, fillInfo.startHex);
+      if (fillInfo.midHex) grad.addColorStop(0.5, fillInfo.midHex);
       grad.addColorStop(1, fillInfo.endHex);
       return grad;
     }
@@ -2909,7 +2996,7 @@ export class ComicVisionEngine {
    * Draws ONLY crisp bold/italic text with thick contrasting outline stroke + soft shadow.
    * ZERO background rectangles, ZERO blur, ZERO gradient — preserves 100% of artwork underneath!
    */
-  _drawNoBoxSfxText(ctx, rec, block, x, y, w, h, fontFamily, cssW = 800) {
+  _drawNoBoxSfxText(ctx, rec, block, x, y, w, h, fontFamily, cssW = 800, settings = null) {
     const displayStr = String(block.translated || "").toLocaleUpperCase("vi-VN");
     const targetFontSize = computeOriginalScaleFontSize({
       boxWidth: w,
@@ -2924,27 +3011,48 @@ export class ComicVisionEngine {
       fontStyle: "italic ",
       minFontSize: 13,
       maxFontSize: 44,
-      lineHeight: 1.15,
+      lineHeight: 1.26,
       paddingX: 2,
       paddingY: 2
     });
 
-    const avgLum = this._sampleAverageLuminanceReadOnly(rec, block.box_2d, Boolean(block.darkBg));
-    const useLightText = Boolean(block.darkBg) || avgLum < 135;
-    const fillColor = useLightText ? "#FFFFFF" : "#111111";
-    const strokeColor = useLightText ? "#111111" : "#FFFFFF";
+    let sfxRgba = null;
+    let sw = 0;
+    let sh = 0;
+    if (rec?.sampleCtx && rec?.sampleCanvas?.width && rec?.sampleCanvas?.height && Array.isArray(block.box_2d)) {
+      try {
+        const { core } = expandBoxPixels(block.box_2d, rec.sampleCanvas.width, rec.sampleCanvas.height, 0.02);
+        sw = Math.max(0, core.x1 - core.x0);
+        sh = Math.max(0, core.y1 - core.y0);
+        if (sw >= 6 && sh >= 6 && sw * sh <= 400000) {
+          sfxRgba = rec.sampleCtx.getImageData(core.x0, core.y0, sw, sh).data;
+        }
+      } catch {
+        sfxRgba = null;
+      }
+    }
+
+    const zones = sampleBubbleColorZones(sfxRgba, sw, sh, { darkBgHint: Boolean(block.darkBg) });
+    const style = resolveAdaptiveTextStyle(zones, {
+      type: "sfx",
+      darkBgHint: Boolean(block.darkBg),
+      fontSize: fitted.fontSize,
+      preset: settings?.colorPreset || "standard",
+      customDarkBgTextColor: settings?.darkBgTextColor || DEFAULT_DARK_BG_TEXT_COLOR
+    });
 
     ctx.save();
     ctx.font = `italic 800 ${fitted.fontSize}px ${fontFamily}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.miterLimit = 2;
-    ctx.lineWidth = Math.max(4, fitted.fontSize * 0.22);
-    ctx.strokeStyle = strokeColor;
-    ctx.shadowColor = useLightText ? "rgba(0, 0, 0, 0.65)" : "rgba(255, 255, 255, 0.72)";
+    ctx.lineWidth = Math.max(4, style.strokeWidth || fitted.fontSize * 0.22);
+    ctx.strokeStyle = style.strokeColor || "#09090B";
+    ctx.shadowColor = style.shadowColor || "rgba(0, 0, 0, 0.65)";
     ctx.shadowBlur = 4;
-    ctx.fillStyle = fillColor;
+    ctx.fillStyle = style.fillColor || "#FFE600";
 
     const totalH = fitted.lines.length * fitted.lineHeight;
     const startY = y + h / 2 - totalH / 2;
@@ -2965,6 +3073,9 @@ export class ComicVisionEngine {
     return {
       ...this._tracker.getSummary(),
       poolMetrics: { ...this._poolMetrics },
+      fatalAlert: this._fatalAlert ? { ...this._fatalAlert } : null,
+      sharedProjectWarning:
+        this._poolMetrics?.sharedProjectWarning || this._fatalAlert?.sharedProjectWarning || null,
       contextInvalidated: this._contextInvalidated
     };
   }

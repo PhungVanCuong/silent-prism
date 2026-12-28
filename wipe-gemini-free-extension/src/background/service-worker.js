@@ -7,8 +7,10 @@ import {
   streamComicImageWithPool,
   translateComicImageWithPool,
   testGeminiApiKey,
-  fetchAvailableModels
+  fetchAvailableModels,
+  autoDiscoverFlashModels
 } from "../shared/gemini-client.js";
+import { classifyGeminiError } from "../shared/errorDiagnostics.js";
 import {
   loadSettings,
   saveSettings,
@@ -27,6 +29,8 @@ const apiQueue = new PriorityConcurrencyQueue({
 });
 const keyPool = new ApiKeyPoolManager([], {
   perKeyConcurrency: 2,
+  minDispatchGapMs: 180,
+  enableModelFallback: true,
   onPoolRecovered: () => {
     syncDynamicConcurrency();
     apiQueue.pumpQueue();
@@ -100,9 +104,34 @@ async function ensureSettingsLoaded() {
 
 function syncRuntimeFromSettings(settings) {
   const keys = (settings.apiKeys || []).filter(Boolean);
+  const primary = getEffectiveModel(settings) || DEFAULT_MODEL;
+  const cachedIds = (settings.cachedModels || [])
+    .map((m) => stripModelPrefix(m?.id || m))
+    .filter((id) => id && /flash/i.test(id));
+  const modelChain = [primary, ...cachedIds.filter((id) => id !== primary)].slice(0, 4);
+
   keyPool.setPerKeyConcurrency(settings.perKeyConcurrency ?? 2);
+  keyPool.setEnableModelFallback(settings.enableModelFallback !== false);
+  keyPool.setModels(modelChain);
   keyPool.setKeys(keys);
   syncDynamicConcurrency();
+
+  // Lazily auto-discover backup Flash models once if account list hasn't been synced yet
+  if (keys.length > 0 && cachedIds.length === 0 && !syncRuntimeFromSettings._discovering) {
+    syncRuntimeFromSettings._discovering = true;
+    autoDiscoverFlashModels({ apiKey: keys[0], primaryModel: primary })
+      .then(async ({ models, flashChain }) => {
+        if (flashChain.length > 0) keyPool.setModels(flashChain);
+        if (models.length > 0) {
+          const updated = await saveSettings({ cachedModels: models });
+          settingsPromise = Promise.resolve(updated);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        syncRuntimeFromSettings._discovering = false;
+      });
+  }
 }
 
 async function persistAutoSwitchedModel(newModel, oldModel) {
@@ -506,12 +535,12 @@ chrome.runtime.onConnect.addListener((port) => {
                 signal: combined.signal,
                 timeoutMs: 45000,
                 chunkIdleTimeoutMs: 18000,
-                onWaitingForKey: ({ keyIndex, waitMs }) => {
+                onWaitingForKey: ({ keyIndex, waitMs, reason = "RPM" }) => {
                   const secs = Math.max(1, Math.ceil(waitMs / 1000));
                   safePostMessage(port, portState, {
                     type: "STATUS",
                     imgId,
-                    text: `⏳ Chờ Key #${keyIndex} (${secs}s)...`
+                    text: `⏳ ${reason} (Key #${keyIndex} • ${secs}s)`
                   });
                 },
                 onModelAutoSwitched: async (newModel, oldModel) => {
@@ -543,14 +572,19 @@ chrome.runtime.onConnect.addListener((port) => {
           model: activeModel
         });
       } catch (err) {
+        const diag = err?.diagnostics || classifyGeminiError(err, { model: activeModel });
         safePostMessage(port, portState, {
           type: "ERROR",
           ok: false,
-          error: err?.message || String(err),
-          status: err?.status || 0,
-          code: err?.code || null,
+          error: diag.userMessage || err?.message || String(err),
+          status: err?.status || diag.httpStatus || 0,
+          code: err?.code || diag.code || null,
           name: err?.name || "Error",
-          retryAfterMs: err?.retryAfterMs || 0
+          retryAfterMs: err?.retryAfterMs || diag.retryDelayMs || 0,
+          fatalExhausted: Boolean(err?.fatalExhausted || diag.fatalIfAllExhausted),
+          diagnostics: diag,
+          keySummary: err?.keySummary || keyPool.buildKeySummaryText(),
+          sharedProjectWarning: err?.sharedProjectWarning || keyPool.sharedProjectWarning
         });
       } finally {
         imageBase64 = null;
@@ -728,6 +762,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return { ok: true };
         }
 
+        case "OPEN_OPTIONS": {
+          chrome.runtime.openOptionsPage?.();
+          return { ok: true };
+        }
+
         case "GET_CACHE_STATS": {
           const stats = await getCacheStats();
           return { ok: true, stats };
@@ -742,11 +781,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return { ok: false, error: `Unknown message type: ${msg.type}` };
       }
     } catch (err) {
+      const diag = err?.diagnostics || classifyGeminiError(err);
       return {
         ok: false,
-        error: err?.message || String(err),
-        code: err?.code || null,
-        status: err?.status || 0
+        error: diag.userMessage || err?.message || String(err),
+        code: err?.code || diag.code || null,
+        status: err?.status || diag.httpStatus || 0,
+        fatalExhausted: Boolean(err?.fatalExhausted),
+        diagnostics: diag,
+        keySummary: err?.keySummary || keyPool.buildKeySummaryText(),
+        sharedProjectWarning: err?.sharedProjectWarning || keyPool.sharedProjectWarning
       };
     }
   })().then(sendResponse);

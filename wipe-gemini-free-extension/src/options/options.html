@@ -48,6 +48,7 @@
                 <button id="btn-test-all-keys" class="btn primary" type="button">🧪 Test tất cả Key cùng lúc</button>
               </div>
             </div>
+            <div id="shared-project-banner" class="shared-warn-banner" hidden></div>
             <div id="keys-list" class="keys-list" style="margin-top:12px"></div>
             <div class="add-key-row">
               <input id="new-key-input" type="password" placeholder="Dán 1 Gemini API Key (AQ.… hoặc AIza…) rồi bấm Thêm" />
@@ -81,6 +82,12 @@
               <label for="opt-per-key-concurrency">Số luồng song song trên mỗi Key: <strong id="val-per-key-concurrency">2</strong> luồng/Key</label>
               <input id="opt-per-key-concurrency" type="range" min="1" max="3" step="1" />
               <div id="val-total-concurrency" class="profile-meta" style="margin-top:6px">Tổng tốc độ song song hiện tại: 2 luồng</div>
+            </div>
+            <div class="field checkbox-field" style="grid-column:1 / -1">
+              <label class="chk">
+                <input id="opt-model-fallback" type="checkbox" />
+                <span><strong>Ma trận Key × Model 0ms:</strong> Tự đổi sang Model Flash dự phòng khi mọi Key chạm giới hạn trên Model chính (xóa chờ 18s)</span>
+              </label>
             </div>
           </div>
         </section>
@@ -158,6 +165,24 @@
                 <span>Dịch hiệu ứng âm thanh (SFX) với viền chữ nổi bật</span>
               </label>
             </div>
+          </div>
+
+          <div class="card">
+            <h3>🎨 Phối Màu & Tương Phản Tự Động (AdaptiveColorEngine · 0 API call)</h3>
+            <p class="desc">Đổi Preset cập nhật lại toàn bộ chữ dịch ngay lập tức (&lt;50ms, không gọi lại Gemini API).</p>
+            <div class="grid-2" style="margin-bottom:12px">
+              <div class="field">
+                <label for="opt-color-preset">Bộ phối màu (Color Preset)</label>
+                <select id="opt-color-preset"></select>
+              </div>
+              <div class="field checkbox-field">
+                <label class="chk">
+                  <input id="opt-preserve-accent" type="checkbox" />
+                  <span>Giữ màu nhấn gốc của truyện (VD: chữ đỏ sát khí — tự nâng sáng WCAG nếu thiếu tương phản)</span>
+                </label>
+              </div>
+            </div>
+            <div id="color-preview-grid" class="color-preview-grid"></div>
           </div>
         </section>
 

@@ -311,6 +311,11 @@ export function createRuntimeBridge(options = {}) {
           err.status = msg.status || 0;
           err.code = msg.code || null;
           err.name = msg.name || "Error";
+          err.retryAfterMs = msg.retryAfterMs || 0;
+          err.fatalExhausted = Boolean(msg.fatalExhausted);
+          err.diagnostics = msg.diagnostics || null;
+          err.keySummary = msg.keySummary || "";
+          err.sharedProjectWarning = msg.sharedProjectWarning || null;
           finish(reject, err);
         }
       });
@@ -406,6 +411,10 @@ export function createRuntimeBridge(options = {}) {
           const err = new Error(res?.error || lastErr?.message || "Lỗi dịch ảnh (chế độ dự phòng)");
           err.status = res?.status || 0;
           err.code = res?.code || null;
+          err.fatalExhausted = Boolean(res?.fatalExhausted);
+          err.diagnostics = res?.diagnostics || null;
+          err.keySummary = res?.keySummary || "";
+          err.sharedProjectWarning = res?.sharedProjectWarning || null;
           throw err;
         }
         const blocks = res.blocks || [];

@@ -450,8 +450,8 @@ export function planGuaranteedBackdrop({
   if (sampledBgHex && /^#[0-9a-f]{6}$/i.test(sampledBgHex)) {
     const rgb = hexToRgb(sampledBgHex);
     const lum = pixelLuminance(rgb.r, rgb.g, rgb.b);
-    if (!darkBg && lum >= 232) fillHex = sampledBgHex;
-    else if (darkBg && lum <= 85) fillHex = sampledBgHex;
+    if (!darkBg && lum >= 232) fillHex = sampledBgHex.toLowerCase();
+    else if (darkBg && lum <= 85) fillHex = sampledBgHex.toLowerCase();
   }
 
   const isNarration = type === "narration";

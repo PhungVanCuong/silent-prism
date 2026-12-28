@@ -273,8 +273,11 @@ export const DEFAULT_SETTINGS = {
   ttsReadingDirection: "auto", // auto | ltr (T→P) | rtl (P→T)
   ttsAutoFollowCamera: true,
   ttsCodeSwitch: true,
+  enableModelFallback: true, // Auto-switch to backup flash model on Key×Model Matrix when hitting limit
   perKeyConcurrency: 2, // 1..3 concurrent requests per healthy key
   concurrency: 3,
+  colorPreset: "standard", // standard | high_contrast | night_soft | custom
+  preserveAccentColor: true, // Preserve story accent `fg` color when WCAG-safe
   darkBgTextColor: "#FFE600",
   maxImageWidth: 860,
   jpegQuality: 0.72,

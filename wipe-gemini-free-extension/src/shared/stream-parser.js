@@ -51,6 +51,9 @@ export function normalizeStreamBubble(item, includeSfx = true) {
   const rawScale = Number(item.s ?? item.fontScale ?? 2);
   const fontScale = Number.isFinite(rawScale) ? Math.max(1, Math.min(4, Math.round(rawScale))) : 2;
 
+  const rawFg = String(item.fg ?? item.accentColor ?? "").trim();
+  const fgColor = /^#[0-9a-f]{6}$/i.test(rawFg) ? rawFg.toUpperCase() : null;
+
   return {
     box_2d: [Math.round(ymin), Math.round(xmin), Math.round(ymax), Math.round(xmax)],
     type,
@@ -59,6 +62,7 @@ export function normalizeStreamBubble(item, includeSfx = true) {
     translated,
     darkBg,
     fontScale,
+    fgColor,
     bgColor: normalizeHexColor(item.bgColor, defaultBg),
     textColor: normalizeHexColor(item.textColor, defaultText)
   };

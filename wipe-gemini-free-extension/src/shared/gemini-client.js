@@ -7,7 +7,8 @@ import {
   getComicStyleHint
 } from "./constants.js";
 import { parseJsonLenient, normalizeVisionBlocks } from "./json-parser.js";
-import { parseRetryAfterMs } from "./key-pool.js";
+import { parseRetryAfterMs } from "./apiKeyPool.js";
+import { classifyGeminiError, ERROR_CODES } from "./errorDiagnostics.js";
 import { GeminiSseStreamDecoder } from "./stream-parser.js";
 
 const VALID_IMAGE_MIMES = new Set(["image/jpeg", "image/webp", "image/png"]);
@@ -185,6 +186,39 @@ export async function fetchAvailableModels({
   }
 }
 
+/**
+ * Discovers fast Vision-capable Flash models available on the user's API Key
+ * ordered for 0ms Key × Model Matrix failover (primary -> flash-lite -> flash).
+ */
+export async function autoDiscoverFlashModels({
+  apiKey,
+  primaryModel = DEFAULT_MODEL,
+  fetchImpl = fetch,
+  timeoutMs = 12000
+}) {
+  const preferred = stripModelPrefix(primaryModel) || DEFAULT_MODEL;
+  try {
+    const all = await fetchAvailableModels({ apiKey, fetchImpl, timeoutMs });
+    const fastIds = all
+      .map((m) => m.id)
+      .filter((id) => !DEPRECATED_MODELS.includes(id.toLowerCase()) && /flash/i.test(id));
+    const ordered = [];
+    if (preferred) ordered.push(preferred);
+    for (const id of fastIds) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    return {
+      models: all,
+      flashChain: ordered.slice(0, 4)
+    };
+  } catch {
+    return {
+      models: [],
+      flashChain: [preferred]
+    };
+  }
+}
+
 export async function pickFallbackFlashModel({ keyPool, excludeModel, fetchImpl = fetch }) {
   const excluded = stripModelPrefix(excludeModel).toLowerCase();
   const key = keyPool?.acquire?.()?.key;
@@ -310,7 +344,8 @@ export function buildComicStreamPrompt({
     `- t: bản dịch gọn tự nhiên; o: chữ gốc; l: mã ngôn ngữ ISO ("ja","ko","zh-CN","en"...).`,
     `- k: "s"(thoại nằm TRONG bóng thoại trắng/bóng gai đen ruột trắng/viền kín), "th"(suy nghĩ trong bóng thoại), "n"(khung dẫn chuyện/chữ trên lề trắng/bài đăng màn hình điện thoại), "f"(chữ hiệu ứng SFX như WHACK/SQUEEZE hoặc chữ nổi nằm TRỰC TIẾP trên tranh vẽ KHÔNG có bóng thoại trắng). ${sfxRule}`,
     `- d: 0(nền TRONG lòng chữ là màu sáng/trắng — KỂ CẢ bóng viền gai đen nhưng ruột trắng), 1(nền TRONG lòng chữ là đen tuyền/tối và chữ gốc màu trắng).`,
-    `- s: cỡ chữ gốc 1(nhỏ/chú thích/điện thoại), 2(thoại thường), 3(to/nhấn mạnh), 4(hét cực đại/tiêu đề).`
+    `- s: cỡ chữ gốc 1(nhỏ/chú thích/điện thoại), 2(thoại thường), 3(to/nhấn mạnh), 4(hét cực đại/tiêu đề).`,
+    `- fg (tùy chọn): chỉ thêm mã hex như "#DC2626" nếu chữ gốc có màu nhấn đặc biệt (đỏ sát khí/xanh kỹ năng), bỏ qua nếu chữ đen/trắng thường.`
   ]
     .filter(Boolean)
     .join("\n");
@@ -602,39 +637,55 @@ export async function streamComicImageWithPool(keyPool, params) {
   const fetchImpl = params.fetchImpl || fetch;
 
   try {
+    const runAttempt = (activeModel) => {
+      const runner = (apiKey, meta = {}) =>
+        callGeminiStreamComic({
+          apiKey,
+          model: meta.model || activeModel,
+          includeSfx: params.includeSfx !== false,
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+          signal: params.signal,
+          timeoutMs: params.timeoutMs ?? 45000,
+          chunkIdleTimeoutMs: params.chunkIdleTimeoutMs ?? 18000,
+          fetchImpl,
+          onBubble: params.onBubble,
+          onSafetyBlock: params.onSafetyBlock,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inline_data: { mime_type: mimeType, data: cleanBase64 } },
+                { text: prompt }
+              ]
+            }
+          ]
+        });
+
+      if (typeof keyPool.executeMatrix === "function") {
+        return keyPool.executeMatrix(runner, {
+          primaryModel: activeModel,
+          fallbackModels: params.fallbackModels || null,
+          signal: params.signal,
+          onWaitingForKey: params.onWaitingForKey
+        });
+      }
+      return keyPool.execute(runner, {
+        signal: params.signal,
+        onWaitingForKey: params.onWaitingForKey
+      });
+    };
+
     return await executeWithModelFallback({
       initialModel: params.model || DEFAULT_MODEL,
       keyPool,
       fetchImpl,
       onModelAutoSwitched: params.onModelAutoSwitched,
-      runWithModel: (activeModel) =>
-        keyPool.execute(
-          (apiKey) =>
-            callGeminiStreamComic({
-              apiKey,
-              model: activeModel,
-              includeSfx: params.includeSfx !== false,
-              temperature: 0.2,
-              maxOutputTokens: 2048,
-              signal: params.signal,
-              timeoutMs: params.timeoutMs ?? 45000,
-              chunkIdleTimeoutMs: params.chunkIdleTimeoutMs ?? 18000,
-              fetchImpl,
-              onBubble: params.onBubble,
-              onSafetyBlock: params.onSafetyBlock,
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    { inline_data: { mime_type: mimeType, data: cleanBase64 } },
-                    { text: prompt }
-                  ]
-                }
-              ]
-            }),
-          { signal: params.signal, onWaitingForKey: params.onWaitingForKey }
-        )
+      runWithModel: runAttempt
     });
+  } catch (err) {
+    if (!err.diagnostics) err.diagnostics = classifyGeminiError(err, { model: params.model || DEFAULT_MODEL });
+    throw err;
   } finally {
     cleanBase64 = null;
   }
@@ -657,40 +708,53 @@ export async function translateComicImageWithPool(keyPool, params) {
   let wasSafetyBlocked = false;
 
   try {
+    const runAttempt = (activeModel) => {
+      const runner = (apiKey, meta = {}) =>
+        callGeminiGenerateContent({
+          apiKey,
+          model: meta.model || activeModel,
+          responseMimeType: "application/json",
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+          signal: params.signal,
+          timeoutMs: 45000,
+          fetchImpl,
+          allowEmptyOnSafety: true,
+          onSafetyBlock: (reason) => {
+            wasSafetyBlocked = true;
+            params.onSafetyBlock?.(reason);
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inline_data: { mime_type: mimeType, data: cleanBase64 } },
+                { text: prompt }
+              ]
+            }
+          ]
+        });
+
+      if (typeof keyPool.executeMatrix === "function") {
+        return keyPool.executeMatrix(runner, {
+          primaryModel: activeModel,
+          fallbackModels: params.fallbackModels || null,
+          signal: params.signal,
+          onWaitingForKey: params.onWaitingForKey
+        });
+      }
+      return keyPool.execute(runner, {
+        signal: params.signal,
+        onWaitingForKey: params.onWaitingForKey
+      });
+    };
+
     const rawText = await executeWithModelFallback({
       initialModel: params.model || DEFAULT_MODEL,
       keyPool,
       fetchImpl,
       onModelAutoSwitched: params.onModelAutoSwitched,
-      runWithModel: (activeModel) =>
-        keyPool.execute(
-          (apiKey) =>
-            callGeminiGenerateContent({
-              apiKey,
-              model: activeModel,
-              responseMimeType: "application/json",
-              temperature: 0.2,
-              maxOutputTokens: 2048,
-              signal: params.signal,
-              timeoutMs: 45000,
-              fetchImpl,
-              allowEmptyOnSafety: true,
-              onSafetyBlock: (reason) => {
-                wasSafetyBlocked = true;
-                params.onSafetyBlock?.(reason);
-              },
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    { inline_data: { mime_type: mimeType, data: cleanBase64 } },
-                    { text: prompt }
-                  ]
-                }
-              ]
-            }),
-          { signal: params.signal, onWaitingForKey: params.onWaitingForKey }
-        )
+      runWithModel: runAttempt
     });
 
     if (!rawText || /^\s*NONE\s*$/i.test(rawText.trim())) {
@@ -703,6 +767,9 @@ export async function translateComicImageWithPool(keyPool, params) {
     const blocks = normalizeVisionBlocks(parsed, params.includeSfx !== false);
     blocks.safetyBlocked = wasSafetyBlocked;
     return blocks;
+  } catch (err) {
+    if (!err.diagnostics) err.diagnostics = classifyGeminiError(err, { model: params.model || DEFAULT_MODEL });
+    throw err;
   } finally {
     cleanBase64 = null;
   }

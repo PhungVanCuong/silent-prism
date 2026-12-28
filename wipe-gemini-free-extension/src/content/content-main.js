@@ -106,6 +106,12 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
       const ok = comicEngine.retrySingleImage(imgId);
       dock.showToast(ok ? "Đang dịch lại đúng ảnh bị lỗi…" : "Không thể dịch lại ảnh này");
     },
+    onOpenOptions: () => {
+      sendMessageSafe({ type: "OPEN_OPTIONS" }).catch(() => {});
+    },
+    onDismissFatalAlert: () => {
+      comicEngine.dismissFatalAlert();
+    },
     onTtsToggle: () => {
       if (tts.state.playing) tts.togglePlayPause();
       else startAudioReading();

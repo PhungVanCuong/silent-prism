@@ -1,4 +1,10 @@
-import { OVERLAY_MODES, TTS_AUDIO_MODES, TTS_READING_DIRECTIONS } from "../shared/constants.js";
+import {
+  OVERLAY_MODES,
+  TTS_AUDIO_MODES,
+  TTS_READING_DIRECTIONS,
+  AI_STUDIO_API_KEYS_URL
+} from "../shared/constants.js";
+import { formatDiagnosticLog } from "../shared/errorDiagnostics.js";
 import { TTS_QUICK_RATES, clampTtsRate } from "../shared/tts-engine.js";
 
 /**
@@ -18,7 +24,8 @@ export class FloatingComicDock {
     this._panelOpen = false;
     this._ttsOpen = false;
     this._errorOpen = false;
-    this._stats = { total: 0, completed: 0, translated: 0, loading: 0, failed: 0, errors: 0, failedEntries: [] };
+    this._diagOpen = false;
+    this._stats = { total: 0, completed: 0, translated: 0, loading: 0, failed: 0, errors: 0, failedEntries: [], fatalAlert: null };
     this._comicEnabled = false;
     this._overlayMode = "auto";
     this._peeking = false;
@@ -150,6 +157,43 @@ export class FloatingComicDock {
           padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.1);
         }
         .error-note { font-size: 10.5px; color: #9bb0a4; }
+        .shared-tip {
+          font-size: 11px; line-height: 1.4; color: #fde68a;
+          background: rgba(180, 83, 9, 0.28); border: 1px solid rgba(251, 191, 36, 0.45);
+          border-radius: 9px; padding: 7px 9px; display: none;
+        }
+        .shared-tip.show { display: block; }
+        .fatal-banner {
+          position: absolute; right: 0; bottom: 56px; width: 410px; max-width: calc(100vw - 32px);
+          background: rgba(28, 11, 11, 0.97); color: #fee2e2;
+          border: 1.5px solid #ef4444; border-radius: 14px;
+          padding: 12px 13px; display: none; flex-direction: column; gap: 8px;
+          box-shadow: 0 18px 48px rgba(239, 68, 68, 0.38);
+          backdrop-filter: blur(8px);
+        }
+        .fatal-banner.open { display: flex; }
+        .fatal-head {
+          display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+          font-size: 12.5px; font-weight: 800; color: #fca5a5; line-height: 1.35;
+        }
+        .fatal-keys {
+          font-size: 11px; color: #fed7aa; line-height: 1.4;
+          background: rgba(0,0,0,0.28); padding: 6px 8px; border-radius: 8px;
+        }
+        .fatal-actions {
+          display: flex; flex-wrap: wrap; gap: 6px;
+        }
+        .fatal-actions .pill-btn { font-size: 11px; padding: 5px 9px; }
+        .diag-drawer {
+          display: none; flex-direction: column; gap: 6px;
+          background: #0b0d0c; border: 1px solid #374151; border-radius: 9px; padding: 8px;
+        }
+        .diag-drawer.open { display: flex; }
+        .diag-pre {
+          margin: 0; font: 400 10.5px/1.4 ui-monospace, Consolas, monospace;
+          color: #e5e7eb; white-space: pre-wrap; word-break: break-word;
+          max-height: 150px; overflow-y: auto;
+        }
         .fab {
           width: 44px; height: 44px; border-radius: 50%;
           background: #0f7657; color: #fff; font-weight: 800; font-size: 14px;
@@ -332,11 +376,32 @@ export class FloatingComicDock {
         <div class="tts-presets" id="tts-presets"></div>
       </div>
 
+      <div class="fatal-banner" id="fatal-banner">
+        <div class="fatal-head">
+          <span id="fatal-title">⛔ Không thể dịch tiếp</span>
+          <button class="icon-x" id="fatal-close" title="Đóng cảnh báo">✕</button>
+        </div>
+        <div class="fatal-keys" id="fatal-keys"></div>
+        <div class="shared-tip" id="fatal-shared-tip"></div>
+        <div class="fatal-actions">
+          <button class="pill-btn primary" id="fatal-add-key" type="button">🔑 Thêm API Key mới (AI Studio ↗)</button>
+          <button class="pill-btn" id="fatal-retry" type="button">▶ Thử gửi lại</button>
+          <button class="pill-btn" id="fatal-toggle-diag" type="button">🔍 Xem chi tiết lỗi</button>
+        </div>
+        <div class="diag-drawer" id="diag-drawer">
+          <pre class="diag-pre" id="diag-pre"></pre>
+          <div style="display:flex;justify-content:flex-end">
+            <button class="pill-btn" id="diag-copy" type="button">📋 Copy lỗi</button>
+          </div>
+        </div>
+      </div>
+
       <div class="error-panel" id="error-panel">
         <div class="error-head">
           <span id="error-panel-title">⚠ Danh sách ảnh lỗi</span>
           <button class="icon-x" id="close-error-panel" title="Đóng">✕</button>
         </div>
+        <div class="shared-tip" id="error-shared-tip"></div>
         <div class="error-list" id="error-list"></div>
         <div class="error-footer">
           <span class="error-note">Chỉ dịch lại ảnh lỗi — giữ nguyên ảnh đã xong</span>
@@ -460,6 +525,31 @@ export class FloatingComicDock {
       this._setErrorOpen(!this._errorOpen);
     });
     s.getElementById("close-error-panel").addEventListener("click", () => this._setErrorOpen(false));
+    s.getElementById("fatal-close").addEventListener("click", () => {
+      this._diagOpen = false;
+      this._cb.onDismissFatalAlert?.();
+    });
+    s.getElementById("fatal-add-key").addEventListener("click", () => {
+      window.open(AI_STUDIO_API_KEYS_URL, "_blank", "noopener,noreferrer");
+      this._cb.onOpenOptions?.();
+    });
+    s.getElementById("fatal-retry").addEventListener("click", () => {
+      this._diagOpen = false;
+      this._cb.onResumeUntranslated?.();
+    });
+    s.getElementById("fatal-toggle-diag").addEventListener("click", () => {
+      this._diagOpen = !this._diagOpen;
+      s.getElementById("diag-drawer")?.classList.toggle("open", this._diagOpen);
+    });
+    s.getElementById("diag-copy").addEventListener("click", async () => {
+      const txt = s.getElementById("diag-pre")?.textContent || "";
+      try {
+        await navigator.clipboard.writeText(txt);
+        this.showToast("Đã copy chi tiết lỗi ✓");
+      } catch {
+        this.showToast("Không thể copy tự động — hãy bôi đen log ở trên");
+      }
+    });
     s.getElementById("error-retry-all").addEventListener("click", () => {
       this._cb.onRetryFailed?.();
       this._setErrorOpen(false);
@@ -698,6 +788,7 @@ export class FloatingComicDock {
       this._setErrorOpen(false);
     }
     this._renderErrorPanel(failedEntries, total);
+    this._renderFatalAlert(this._stats.fatalAlert, this._stats.sharedProjectWarning);
 
     if (this._stats.contextInvalidated) {
       stat.className = "stat";
@@ -769,6 +860,12 @@ export class FloatingComicDock {
       retryAllBtn.textContent = `↻ Dịch lại ${count} ảnh lỗi`;
     }
 
+    const errShared = this._shadow.getElementById("error-shared-tip");
+    if (errShared) {
+      const tip = this._stats.sharedProjectWarning || "";
+      errShared.textContent = tip;
+      errShared.classList.toggle("show", Boolean(tip));
+    }
     listEl.textContent = "";
     for (const entry of failedEntries) {
       const card = document.createElement("div");
@@ -813,6 +910,38 @@ export class FloatingComicDock {
       actions.append(jumpBtn, retryBtn);
       card.append(top, reasonEl, actions);
       listEl.appendChild(card);
+    }
+  }
+
+  _renderFatalAlert(fatalAlert, sharedWarning) {
+    if (!this._shadow) return;
+    const banner = this._shadow.getElementById("fatal-banner");
+    if (!banner) return;
+    const show = Boolean(fatalAlert) && this._comicEnabled && !this._collapsed;
+    banner.classList.toggle("open", show);
+    if (!show) {
+      this._diagOpen = false;
+      this._shadow.getElementById("diag-drawer")?.classList.remove("open");
+      return;
+    }
+
+    const titleEl = this._shadow.getElementById("fatal-title");
+    const keysEl = this._shadow.getElementById("fatal-keys");
+    const sharedEl = this._shadow.getElementById("fatal-shared-tip");
+    const preEl = this._shadow.getElementById("diag-pre");
+
+    if (titleEl) titleEl.textContent = fatalAlert.title || fatalAlert.userMessage || "⛔ Không thể dịch tiếp";
+    if (keysEl) {
+      keysEl.textContent = fatalAlert.keySummary || fatalAlert.userMessage || "";
+      keysEl.style.display = keysEl.textContent ? "block" : "none";
+    }
+    if (sharedEl) {
+      const tip = fatalAlert.sharedProjectWarning || sharedWarning || "";
+      sharedEl.textContent = tip;
+      sharedEl.classList.toggle("show", Boolean(tip));
+    }
+    if (preEl) {
+      preEl.textContent = formatDiagnosticLog(fatalAlert.diagnostics || fatalAlert);
     }
   }
 
