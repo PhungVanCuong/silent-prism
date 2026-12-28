@@ -1,0 +1,13 @@
+{
+  "name": "wipe-gemini-free-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "100% Free Chrome Extension (MV3) using Google Gemini API for Comic & Web translation.",
+  "scripts": {
+    "test": "node tests/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,15 @@
+# Cloned third-party analysis tools (excluded from repo)
+tools/
+
+# Secrets & local environment
+.env
+.env.*
+*.key
+*.pem
+config.local.json
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+node_modules/
+*.log
