@@ -4,6 +4,22 @@ Tất cả các thay đổi quan trọng của **Wipe AI Free** (Chrome Extensio
 
 ---
 
+## [2.4.0] — 2026-12-29
+
+### Zero-FOUC Dark Boot, Tối Ưu Tải Options `< 30ms`, Khung Dán Đa Key Đề Xuất Sẵn & Batch Check Tất Cả Key
+- **Fix triệt để lỗi nhảy nền Tối → Trắng, đơ/lag & lộ khung ẩn khi reload Options / Android WebView:**
+  - Thêm `src/shared/theme-boot.js` (0ms đồng bộ, 100% MV3 CSP không dùng inline script) đọc `localStorage("wipe_ui_theme")` + mặc định `data-theme="dark"` (`Balanced Dark #121821`) ngay trên HTML gốc; đồng bộ nền `WebView.setBackgroundColor` & `data-theme` trên Android trước `loadUrl`.
+  - Tái cấu trúc `options.js` (và `popup.js`) nạp **Local-First trực tiếp từ `chrome.storage.local` (`< 30ms`)** không chặn trên Service Worker ngủ đông, dùng **Lazy-Render** cho 3 Tab phụ & Accordion đang đóng, ghép DOM bằng `DocumentFragment`, cô lập lỗi khởi tạo từng khối và chống vòng lặp `storage.onChanged`.
+  - Khóa cứng `[hidden], .is-hidden { display: none !important; }` ở cuối `themes.css` và `options.css` — xóa sạch lỗi lộ các khung ẩn (`Mẫu Local / Proxy`, `Kết quả kiểm tra trực tiếp`, `Đang check 0/0 Key`, nút `Dừng` và `Tắt/Xóa Key lỗi`).
+- **Khung Dán Đa API Key Có Đề Xuất Sẵn & Danh Sách Toàn Bộ Key + `⚡ Check tất cả Key` (`keyBatchChecker.js`):**
+  - Tự điền sẵn **`Model AI đề xuất`** (kèm chip bấm nhanh + `↻ Tải model`) và **`Base URL đề xuất`** (kèm `↺ Mặc định` & 3 mẫu Local/Proxy) cho đầy đủ 18 hãng AI (62 Model).
+  - Hiển thị trực tiếp **Danh sách toàn bộ Key đã lưu** với huy hiệu màu riêng từng hãng, lọc 1 dòng, nút `👁 Hiện/Ẩn mã Key`, copy `📋`, sửa nhanh `✎`, xóa `🗑` có xác nhận, và nút **`⚡ Check tất cả Key`** song song `concurrency = 3` kèm thanh tiến độ, nút `⏹ Dừng` và nút 1 chạm `⏸ Tắt hết Key lỗi` / `🗑 Xóa Key chết`.
+- **Nút `📂 Hiện tất cả mục` / `📁 Ẩn tất cả mục` & Hệ thống màu 2 chế độ công thái học (`themes.css`):**
+  - Nút Hiện/Ẩn thống nhất cho cả Tab **Nền tảng AI** và Tab **Cài đặt / Hồ sơ (11 mục)**, lưu trạng thái bền vững.
+  - Bảng màu **Balanced Dark (`#121821` / `#1B2332` / `#253145`)** & **Soft Paper Light (`#ECEFF4` / `#FAFBFC` / `#FFFFFF`)** kiểm định tự động WCAG AA/AAA (`≥ 7.0:1` cho chữ chính & nút chính), đồng bộ 2 chiều với Android `statusBarColor`, `navigationBarColor` và `isAppearanceLightStatusBars`.
+
+---
+
 ## [2.3.0] — 2026-12-29
 
 ### Đổi Tên `wipe-AI-free-extension` • Tab "Nền Tảng AI" 4 Tầng Siêu Gọn & Kho Model + Đề Xuất 1 Chạm

@@ -5322,8 +5322,8 @@ exports.ComicVisionEngine = ComicVisionEngine;
 
 },
 "src/shared/constants.js": function(exports, __require) {
-const APP_VERSION = "2.3.0";
-const APP_VERSION_CODE = 230;
+const APP_VERSION = "2.4.0";
+const APP_VERSION_CODE = 240;
 const GITHUB_REPO = "PhungVanCuong/silent-prism";
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -5661,7 +5661,7 @@ const DEFAULT_SETTINGS = {
   comicFont: "wipe-baloo2",
   minImageSize: 180,
   showQuickGuide: true,
-  theme: "light", // light | dark
+  theme: "dark", // dark (Balanced Dark default) | light (Soft Paper Light)
   glossary: [], // [{ source, target, note }]
   seriesProfiles: {}, // { [seriesId]: { title, notes, characters: [{ name, pronoun, note }] } }
   dockPosition: { right: 18, bottom: 24 },
@@ -12736,7 +12736,7 @@ class FloatingComicDock {
         }
         .dock {
           display: flex; align-items: center; gap: 6px;
-          background-color: #0b1411 !important; color: #f8fafc !important;
+          background-color: #1b2332 !important; color: #f1f5f9 !important;
           border: 1px solid rgba(250, 204, 21, 0.55);
           border-radius: 999px;
           padding: 5px 8px;

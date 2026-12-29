@@ -3,6 +3,7 @@ package com.wipegemini.reader
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -83,6 +84,8 @@ open class SettingsFragment : Fragment() {
         }
 
         val wv = binding.webviewSettings
+        val savedTheme = app.dataStore.getThemeMode()
+        wv.setBackgroundColor(Color.parseColor(if (savedTheme == "light") "#ECEFF4" else "#121821"))
         host.registerStorageObserver(wv)
         wv.settings.apply {
             javaScriptEnabled = true
@@ -148,12 +151,17 @@ open class SettingsFragment : Fragment() {
             store.setThemeMode(mode)
             refreshThemeButtonHighlight(mode)
             (activity as? MainActivity)?.applyThemeMode(mode)
+            val webTheme = if (mode == "light") "light" else "dark"
+            _binding?.webviewSettings?.evaluateJavascript(
+                "document.documentElement.setAttribute('data-theme', '$webTheme');",
+                null
+            )
             Toast.makeText(
                 requireContext(),
                 when (mode) {
-                    "amoled" -> "Đã chuyển giao diện AMOLED Black"
-                    "light" -> "Đã chuyển giao diện Sáng"
-                    else -> "Đã chuyển giao diện Fumetto Dark"
+                    "amoled" -> "Đã chuyển giao diện AMOLED"
+                    "light" -> "Đã chuyển giao diện Sáng êm ☀️"
+                    else -> "Đã chuyển giao diện Tối dịu 🌙"
                 },
                 Toast.LENGTH_SHORT
             ).show()
@@ -184,8 +192,11 @@ open class SettingsFragment : Fragment() {
 
     private fun serveInjectedOptionsHtml(): WebResourceResponse? {
         return try {
+            val savedTheme = (requireActivity().application as WipeApp).dataStore.getThemeMode()
+            val webTheme = if (savedTheme == "light") "light" else "dark"
             val raw = requireContext().assets.open("ext/src/options/options.html").bufferedReader().use { it.readText() }
             val injected = raw
+                .replace("<html lang=\"vi\" data-theme=\"dark\">", "<html lang=\"vi\" data-theme=\"$webTheme\">")
                 .replace("<head>", "<head>\n    <script src=\"../../android-chrome-shim.js\"></script>")
                 .replace("</head>", "    <link rel=\"stylesheet\" href=\"../../mobile-overrides.css\" />\n  </head>")
                 .replace("</body>", "    <script src=\"../../mobile-options-addon.js\"></script>\n  </body>")
@@ -279,6 +290,18 @@ open class SettingsFragment : Fragment() {
 
         @JavascriptInterface
         fun getAppVersion(): String = BuildConfig.VERSION_NAME
+
+        @JavascriptInterface
+        fun setThemeMode(mode: String) {
+            val safe = if (mode == "light") "light" else "dark"
+            store.setThemeMode(safe)
+            activity?.runOnUiThread {
+                if (_binding != null && showThemeHeader) {
+                    refreshThemeButtonHighlight(safe)
+                }
+                (activity as? MainActivity)?.applyThemeMode(safe)
+            }
+        }
 
         @JavascriptInterface
         fun openAiHubTab() {

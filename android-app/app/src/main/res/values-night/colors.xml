@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Balanced Dark Mode Night Overrides (Slate Charcoal — calm night contrast) -->
+    <color name="bg_obsidian">#121821</color>
+    <color name="toolbar_solid">#1B2332</color>
+    <color name="card_slate">#1B2332</color>
+    <color name="card_elevated">#253145</color>
+    <color name="border_glass">#384761</color>
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_secondary">#CBD5E1</color>
+    <color name="nav_bar_glass">#F6121821</color>
+</resources>

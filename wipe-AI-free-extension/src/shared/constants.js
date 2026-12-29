@@ -1,5 +1,5 @@
-export const APP_VERSION = "2.3.0";
-export const APP_VERSION_CODE = 230;
+export const APP_VERSION = "2.4.0";
+export const APP_VERSION_CODE = 240;
 export const GITHUB_REPO = "PhungVanCuong/silent-prism";
 
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -337,7 +337,7 @@ export const DEFAULT_SETTINGS = {
   comicFont: "wipe-baloo2",
   minImageSize: 180,
   showQuickGuide: true,
-  theme: "light", // light | dark
+  theme: "dark", // dark (Balanced Dark default) | light (Soft Paper Light)
   glossary: [], // [{ source, target, note }]
   seriesProfiles: {}, // { [seriesId]: { title, notes, characters: [{ name, pronoun, note }] } }
   dockPosition: { right: 18, bottom: 24 },

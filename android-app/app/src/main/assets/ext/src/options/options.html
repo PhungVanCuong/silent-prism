@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Wipe AI Free — 4-Tab Fumetto Studio &amp; Universal AI Hub</title>
+    <script src="../shared/theme-boot.js"></script>
     <link rel="stylesheet" href="../shared/ui-contrast-reset.css" />
+    <link rel="stylesheet" href="../shared/themes.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
   <body>
@@ -24,7 +26,7 @@
           <button class="nav-item" data-sec="sec-profile" type="button">⚙ Cài đặt / Hồ sơ (11 mục)</button>
         </nav>
         <div class="side-foot">
-          <button id="btn-theme" class="btn ghost full" type="button">◐ Đổi Light / Dark</button>
+          <button id="btn-theme" class="btn ghost full" type="button">🌙 Tối dịu / ☀️ Sáng êm</button>
           <button id="btn-save-all" class="btn primary full" type="button">💾 Lưu toàn bộ cài đặt</button>
         </div>
       </aside>
@@ -156,10 +158,10 @@
         </section>
 
         <!-- ================================================================== -->
-        <!-- TAB 3: NỀN TẢNG AI — BỐ CỤC 4 TẦNG SIÊU GỌN (1 MÀN HÌNH)          -->
+        <!-- TAB 3: NỀN TẢNG AI — KHUNG DÁN ĐA KEY • DANH SÁCH KEY • 18 HÃNG AI -->
         <!-- ================================================================== -->
         <section id="sec-keys" class="section active" data-tab-role="ai-hub">
-          <!-- TẦNG 1: STICKY AI CONTROL STRIP (52–56px) -->
+          <!-- TẦNG 1: STICKY AI CONTROL STRIP (Auto/Manual + KPI + Hiện/Ẩn + Theme) -->
           <div class="ai-sticky-strip" id="ai-sticky-strip">
             <div class="seg-pill" role="tablist" aria-label="Chế độ điều phối AI">
               <button id="btn-mode-auto" class="seg-btn active" data-pool-mode="parallel_all" type="button">⚡ Auto</button>
@@ -172,47 +174,79 @@
             </div>
 
             <div class="micro-kpi-row" id="ai-micro-kpis">
-              <button id="kpi-chip-keys" class="micro-kpi" type="button" title="Xem thống kê chi tiết">🟢 0 Key • 0 Hãng</button>
+              <button id="kpi-chip-keys" class="micro-kpi" type="button" title="Xem danh sách Key">🟢 0 Key • 0 Hãng</button>
               <button id="kpi-chip-threads" class="micro-kpi" type="button" title="Số luồng song song">⚡ 2 luồng</button>
               <button id="kpi-chip-images" class="micro-kpi" type="button" title="Số ảnh dịch hôm nay">🖼 0 ảnh</button>
             </div>
 
-            <button id="btn-focus-add-key" class="btn primary compact-btn" type="button">+ Thêm Key</button>
+            <div class="sticky-right-actions">
+              <button id="btn-ai-toggle-all-top" class="btn ghost compact-btn" type="button" title="Mở hoặc thu gọn tất cả các mục phụ">📂 Hiện tất cả mục</button>
+              <button id="btn-theme-quick" class="btn ghost compact-btn" type="button" title="Đổi Giao diện Tối dịu / Sáng êm">☀️ Sáng êm</button>
+              <button id="btn-focus-add-key" class="btn primary compact-btn" type="button">+ Thêm Key</button>
+            </div>
           </div>
 
-          <!-- TẦNG 2: 1-LINE QUICK INSPECTOR (~44px, inline expand khi cần) -->
-          <div class="ai-quick-bar card">
-            <div class="quick-input-row">
-              <div class="quick-input-wrap">
-                <textarea id="uni-key-input" class="quick-key-input" rows="1" placeholder="Dán API Key bất kỳ (Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek, Proxy)…"></textarea>
-                <span id="uni-inline-chip" class="inline-detect-chip" hidden>Gemini • FREE</span>
+          <!-- PHẦN 1: KHUNG DÁN 1 HOẶC NHIỀU API KEY CÓ ĐỀ XUẤT SẴN (AUTO-POPULATE) -->
+          <div class="card ai-add-key-card" id="ai-add-key-card">
+            <!-- Hàng 1: Chọn Nền tảng Chat AI + Huy hiệu gói + 2 Link Nhanh -->
+            <div class="add-key-row-1">
+              <div class="add-key-prov-wrap">
+                <label class="mini-field-lbl" for="uni-provider-select">Nền tảng Chat AI muốn dán Key</label>
+                <select id="uni-provider-select" aria-label="Chọn hãng AI"></select>
               </div>
-              <button id="btn-uni-probe" class="btn ghost compact-btn" type="button">🔍 Check</button>
-              <button id="btn-uni-add" class="btn primary compact-btn" type="button">➕ Lưu</button>
-            </div>
-
-            <div class="quick-sub-row">
-              <span id="uni-detect-badge" class="quick-hint-text">Tự nhận diện tiền tố • Dán nhiều dòng để thêm hàng loạt</span>
-              <div class="quick-sub-actions">
-                <button id="btn-toggle-proxy-bar" class="btn-link-sm" type="button">⚙ Proxy / Tùy chỉnh</button>
-                <a id="uni-quick-key-link" class="btn-link-sm" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy Key ↗</a>
-                <a id="uni-quick-usage-link" class="btn-link-sm" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Hạn mức ↗</a>
+              <div class="add-key-links-wrap">
+                <span id="uni-inline-chip" class="mini-pill free">🆓 MIỄN PHÍ</span>
+                <a id="uni-quick-key-link" class="btn ghost compact-btn" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy Key ↗</a>
+                <a id="uni-quick-usage-link" class="btn ghost compact-btn" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Hạn mức ↗</a>
               </div>
             </div>
 
-            <!-- Inline Expand A: Proxy / Custom Base URL + Model (chỉ hiện khi cần) -->
-            <div id="quick-proxy-expand" class="quick-expand-row" hidden>
-              <select id="uni-provider-select" aria-label="Hãng AI"></select>
-              <input id="uni-model-input" placeholder="Model ID (để trống = ⭐ Đề xuất)" />
-              <input id="uni-base-url" placeholder="Base URL (Proxy / Ollama / LM Studio)" />
-              <select id="uni-api-format" aria-label="Chuẩn API">
+            <!-- Hàng 2: Tự Động Điền Sẵn Model AI Đề Xuất & Base URL Đề Xuất -->
+            <div class="add-key-row-2">
+              <div class="add-key-col">
+                <div class="mini-lbl-row">
+                  <label class="mini-field-lbl" for="uni-model-input">Model AI đề xuất <span class="rec-tag">⭐ Tự điền</span></label>
+                  <button id="btn-uni-fetch-models" class="btn-link-sm" type="button">↻ Tải model</button>
+                </div>
+                <input id="uni-model-input" list="uni-model-datalist" value="gemini-3.5-flash-lite" placeholder="Nhập hoặc chọn Model ID…" />
+                <datalist id="uni-model-datalist"></datalist>
+                <div id="uni-quick-model-chips" class="quick-model-chips"></div>
+              </div>
+
+              <div class="add-key-col">
+                <div class="mini-lbl-row">
+                  <label class="mini-field-lbl" for="uni-base-url">Base URL đề xuất <span class="rec-tag">Đề xuất chuẩn</span></label>
+                  <button id="btn-uni-reset-baseurl" class="btn-link-sm" type="button">↺ Mặc định</button>
+                </div>
+                <input id="uni-base-url" value="https://generativelanguage.googleapis.com/v1beta/models" placeholder="https://..." />
+                <div id="uni-model-advice-line" class="add-key-advice">👁 Vision trực tiếp • ⚡ Rất nhanh • 🆓 Miễn phí</div>
+              </div>
+            </div>
+
+            <!-- Dải mẫu Proxy / Local (chỉ hiện khi chọn Custom / Proxy / Ollama) -->
+            <div id="quick-proxy-expand" class="proxy-preset-bar" hidden>
+              <span class="mini-field-lbl" style="margin:0">Mẫu Local / Proxy:</span>
+              <div id="uni-proxy-templates" class="chip-row-wrap"></div>
+              <select id="uni-api-format" aria-label="Chuẩn API" style="max-width:140px">
                 <option value="openai">Chuẩn OpenAI</option>
                 <option value="gemini">Chuẩn Gemini</option>
                 <option value="anthropic">Chuẩn Claude</option>
               </select>
             </div>
 
-            <!-- Inline Expand B: 2-line Probe Result (chỉ hiện khi bấm Check) -->
+            <!-- Hàng 3: Ô Dán 1 Hoặc Nhiều API Key + Bộ đếm + 2 Nút Hành Động -->
+            <div class="add-key-row-3">
+              <textarea id="uni-key-input" class="bulk-key-textarea" rows="3" placeholder="Dán 1 hoặc nhiều API Key (mỗi dòng 1 Key — hỗ trợ dán hàng loạt cùng lúc)…"></textarea>
+              <div class="add-key-footer">
+                <span id="uni-detect-badge" class="quick-hint-text">Đã nhận: 0 Key • Tự lọc trùng &amp; bỏ khoảng trắng</span>
+                <div class="btn-row">
+                  <button id="btn-uni-probe" class="btn ghost compact-btn" type="button">🔍 Kiểm tra nhanh</button>
+                  <button id="btn-uni-add" class="btn primary compact-btn" type="button">➕ Lưu vào danh sách Key</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Khung Kết Quả Kiểm Tra (MẶC ĐỊNH ẨN — chỉ hiện sau khi bấm Kiểm tra nhanh!) -->
             <div id="uni-probe-result" class="probe-compact-card" hidden>
               <div class="probe-compact-top">
                 <span id="probe-badge" class="mini-pill free">🟢 OK</span>
@@ -231,34 +265,76 @@
             <div id="uni-add-status" class="quick-status-line" hidden></div>
           </div>
 
-          <!-- TẦNG 3: DẢI ĐỀ XUẤT 1 CHẠM + LỌC 1 DÒNG + LƯỚI 18 HÃNG AI SIÊU GỌN -->
-          <div class="ai-tier3-wrap">
-            <!-- 3.1 Quick AI Presets Strip (cuộn ngang 1 dòng 38px) -->
-            <div class="presets-strip-row">
+          <!-- PHẦN 2: DANH SÁCH TOÀN BỘ API KEY ĐÃ LƯU + CHECK TẤT CẢ KEY 1 CHẠM -->
+          <div class="card saved-keys-card" id="saved-keys-section">
+            <div class="saved-keys-head">
+              <div class="saved-keys-title-wrap">
+                <h3 id="saved-keys-heading" style="margin:0">🔑 Danh sách Key đã lưu (0)</h3>
+                <span id="pool-summary-line" class="profile-meta">Chưa có Key nào trong Pool</span>
+              </div>
+              <div class="btn-row">
+                <button id="btn-toggle-mask-keys" class="btn ghost compact-btn" type="button">👁 Hiện mã Key</button>
+                <button id="btn-check-all-keys" class="btn primary compact-btn" type="button">⚡ Check tất cả Key</button>
+                <button id="btn-stop-check-all" class="btn danger compact-btn" type="button" hidden>⏹ Dừng</button>
+              </div>
+            </div>
+
+            <!-- Thanh tiến độ mượt khi đang chạy Check tất cả Key -->
+            <div id="batch-check-progress-wrap" class="batch-progress-wrap" hidden>
+              <div class="batch-progress-track">
+                <div id="batch-check-progress-fill" class="batch-progress-fill" style="width:0%"></div>
+              </div>
+              <span id="batch-check-progress-text" class="batch-progress-text">⏳ Đang check 0/0 Key…</span>
+            </div>
+
+            <!-- Tóm tắt sau khi Check tất cả + nút tiện ích 1 chạm cho Key lỗi -->
+            <div id="batch-check-summary" class="batch-summary-bar" hidden>
+              <span id="batch-summary-text" class="batch-summary-text"></span>
+              <div id="batch-summary-actions" class="btn-row" hidden>
+                <button id="btn-disable-failed-keys" class="btn ghost compact-btn" type="button">⏸ Tắt hết Key lỗi</button>
+                <button id="btn-delete-failed-keys" class="btn danger compact-btn" type="button">🗑 Xóa Key chết</button>
+              </div>
+            </div>
+
+            <!-- Thanh chip lọc 1 dòng cho danh sách Key đã lưu -->
+            <div id="saved-keys-filter-row" class="h-scroll-strip saved-keys-filters"></div>
+
+            <!-- Danh sách toàn bộ Key (thẻ dòng ngang gọn đẹp, không tràn ngang) -->
+            <div id="uni-keys-list" class="saved-keys-list"></div>
+          </div>
+
+          <!-- DẢI ĐỀ XUẤT 1 CHẠM (1 DÒNG GỌN — NÚT HIỆN/ẨN THỐNG NHẤT Ở THANH TRÊN) -->
+          <div class="sections-control-bar">
+            <div class="presets-strip-row" style="margin:0;flex:1;min-width:0">
               <span class="strip-label">Đề xuất 1 chạm:</span>
               <div id="ai-presets-strip" class="h-scroll-strip" role="group" aria-label="Đề xuất cấu hình AI"></div>
             </div>
-
-            <!-- 3.2 Horizontal 1-Line Filter Bar + Compact Search -->
-            <div class="ai-filter-bar">
-              <div id="provider-filter-row" class="h-scroll-strip">
-                <button class="filter-pill compact-chip active" data-filter="all" type="button">Tất cả (18)</button>
-                <button class="filter-pill compact-chip" data-filter="pooled" type="button">🟢 Đã gắn Key</button>
-                <button class="filter-pill compact-chip" data-filter="free" type="button">🆓 Miễn phí</button>
-                <button class="filter-pill compact-chip" data-filter="paid" type="button">💳 Trả phí</button>
-                <button class="filter-pill compact-chip" data-filter="vision" type="button">👁 Vision</button>
-                <button class="filter-pill compact-chip" data-filter="twostep" type="button">📝 2-Step</button>
-              </div>
-              <input id="ai-provider-search" class="compact-search" placeholder="🔍 Tìm hãng / model…" />
-            </div>
-
-            <!-- 3.3 Compact Provider Grid (2 cols Mobile, 3-4 cols PC, height 68-76px, ZERO text overflow!) -->
-            <div id="providers-grid" class="compact-providers-grid"></div>
-            <div id="ai-hub-active-summary" class="compact-grid-footer">Đang tải 18 nền tảng AI…</div>
           </div>
 
-          <!-- TẦNG 4: 4 MỤC MỞ RỘNG GỌN GÀNG (MẶC ĐỊNH ĐÓNG, CAO 46px) -->
-          <div class="ai-accordions">
+          <!-- PHẦN 3: NHÓM CÁC MỤC THU GỌN (ACCORDIONS) -->
+          <div class="ai-accordions" id="ai-accordions-group">
+            <!-- Accordion 0: Lưới 18 Hãng AI -->
+            <details class="card ai-acc" id="acc-providers-grid" open>
+              <summary class="ai-acc-summary">
+                <span class="ai-acc-title">🌐 Lưới 18 Nền Tảng AI &amp; Kho Model Chi Tiết</span>
+                <span id="ai-hub-active-summary" class="ai-acc-meta">Chạm thẻ hãng bất kỳ để chọn Model &amp; xem hạn mức</span>
+              </summary>
+              <div class="ai-acc-body">
+                <div class="ai-filter-bar">
+                  <div id="provider-filter-row" class="h-scroll-strip">
+                    <button class="filter-pill compact-chip active" data-filter="all" type="button">Tất cả (18)</button>
+                    <button class="filter-pill compact-chip" data-filter="pooled" type="button">🟢 Đã gắn Key</button>
+                    <button class="filter-pill compact-chip" data-filter="free" type="button">🆓 Miễn phí</button>
+                    <button class="filter-pill compact-chip" data-filter="paid" type="button">💳 Trả phí</button>
+                    <button class="filter-pill compact-chip" data-filter="vision" type="button">👁 Vision</button>
+                    <button class="filter-pill compact-chip" data-filter="twostep" type="button">📝 2-Step</button>
+                  </div>
+                  <input id="ai-provider-search" class="compact-search" placeholder="🔍 Tìm hãng / model…" />
+                </div>
+                <div id="providers-grid" class="compact-providers-grid"></div>
+              </div>
+            </details>
+
             <!-- Accordion 1: Tốc độ, Tiết kiệm Token & Điều phối -->
             <details class="card ai-acc" id="acc-speed-token">
               <summary class="ai-acc-summary">
@@ -393,18 +469,18 @@
               </div>
             </details>
 
-            <!-- Accordion 4: Bảng thống kê chi tiết từng con AI & từng Key -->
+            <!-- Accordion 4: Bảng thống kê chi tiết từng con AI -->
             <details class="card ai-acc" id="acc-ai-stats">
               <summary class="ai-acc-summary">
-                <span class="ai-acc-title">📊 Bảng Thống Kê Chi Tiết Từng Con AI &amp; Từng Key</span>
+                <span class="ai-acc-title">📊 Bảng Thống Kê Chi Tiết Từng Con AI &amp; Hạn Mức</span>
                 <span id="acc-stats-meta" class="ai-acc-meta">Hôm nay: 0 ảnh • 0 tok • $0.00</span>
               </summary>
               <div class="ai-acc-body">
                 <div class="card-head-row" style="margin-bottom:10px">
-                  <span id="pool-summary-line" class="profile-meta">Đang đọc trạng thái Universal Multi-AI Pool…</span>
+                  <span class="profile-meta">Tổng hợp số ảnh, lượt thành công/429, token &amp; chi phí theo từng nền tảng AI</span>
                   <div class="btn-row">
                     <button id="btn-refresh-pool" class="btn ghost compact-btn" type="button">↻ Cập nhật</button>
-                    <button id="btn-test-all-keys" class="btn primary compact-btn" type="button">🧪 Test tất cả</button>
+                    <button id="btn-test-all-keys" class="btn primary compact-btn" type="button">⚡ Check tất cả</button>
                     <button id="btn-reset-today-usage" class="btn ghost compact-btn" type="button">🔄 Reset hôm nay</button>
                     <button id="btn-export-stats-csv" class="btn ghost compact-btn" type="button">📥 Xuất CSV</button>
                   </div>
@@ -424,10 +500,6 @@
                     </thead>
                     <tbody id="ai-stats-tbody"></tbody>
                   </table>
-                </div>
-                <div style="margin-top:12px">
-                  <strong style="font-size:12.5px;display:block;margin-bottom:6px">🔑 Toàn bộ Key trong Universal Pool</strong>
-                  <div id="uni-keys-list" class="keys-list"></div>
                 </div>
               </div>
             </details>
@@ -494,7 +566,13 @@
         <!-- TAB 4: CÀI ĐẶT / HỒ SƠ CHUẨN FUMETTO (11 MỤC — KHÔNG TRÙNG AI)    -->
         <!-- ================================================================== -->
         <section id="sec-profile" class="section" data-tab-role="profile-settings">
-          <h2>⚙ Cài Đặt &amp; Hồ Sơ Chuẩn Fumetto (11 Mục Quản Trị)</h2>
+          <div class="card-head-row" style="margin-bottom:6px">
+            <h2 style="margin:0">⚙ Cài Đặt &amp; Hồ Sơ Chuẩn Fumetto (11 Mục Quản Trị)</h2>
+            <div class="btn-row">
+              <button id="btn-profile-toggle-all" class="btn ghost compact-btn" type="button">📂 Hiện tất cả mục</button>
+              <button id="btn-profile-theme-quick" class="btn ghost compact-btn" type="button">☀️ Sáng êm</button>
+            </div>
+          </div>
           <p class="desc">
             Gọn gàng, tách bạch hoàn toàn với phần cấu hình AI. Mọi tùy chỉnh đọc truyện, giao diện, chặn quảng cáo, dung lượng, quyền riêng tư và thống kê tổng hợp đều nằm ở đây.
           </p>

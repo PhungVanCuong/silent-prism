@@ -77,7 +77,7 @@ export class FloatingComicDock {
         }
         .dock {
           display: flex; align-items: center; gap: 6px;
-          background-color: #0b1411 !important; color: #f8fafc !important;
+          background-color: #1b2332 !important; color: #f1f5f9 !important;
           border: 1px solid rgba(250, 204, 21, 0.55);
           border-radius: 999px;
           padding: 5px 8px;

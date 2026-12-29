@@ -2,7 +2,7 @@
 
 > Xem tài liệu tổng quan kèm sơ đồ hướng dẫn hình ảnh tại [README.md gốc](../README.md).
 
-Ứng dụng Android đóng gói **100% lõi Chrome Extension** từ một nguồn mã duy nhất (`scripts/sync-to-android.mjs`), bao gồm: **Universal Multi-AI Key Pool (18 hãng AI + Proxy)**, **khử đè chữ 100%**, **phối màu tự động `AdaptiveColorEngine`**, **chặn quảng cáo 6 nhóm chuẩn AdGuard (Native `AdBlockEngine.kt`)**, **Toolbar 1 hàng chuẩn Fumetto không che tìm kiếm**, **Audio Chị Google `1.0x–3.0x`**, **`▶ Dịch tiếp`**, **`📸 Quét màn hình`** và **hệ thống tự động báo cập nhật phiên bản từ GitHub Releases (`GitHubUpdateManager.kt`)**.
+Ứng dụng Android (`com.wipegemini.reader`, `minSdk 24` / `targetSdk 35` / `compileSdk 35`) đóng gói **100% lõi Chrome Extension (`./wipe-AI-free-extension`)** từ một nguồn mã duy nhất (`scripts/sync-to-android.mjs`), bao gồm: **Zero-FOUC Balanced Dark / Soft Paper Light đồng bộ Native ↔ WebView**, **Universal Multi-AI Key Pool (18 hãng AI • 62 Model + Check tất cả Key song song)**, **khử đè chữ 100%**, **phối màu tự động `AdaptiveColorEngine`**, **chặn quảng cáo `O(1)` 6 nhóm chuẩn AdGuard (Native `AdBlockEngine.kt`)**, **Toolbar 1 hàng chuẩn Fumetto không che tìm kiếm**, **Audio Chị Google `1.0x–3.0x`**, **`▶ Dịch tiếp`**, **`📸 Quét màn hình`** và **hệ thống tự động báo cập nhật phiên bản từ GitHub Releases (`GitHubUpdateManager.kt`)**.
 
 ---
 
@@ -18,7 +18,7 @@
 ## 2. Tự Động Thông Báo & Tải Cập Nhật Ngay Trong App (`GitHubUpdateManager.kt`)
 
 - Khi mở ứng dụng, App tự kiểm tra phiên bản mới từ GitHub Releases (`https://api.github.com/repos/PhungVanCuong/silent-prism/releases/latest`, giãn nhịp 6 giờ/lần để tiết kiệm pin/mạng).
-- Nếu phát hiện phiên bản SemVer cao hơn bản đang cài (ví dụ `v2.2.0 → v2.3.0`):
+- Nếu phát hiện phiên bản SemVer cao hơn bản đang cài (ví dụ `v2.3.0 → v2.4.0`):
   - Hiển thị thẻ **`🚀 Có bản mới`** ngay trên trang **Khám phá** và chấm đỏ trên tab **Cài đặt**.
   - Mở hộp thoại Material 3 hiển thị rõ phiên bản hiện tại → phiên bản mới, ngày phát hành, dung lượng `.apk`, ghi chú thay đổi (Changelog), nút **Bỏ qua bản này** và nút **Tải & Cài đặt ngay**.
   - Tải `.apk` qua Android `DownloadManager` và kích hoạt trình cài đặt gói thông qua `FileProvider` (tự động fallback mở trình duyệt nếu thiết bị hạn chế quyền cài gói).

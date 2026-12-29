@@ -1,34 +1,4 @@
-:root {
-  --bg: #f4f5f1;
-  --surface: #ffffff;
-  --surface-soft: #ebf0ea;
-  --border: #cfd7ce;
-  --ink: #131b16;
-  --ink-muted: #4c5c53;
-  --accent: #0f7657;
-  --accent-hover: #0b5c44;
-  --accent-soft: #e2f2ec;
-  --amber: #f59e0b;
-  --amber-soft: #fef3c7;
-  --amber-border: #fcd34d;
-  --amber-ink: #92400e;
-}
-
-:root[data-theme="dark"] {
-  --bg: #0b1411;
-  --surface: #0d1411;
-  --surface-soft: #16231e;
-  --border: #243830;
-  --ink: #eef4f0;
-  --ink-muted: #9bb0a4;
-  --accent: #10b981;
-  --accent-hover: #059669;
-  --accent-soft: #103227;
-  --amber: #f59e0b;
-  --amber-soft: #3a2a0a;
-  --amber-border: #b45309;
-  --amber-ink: #fcd34d;
-}
+/* Design tokens inherited from ../shared/themes.css (Balanced Dark + Soft Paper Light) */
 
 * {
   box-sizing: border-box;

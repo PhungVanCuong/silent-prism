@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
@@ -123,16 +124,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyThemeSurface(mode: String) {
+        val isLight = mode == "light"
         val bgColor = when (mode) {
             "amoled" -> ContextCompat.getColor(this, R.color.bg_amoled)
             "light" -> ContextCompat.getColor(this, R.color.bg_light)
             else -> ContextCompat.getColor(this, R.color.bg_obsidian)
         }
+        val navColor = when (mode) {
+            "amoled" -> ContextCompat.getColor(this, R.color.bg_amoled)
+            "light" -> ContextCompat.getColor(this, R.color.nav_bar_light)
+            else -> ContextCompat.getColor(this, R.color.nav_bar_glass)
+        }
         binding.rootMain.setBackgroundColor(bgColor)
-        binding.bottomNav.setBackgroundColor(
-            if (mode == "amoled") ContextCompat.getColor(this, R.color.bg_amoled)
-            else ContextCompat.getColor(this, R.color.nav_bar_glass)
-        )
+        binding.bottomNav.setBackgroundColor(navColor)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = bgColor
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = navColor
+        val insetsCtrl = WindowCompat.getInsetsController(window, window.decorView)
+        insetsCtrl.isAppearanceLightStatusBars = isLight
+        insetsCtrl.isAppearanceLightNavigationBars = isLight
     }
 
     fun openReader(url: String) {

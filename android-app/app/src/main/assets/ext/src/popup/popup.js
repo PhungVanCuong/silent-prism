@@ -11,6 +11,7 @@ import {
 } from "../shared/constants.js";
 import { deriveSeriesId } from "../shared/hash.js";
 import { sendMessageSafe } from "../shared/runtime-bridge.js";
+import { loadSettings } from "../shared/storage.js";
 
 let settings = null;
 let activeTab = null;
@@ -29,7 +30,18 @@ function showToast(msg) {
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+  const mode = theme === "light" ? "light" : "dark";
+  const root = document.documentElement;
+  root.setAttribute("data-theme", mode);
+  if (root.style) {
+    root.style.colorScheme = mode;
+    root.style.backgroundColor = mode === "light" ? "#eceff4" : "#121821";
+  }
+  try {
+    localStorage.setItem("wipe_ui_theme", mode);
+  } catch {
+    // ignore
+  }
 }
 
 function populateSelect(selectEl, items, selectedValue, labelFn, valueFn) {
@@ -306,12 +318,24 @@ async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tab || null;
 
-  const res = await sendMessageSafe({ type: "GET_SETTINGS" });
-  settings = res.settings;
+  // Instant local-first load (<3ms) so Popup NEVER hangs on cold SW wake
+  settings = await loadSettings().catch(() => null);
+  let res = null;
+  if (!settings) {
+    res = await sendMessageSafe({ type: "GET_SETTINGS" }, { retries: 1, timeoutMs: 4000 }).catch(() => null);
+    settings = res?.settings || {};
+  } else {
+    // Non-blocking refresh of live pool status from SW
+    sendMessageSafe({ type: "GET_SETTINGS" }, { retries: 0, timeoutMs: 3000 })
+      .then((sw) => {
+        if (sw?.ok) updateStatusHeader(sw.keyPoolStatus, sw.poolMetrics);
+      })
+      .catch(() => {});
+  }
   const verBadge = document.querySelector(".badge-byok");
   if (verBadge && APP_VERSION) verBadge.textContent = `v${APP_VERSION} • FREE BYOK`;
   applyTheme(settings.theme);
-  updateStatusHeader(res.keyPoolStatus || [], res.poolMetrics || null);
+  updateStatusHeader(res?.keyPoolStatus || [], res?.poolMetrics || null);
 
   populateSelect($("sel-source"), LANGUAGES, settings.sourceLang, (l) => l.name, (l) => l.code);
   renderTargetLanguages("");

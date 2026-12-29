@@ -1,15 +1,15 @@
 {
-  "version": "2.3.0",
-  "versionCode": 230,
+  "version": "2.4.0",
+  "versionCode": 240,
   "releaseDate": "2026-12-29",
   "repo": "PhungVanCuong/silent-prism",
   "author": "Phùng Văn Cường",
   "email": "cuongphung1810@gmail.com",
   "highlights": [
-    "Đổi tên thư mục dự án Extension sang wipe-AI-free-extension & thống nhất thương hiệu Wipe AI Free (Multi-AI) đồng bộ 100% đường dẫn PC + Android + CI/CD",
-    "Tái thiết kế Tab 'Nền tảng AI' 4 tầng siêu gọn bao quát 1 màn hình: Sticky Auto/Manual Strip • 1-Line Quick Inspector • Dải 5 Đề xuất 1 chạm & Lưới 18 hãng AI thẻ 2 dòng chống tràn viền 100% • 4 mục nâng cao mặc định đóng gọn",
-    "Ngăn chi tiết từng hãng (Side Drawer PC 580px / Bottom Sheet Android): đầy đủ kho Model 18 nền tảng kèm nhãn ⭐ Đề xuất, 🆓 Free, 💳 Trả phí, 👁 Vision, 📝 2-Step, nạp mẫu Ollama/LM Studio/OneAPI & nút tải model live từ API",
-    "Hệ thống 5 Smart 1-Click AI Presets (Free Siêu Tốc • Siêu Tiết Kiệm Token • Cổ Trang/Manhua • Chất Lượng Cao • Local/Proxy) + Chip chọn nhanh nén ảnh, gộp lát 1–4, Temperature, Ngữ cảnh, xưng hô & từ điển mẫu",
-    "Bảo toàn 100% hiệu năng 60–120fps (Web Worker OffscreenCanvas + CanvasVirtualizer), chặn QC O(1) AdGuard 6 nhóm, 4 Tab Fumetto, Audio Chị Google 1x–3x & GitHub Auto-Update"
+    "Fix triệt để lỗi nhảy nền Tối → Trắng khi F5/mở lại Options & Android WebView (Zero-FOUC theme-boot.js 0ms + mặc định Balanced Dark #121821 + nền WebView đồng bộ trước loadUrl)",
+    "Tối ưu khởi tạo Options siêu tốc (< 30ms First Interactive): nạp Local-First từ chrome.storage.local không chờ Service Worker, Lazy-Render 3 Tab phụ & Accordion đóng, gom DOM bằng DocumentFragment và chống vòng lặp storage.onChanged",
+    "Khóa cứng quy tắc CSS [hidden] toàn cục (sửa sạch lỗi lộ khung Proxy, Kết quả kiểm tra trống, Đang check 0/0 Key, nút Dừng và Tắt/Xóa Key lỗi khi vừa tải trang)",
+    "Nâng cấp toàn diện Khung dán đa API Key tự điền sẵn Model & Base URL đề xuất (18 hãng AI • 62 Model), Danh sách toàn bộ Key trực tiếp + ⚡ Check tất cả Key song song (concurrency=3) + nút 📂 Hiện/Ẩn tất cả mục có lưu trạng thái",
+    "Hệ thống màu công thái học Balanced Dark (#121821/#1B2332) & Soft Paper Light (#ECEFF4/#FAFBFC) đạt chuẩn WCAG AA/AAA (chữ & nút chính >= 7:1) đồng bộ 2 chiều giữa Extension PC và Android Native"
   ]
 }

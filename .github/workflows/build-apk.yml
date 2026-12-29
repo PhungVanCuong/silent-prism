@@ -87,6 +87,9 @@ jobs:
       - name: Run v2.3.0 Rename, 4-Tier Compact AI Hub & Presets test suite
         run: node tests/ai-hub-compact-rename.test.mjs
 
+      - name: Run Multi-Key Auto-Fill, Batch Check-All, Toggle-All & Dual-Theme Contrast tests
+        run: node tests/ui-keyhub-themes.test.mjs
+
       - name: Run Release, SemVer Auto-Updater & Markdown Integrity tests
         run: node tests/release-and-updater.test.mjs
 

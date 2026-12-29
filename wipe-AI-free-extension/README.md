@@ -18,13 +18,13 @@ Chrome Extension **Manifest V3** hoàn toàn miễn phí (**100% Free · BYOK ·
 
 ---
 
-## 2. Tính năng cốt lõi (Phiên bản `v2.3.0`)
+## 2. Tính năng cốt lõi (Phiên bản `v2.4.0`)
 
 1. **Zero-Footprint tuyệt đối trên web thường (Strict Opt-In):**
    - Đã loại bỏ hoàn toàn chế độ dịch văn bản bôi đen/web thường. Không chèn DOM, Shadow DOM hay sự kiện chuột lên bất kỳ trang web nào khi bạn chưa bấm **Dịch Ảnh Truyện**.
-2. **Kho Đa Nền Tảng AI Hợp Nhất (`UniversalKeyPoolManager` — 18 Hãng AI + Proxy):**
+2. **Kho Đa Nền Tảng AI Hợp Nhất (`UniversalKeyPoolManager` — 18 Hãng AI • 62 Model • 112 Ngôn ngữ):**
    - Hỗ trợ Google Gemini (cả Key mới `AQ.` lẫn cũ `AIza`), Groq, OpenRouter, GitHub Models, Zhipu GLM, SiliconFlow, Mistral, Qwen, Together, Cohere, ChatGPT, Claude, DeepSeek, Grok, Perplexity, Fireworks, Ollama/LM Studio offline và Key Proxy mua ngoài.
-   - Chạy song song đa Key + chuyển Key/Model `0ms` khi chạm giới hạn phút (RPM), chẩn đoán chính xác 9 mã lỗi và thống kê token/chi phí theo từng hãng AI.
+   - Khung dán đa Key tự điền sẵn `Model AI đề xuất` & `Base URL đề xuất`, **Danh sách toàn bộ Key trực tiếp**, nút **`⚡ Check tất cả Key`** song song (`concurrency = 3`), nút **`📂 Hiện/Ẩn tất cả mục`** và giao diện **Balanced Dark / Soft Paper Light** (Zero-FOUC `0ms`, tải Options `< 30ms`).
 3. **Dịch Tuần Tự Từ Trên Xuống Dưới & Khử Đè Chữ 100%:**
    - Tự kích nạp ảnh Lazy-Load (`loading="eager"`, `data-src`…), cắt lát Manhwa `1300px` gối `200px`, gộp 4 lát Turbo, SSE Streaming hiện chữ ngay từng ô thoại (`< 50ms`).
    - 1 ảnh = duy nhất 1 Canvas khóa cứng 1:1 khi cuộn, Atomic Redraw 2 Pass, `SmartBubbleInteriorSnap`, khóa nguyên từ tiếng Việt (không bẻ `kh/ô/ng`), làm sạch `\N`/`\n`, không vẽ khung nền mờ che hình cho SFX.

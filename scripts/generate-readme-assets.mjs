@@ -71,7 +71,7 @@ writeSvg(
 
   <!-- Main Title -->
   <text x="52" y="138" fill="#F8FAFC" font-family="${FONT}" font-size="48" font-weight="900" letter-spacing="-0.5">Wipe AI Free</text>
-  <text x="52" y="180" fill="#34D399" font-family="${FONT}" font-size="22" font-weight="700">Dịch Truyện Tranh Siêu Tốc 18+ AI Song Song • Wipe Giữ Viền • Audio Chị Google 1x–3x</text>
+  <text x="52" y="180" fill="#34D399" font-family="${FONT}" font-size="21.5" font-weight="700">Dịch Truyện Tranh Siêu Tốc 18 AI (62 Model) • Wipe Giữ Viền • Audio Chị Google 1x–3x</text>
   <text x="52" y="212" fill="#CBD5E1" font-family="${FONT}" font-size="15.5">Manga • Manhwa • Manhua • Webtoon • Comic — Chạy trực tiếp bằng API Key của bạn (BYOK), chặn QC AdGuard 6 nhóm</text>
 
   <!-- 4 Pillar Cards -->
@@ -247,7 +247,7 @@ writeSvg(
     <text x="36" y="42" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="15" font-weight="900">2</text>
     <text x="64" y="41" fill="#F8FAFC" font-family="${FONT}" font-size="15" font-weight="800">Giải Nén Thư Mục</text>
     <rect x="18" y="68" width="220" height="44" rx="10" fill="#1E293B" stroke="#475569"/>
-    <text x="128" y="95" text-anchor="middle" fill="#FDE047" font-family="${FONT}" font-size="12.5" font-weight="700">📁 Extract → wipe-extension/</text>
+    <text x="128" y="95" text-anchor="middle" fill="#FDE047" font-family="${FONT}" font-size="12.5" font-weight="700">📁 Extract → wipe-AI-free-extension/</text>
     <text x="18" y="138" fill="#E2E8F0" font-family="${FONT}" font-size="12.5">Giải nén ra 1 thư mục cố</text>
     <text x="18" y="158" fill="#E2E8F0" font-family="${FONT}" font-size="12.5">định (bên trong có sẵn file</text>
     <text x="18" y="178" fill="#94A3B8" font-family="${FONT}" font-size="12.5">manifest.json).</text>
@@ -342,133 +342,103 @@ writeSvg(
 );
 
 // ============================================================================
-// 5. guide-multi-ai-setup.svg (v2.3.0 — 4-Tier Compact AI Hub + Presets + Drawer)
+// 5. guide-multi-ai-setup.svg (Auto-Fill Multi-Key Card + Saved Keys + Check All + Balanced Dark)
 // ============================================================================
 writeSvg(
   "guide-multi-ai-setup.svg",
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 560" width="1160" height="560">
-  <rect width="1160" height="560" rx="18" fill="#0B0F19"/>
-  <rect x="2" y="2" width="1156" height="556" rx="16" fill="none" stroke="#1E293B" stroke-width="2"/>
-  <text x="580" y="34" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="19.5" font-weight="800">🤖 Tab "Nền Tảng AI" 4 Tầng Siêu Gọn — 18+ Hãng AI • Đề Xuất 1 Chạm • Chống Tràn Viền 100%</text>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 580" width="1160" height="580">
+  <rect width="1160" height="580" rx="18" fill="#121821"/>
+  <rect x="2" y="2" width="1156" height="576" rx="16" fill="none" stroke="#384761" stroke-width="2"/>
+  <text x="580" y="34" text-anchor="middle" fill="#F1F5F9" font-family="${FONT}" font-size="19" font-weight="800">🤖 Tab "Nền Tảng AI" — Dán Đa Key Có Đề Xuất Sẵn • Check Tất Cả Key 1 Chạm • Tối Dịu / Sáng Êm</text>
 
-  <!-- TIER 1: STICKY CONTROL STRIP (52px) -->
-  <g transform="translate(32, 50)">
-    <rect width="1096" height="48" rx="12" fill="#0F172A" stroke="#10B981" stroke-width="1.5"/>
-    <rect x="10" y="8" width="90" height="32" rx="16" fill="#047857"/><text x="55" y="29" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="12" font-weight="800">⚡ Auto</text>
-    <rect x="104" y="8" width="102" height="32" rx="16" fill="#1E293B" stroke="#334155"/><text x="155" y="29" text-anchor="middle" fill="#CBD5E1" font-family="${FONT}" font-size="12" font-weight="700">🎯 Thủ công</text>
+  <!-- TIER 1: STICKY STRIP -->
+  <g transform="translate(28, 48)">
+    <rect width="1104" height="46" rx="12" fill="#1B2332" stroke="#384761" stroke-width="1.4"/>
+    <rect x="10" y="7" width="84" height="32" rx="9" fill="#34D399"/><text x="52" y="27" text-anchor="middle" fill="#042F2E" font-family="${FONT}" font-size="12" font-weight="800">⚡ Auto</text>
+    <rect x="98" y="7" width="96" height="32" rx="9" fill="#253145" stroke="#475569"/><text x="146" y="27" text-anchor="middle" fill="#F1F5F9" font-family="${FONT}" font-size="12" font-weight="700">🎯 Thủ công</text>
 
-    <rect x="260" y="10" width="166" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="343" y="28" text-anchor="middle" fill="#A7F3D0" font-family="${FONT}" font-size="11.5" font-weight="700">🟢 6 Key • 3 Hãng</text>
-    <rect x="436" y="10" width="112" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="492" y="28" text-anchor="middle" fill="#FDE047" font-family="${FONT}" font-size="11.5" font-weight="700">⚡ 12 luồng</text>
-    <rect x="558" y="10" width="116" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="616" y="28" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">🖼 154 ảnh</text>
+    <rect x="218" y="9" width="152" height="28" rx="14" fill="#253145" stroke="#384761"/><text x="294" y="27" text-anchor="middle" fill="#CBD5E1" font-family="${FONT}" font-size="11.5" font-weight="700">🟢 5 Key • 3 Hãng</text>
+    <rect x="378" y="9" width="102" height="28" rx="14" fill="#253145" stroke="#384761"/><text x="429" y="27" text-anchor="middle" fill="#FDE047" font-family="${FONT}" font-size="11.5" font-weight="700">⚡ 10 luồng</text>
 
-    <rect x="966" y="8" width="118" height="32" rx="9" fill="#047857"/><text x="1025" y="28" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="12" font-weight="800">+ Thêm Key</text>
+    <rect x="708" y="7" width="156" height="32" rx="9" fill="#28354B" stroke="#475569"/><text x="786" y="27" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11.5" font-weight="700">📂 Hiện tất cả mục</text>
+    <rect x="872" y="7" width="106" height="32" rx="9" fill="#28354B" stroke="#475569"/><text x="925" y="27" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11.5" font-weight="700">☀️ Sáng êm</text>
+    <rect x="986" y="7" width="108" height="32" rx="9" fill="#34D399"/><text x="1040" y="27" text-anchor="middle" fill="#042F2E" font-family="${FONT}" font-size="12" font-weight="800">+ Thêm Key</text>
   </g>
 
-  <!-- TIER 2: 1-LINE QUICK INSPECTOR -->
-  <g transform="translate(32, 108)">
-    <rect width="1096" height="62" rx="12" fill="#111827" stroke="#334155" stroke-width="1.4"/>
-    <rect x="12" y="10" width="846" height="32" rx="8" fill="#0B1220" stroke="#334155"/>
-    <text x="24" y="30" fill="#94A3B8" font-family="ui-monospace, Consolas, monospace" font-size="11.5">Dán API Key bất kỳ (AQ. / AIza / gsk_ / sk-or-v1- / sk-ant- / Proxy)…</text>
-    <rect x="744" y="15" width="106" height="22" rx="11" fill="#064E3B"/><text x="797" y="30" text-anchor="middle" fill="#A7F3D0" font-family="${FONT}" font-size="10.5" font-weight="800">Groq • FREE</text>
-    <rect x="868" y="10" width="104" height="32" rx="8" fill="#1E293B" stroke="#475569"/><text x="920" y="30" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="12" font-weight="700">🔍 Check</text>
-    <rect x="980" y="10" width="104" height="32" rx="8" fill="#047857"/><text x="1032" y="30" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="12" font-weight="800">➕ Lưu</text>
-    <text x="16" y="55" fill="#94A3B8" font-family="${FONT}" font-size="10.5">Tự nhận diện tiền tố • Dán nhiều dòng thêm hàng loạt | ⚙ Proxy / Tùy chỉnh • 🔑 Lấy Key ↗ • 📊 Hạn mức ↗</text>
+  <!-- PHẦN 1: MULTI-KEY ADD CARD WITH AUTO-POPULATED MODEL & BASE URL -->
+  <g transform="translate(28, 104)">
+    <rect width="1104" height="196" rx="14" fill="#1B2332" stroke="#34D399" stroke-width="1.5"/>
+    <!-- Row 1: Provider Dropdown + Links -->
+    <rect x="14" y="12" width="660" height="34" rx="9" fill="#253145" stroke="#4B5E7E"/>
+    <text x="26" y="34" fill="#F1F5F9" font-family="${FONT}" font-size="12.5" font-weight="700">✨ Tự nhận diện tự động theo tiền tố Key  (hoặc chọn 1 trong 18 Hãng: Gemini FREE / Groq FREE / OpenRouter MIX…)</text>
+    <rect x="686" y="15" width="96" height="28" rx="8" fill="#065F46"/><text x="734" y="33" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="11" font-weight="800">🆓 MIỄN PHÍ</text>
+    <rect x="792" y="12" width="152" height="34" rx="9" fill="#28354B" stroke="#475569"/><text x="868" y="34" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="12" font-weight="700">🔑 Lấy Key Gemini ↗</text>
+    <rect x="952" y="12" width="138" height="34" rx="9" fill="#28354B" stroke="#475569"/><text x="1021" y="34" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="12" font-weight="700">📊 Hạn mức ↗</text>
+
+    <!-- Row 2: Auto-filled Model + Base URL -->
+    <text x="16" y="64" fill="#CBD5E1" font-family="${FONT}" font-size="11" font-weight="700">Model AI đề xuất (⭐ Tự điền sẵn):</text>
+    <rect x="14" y="70" width="530" height="32" rx="8" fill="#253145" stroke="#4B5E7E"/>
+    <text x="26" y="90" fill="#F1F5F9" font-family="ui-monospace, Consolas, monospace" font-size="12">gemini-3.5-flash-lite</text>
+    <rect x="14" y="106" width="124" height="22" rx="11" fill="#34D399"/><text x="76" y="121" text-anchor="middle" fill="#042F2E" font-family="${FONT}" font-size="10.5" font-weight="800">⭐ 3.5 Flash-Lite</text>
+    <rect x="144" y="106" width="104" height="22" rx="11" fill="#28354B" stroke="#475569"/><text x="196" y="121" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="10.5" font-weight="700">⚡ 2.5 Flash</text>
+    <rect x="254" y="106" width="96" height="22" rx="11" fill="#28354B" stroke="#475569"/><text x="302" y="121" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="10.5" font-weight="700">💎 2.5 Pro</text>
+
+    <text x="562" y="64" fill="#CBD5E1" font-family="${FONT}" font-size="11" font-weight="700">Base URL đề xuất (Đề xuất chuẩn):</text>
+    <rect x="560" y="70" width="530" height="32" rx="8" fill="#253145" stroke="#4B5E7E"/>
+    <text x="572" y="90" fill="#F1F5F9" font-family="ui-monospace, Consolas, monospace" font-size="12">https://generativelanguage.googleapis.com/v1beta/models</text>
+    <text x="562" y="121" fill="#CBD5E1" font-family="${FONT}" font-size="11">👁 Vision trực tiếp • ⚡ Rất nhanh • 🆓 Miễn phí • Khuyên dùng cho truyện tranh</text>
+
+    <!-- Row 3: Multi-line Textarea + Buttons -->
+    <rect x="14" y="136" width="706" height="48" rx="9" fill="#253145" stroke="#4B5E7E"/>
+    <text x="26" y="156" fill="#94A3B8" font-family="ui-monospace, Consolas, monospace" font-size="11.5">Dán 1 hoặc nhiều API Key (mỗi dòng 1 Key — hỗ trợ dán hàng loạt nhiều hãng cùng lúc)…</text>
+    <text x="26" y="174" fill="#CBD5E1" font-family="${FONT}" font-size="11">Đã nhận: 3 Key (Gemini, Groq, OpenRouter) • Tự lọc trùng &amp; bỏ khoảng trắng</text>
+    <rect x="732" y="142" width="160" height="36" rx="9" fill="#28354B" stroke="#475569"/><text x="812" y="165" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="12" font-weight="700">🔍 Kiểm tra nhanh</text>
+    <rect x="900" y="142" width="190" height="36" rx="9" fill="#34D399"/><text x="995" y="165" text-anchor="middle" fill="#042F2E" font-family="${FONT}" font-size="12" font-weight="800">➕ Lưu vào danh sách Key</text>
   </g>
 
-  <!-- TIER 3A: 1-CLICK SMART AI PRESETS STRIP -->
-  <g transform="translate(32, 180)">
-    <text x="0" y="21" fill="#94A3B8" font-family="${FONT}" font-size="11.5" font-weight="700">Đề xuất 1 chạm:</text>
-    <rect x="106" y="2" width="154" height="28" rx="14" fill="#047857"/><text x="183" y="20" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="11.5" font-weight="800">⭐ Free Siêu Tốc</text>
-    <rect x="268" y="2" width="166" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="351" y="20" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">🪙 Tiết Kiệm Token</text>
-    <rect x="442" y="2" width="166" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="525" y="20" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">⚔ Cổ Trang/Manhua</text>
-    <rect x="616" y="2" width="152" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="692" y="20" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">💎 Chất Lượng Cao</text>
-    <rect x="776" y="2" width="136" height="28" rx="14" fill="#1E293B" stroke="#334155"/><text x="844" y="20" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">🏠 Local / Proxy</text>
+  <!-- PHẦN 2: UNIFIED SAVED KEYS LIST + CHECK ALL BATCH RUNNER -->
+  <g transform="translate(28, 310)">
+    <rect width="1104" height="236" rx="14" fill="#1B2332" stroke="#384761" stroke-width="1.5"/>
+    <text x="16" y="28" fill="#F1F5F9" font-family="${FONT}" font-size="14.5" font-weight="800">🔑 Danh sách Key đã lưu (5)  •  Lọc: [Tất cả] [🟢 Hoạt động] [🔴 Lỗi] [Gemini (2)] [Groq (2)] [OpenRouter (1)]</text>
+    <rect x="774" y="10" width="128" height="30" rx="8" fill="#28354B" stroke="#475569"/><text x="838" y="29" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11.5" font-weight="700">👁 Hiện mã Key</text>
+    <rect x="910" y="10" width="178" height="30" rx="8" fill="#34D399"/><text x="999" y="29" text-anchor="middle" fill="#042F2E" font-family="${FONT}" font-size="12" font-weight="800">⚡ Check tất cả Key</text>
+
+    <!-- Batch check summary bar -->
+    <rect x="16" y="48" width="1072" height="32" rx="8" fill="#253145" stroke="#34D399"/>
+    <text x="28" y="69" fill="#F1F5F9" font-family="${FONT}" font-size="12" font-weight="700">✅ Xong: 4 Key sống • 1 Key cooldown • 0 Key lỗi (Kiểm tra song song 3 luồng • Khớp mọi hãng AI)</text>
+
+    <!-- Saved Key Row 1: Gemini -->
+    <rect x="16" y="88" width="1072" height="42" rx="10" fill="#253145" stroke="#384761"/>
+    <rect x="24" y="98" width="66" height="22" rx="6" fill="#1D4ED8"/><text x="57" y="113" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="10.5" font-weight="800">Gemini</text>
+    <rect x="96" y="98" width="42" height="22" rx="6" fill="#065F46"/><text x="117" y="113" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="9.5" font-weight="800">FREE</text>
+    <text x="150" y="107" fill="#F1F5F9" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">AQ.Ab8...9x2K   📋  gemini-3.5-flash-lite</text>
+    <text x="150" y="123" fill="#CBD5E1" font-family="${FONT}" font-size="11">🟢 Hoạt động • 138ms • Sẵn sàng   |   🖼 64 ảnh • 41.2K tok</text>
+    <rect x="902" y="96" width="60" height="26" rx="7" fill="#28354B" stroke="#475569"/><text x="932" y="113" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11" font-weight="700">Check</text>
+    <rect x="968" y="96" width="46" height="26" rx="7" fill="#28354B" stroke="#475569"/><text x="991" y="113" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11" font-weight="700">✎</text>
+    <rect x="1020" y="96" width="56" height="26" rx="7" fill="#DC2626"/><text x="1048" y="113" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="11" font-weight="700">🗑</text>
+
+    <!-- Saved Key Row 2: Groq -->
+    <rect x="16" y="136" width="1072" height="42" rx="10" fill="#253145" stroke="#384761"/>
+    <rect x="24" y="146" width="66" height="22" rx="6" fill="#C2410C"/><text x="57" y="161" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="10.5" font-weight="800">Groq</text>
+    <rect x="96" y="146" width="42" height="22" rx="6" fill="#065F46"/><text x="117" y="161" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="9.5" font-weight="800">FREE</text>
+    <text x="150" y="155" fill="#F1F5F9" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">gsk_9K...yFRd   📋  meta-llama/llama-4-scout-17b-16e-instruct</text>
+    <text x="150" y="171" fill="#CBD5E1" font-family="${FONT}" font-size="11">🟢 Hoạt động • 119ms • Còn 29/30 RPM   |   🖼 42 ảnh • 22.8K tok</text>
+    <rect x="902" y="144" width="60" height="26" rx="7" fill="#28354B" stroke="#475569"/><text x="932" y="161" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11" font-weight="700">Check</text>
+    <rect x="968" y="144" width="46" height="26" rx="7" fill="#28354B" stroke="#475569"/><text x="991" y="161" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11" font-weight="700">✎</text>
+    <rect x="1020" y="144" width="56" height="26" rx="7" fill="#DC2626"/><text x="1048" y="161" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="11" font-weight="700">🗑</text>
+
+    <!-- Saved Key Row 3: OpenRouter -->
+    <rect x="16" y="184" width="1072" height="42" rx="10" fill="#253145" stroke="#384761"/>
+    <rect x="24" y="194" width="66" height="22" rx="6" fill="#6D28D9"/><text x="57" y="209" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="10" font-weight="800">OpenRtr</text>
+    <rect x="96" y="194" width="42" height="22" rx="6" fill="#1D4ED8"/><text x="117" y="209" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="9.5" font-weight="800">MIX</text>
+    <text x="150" y="203" fill="#F1F5F9" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">sk-or-v1...8d2a 📋  qwen/qwen2.5-vl-72b-instruct:free</text>
+    <text x="150" y="219" fill="#CBD5E1" font-family="${FONT}" font-size="11">🟢 Hoạt động • 204ms • Số dư $4.58   |   🖼 28 ảnh • 14.1K tok</text>
+    <rect x="902" y="192" width="60" height="26" rx="7" fill="#28354B" stroke="#475569"/><text x="932" y="209" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11" font-weight="700">Check</text>
+    <rect x="968" y="192" width="46" height="26" rx="7" fill="#28354B" stroke="#475569"/><text x="991" y="209" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="11" font-weight="700">✎</text>
+    <rect x="1020" y="192" width="56" height="26" rx="7" fill="#DC2626"/><text x="1048" y="209" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="11" font-weight="700">🗑</text>
   </g>
 
-  <!-- TIER 3B: LEFT COMPACT 2-ROW CARDS (ZERO OVERFLOW!) + RIGHT FOCUSED DRAWER -->
-  <g transform="translate(32, 222)">
-    <!-- 2x3 Compact Zero-Overflow Provider Cards -->
-    <g transform="translate(0, 0)">
-      <rect width="214" height="68" rx="11" fill="#0D221D" stroke="#10B981" stroke-width="1.6"/>
-      <circle cx="14" cy="23" r="4.5" fill="#22C55E"/>
-      <text x="25" y="27" fill="#F8FAFC" font-family="${FONT}" font-size="12.5" font-weight="800">Google Gemini</text>
-      <rect x="130" y="13" width="40" height="18" rx="9" fill="#065F46"/><text x="150" y="25" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="9.5" font-weight="800">FREE</text>
-      <rect x="176" y="14" width="28" height="16" rx="8" fill="#10B981"/><circle cx="196" cy="22" r="5.5" fill="#FFFFFF"/>
-      <text x="14" y="51" fill="#94A3B8" font-family="${FONT}" font-size="11">4 Key • 3.5-flash-lite • 92 ảnh</text>
-    </g>
-    <g transform="translate(224, 0)">
-      <rect width="214" height="68" rx="11" fill="#0D221D" stroke="#10B981" stroke-width="1.6"/>
-      <circle cx="14" cy="23" r="4.5" fill="#22C55E"/>
-      <text x="25" y="27" fill="#F8FAFC" font-family="${FONT}" font-size="12.5" font-weight="800">Groq</text>
-      <rect x="130" y="13" width="40" height="18" rx="9" fill="#065F46"/><text x="150" y="25" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="9.5" font-weight="800">FREE</text>
-      <rect x="176" y="14" width="28" height="16" rx="8" fill="#10B981"/><circle cx="196" cy="22" r="5.5" fill="#FFFFFF"/>
-      <text x="14" y="51" fill="#94A3B8" font-family="${FONT}" font-size="11">1 Key • llama-4-scout • 40 ảnh</text>
-    </g>
-    <g transform="translate(448, 0)">
-      <rect width="214" height="68" rx="11" fill="#111827" stroke="#334155"/>
-      <circle cx="14" cy="23" r="4.5" fill="#22C55E"/>
-      <text x="25" y="27" fill="#F8FAFC" font-family="${FONT}" font-size="12.5" font-weight="800">OpenRouter</text>
-      <rect x="130" y="13" width="40" height="18" rx="9" fill="#92400E"/><text x="150" y="25" text-anchor="middle" fill="#FEF08A" font-family="${FONT}" font-size="9.5" font-weight="800">MIX</text>
-      <rect x="176" y="14" width="28" height="16" rx="8" fill="#10B981"/><circle cx="196" cy="22" r="5.5" fill="#FFFFFF"/>
-      <text x="14" y="51" fill="#94A3B8" font-family="${FONT}" font-size="11">1 Key • qwen2.5-vl:free • 22 ảnh</text>
-    </g>
-
-    <g transform="translate(0, 78)">
-      <rect width="214" height="68" rx="11" fill="#111827" stroke="#334155"/>
-      <circle cx="14" cy="23" r="4.5" fill="#64748B"/>
-      <text x="25" y="27" fill="#F8FAFC" font-family="${FONT}" font-size="12.5" font-weight="800">Zhipu GLM</text>
-      <rect x="130" y="13" width="40" height="18" rx="9" fill="#92400E"/><text x="150" y="25" text-anchor="middle" fill="#FEF08A" font-family="${FONT}" font-size="9.5" font-weight="800">MIX</text>
-      <rect x="176" y="14" width="28" height="16" rx="8" fill="#334155"/><circle cx="184" cy="22" r="5.5" fill="#CBD5E1"/>
-      <text x="14" y="51" fill="#94A3B8" font-family="${FONT}" font-size="11">⭐ Đề xuất Free • Chạm để thêm</text>
-    </g>
-    <g transform="translate(224, 78)">
-      <rect width="214" height="68" rx="11" fill="#111827" stroke="#334155"/>
-      <circle cx="14" cy="23" r="4.5" fill="#64748B"/>
-      <text x="25" y="27" fill="#F8FAFC" font-family="${FONT}" font-size="12.5" font-weight="800">GitHub Models</text>
-      <rect x="130" y="13" width="40" height="18" rx="9" fill="#065F46"/><text x="150" y="25" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="9.5" font-weight="800">FREE</text>
-      <rect x="176" y="14" width="28" height="16" rx="8" fill="#334155"/><circle cx="184" cy="22" r="5.5" fill="#CBD5E1"/>
-      <text x="14" y="51" fill="#94A3B8" font-family="${FONT}" font-size="11">⭐ Đề xuất Free • Chạm để thêm</text>
-    </g>
-    <g transform="translate(448, 78)">
-      <rect width="214" height="68" rx="11" fill="#111827" stroke="#334155"/>
-      <circle cx="14" cy="23" r="4.5" fill="#64748B"/>
-      <text x="25" y="27" fill="#F8FAFC" font-family="${FONT}" font-size="12.5" font-weight="800">ChatGPT / Claude</text>
-      <rect x="130" y="13" width="40" height="18" rx="9" fill="#991B1B"/><text x="150" y="25" text-anchor="middle" fill="#FECACA" font-family="${FONT}" font-size="9.5" font-weight="800">PAID</text>
-      <rect x="176" y="14" width="28" height="16" rx="8" fill="#334155"/><circle cx="184" cy="22" r="5.5" fill="#CBD5E1"/>
-      <text x="14" y="51" fill="#94A3B8" font-family="${FONT}" font-size="11">Chạm để mở ngăn Model &amp; Key</text>
-    </g>
-
-    <!-- TIER 4: 4 COLLAPSED ACCORDIONS PREVIEW UNDER CARDS -->
-    <g transform="translate(0, 160)">
-      <rect width="662" height="32" rx="8" fill="#0F172A" stroke="#334155"/><text x="14" y="21" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">▸ ⚡ Tốc Độ, Tiết Kiệm Token &amp; Điều Phối (Gộp 4 ảnh • 2 luồng/Key)</text>
-      <rect y="38" width="662" height="32" rx="8" fill="#0F172A" stroke="#334155"/><text x="14" y="59" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">▸ 🎛 Tham Số AI Nâng Cao &amp; Thủ Công Manual (Temp 0.25 • 10 câu • 2048 tok)</text>
-      <rect y="76" width="662" height="32" rx="8" fill="#0F172A" stroke="#334155"/><text x="14" y="97" fill="#E2E8F0" font-family="${FONT}" font-size="11.5" font-weight="700">▸ 🧠 Văn Phong, Prompt &amp; Từ Điển Mẫu  |  ▸ 📊 Thống Kê &amp; Xuất CSV</text>
-    </g>
-
-    <!-- RIGHT: FOCUSED PROVIDER DRAWER MOCK -->
-    <g transform="translate(682, 0)">
-      <rect width="414" height="270" rx="14" fill="#0F172A" stroke="#10B981" stroke-width="1.8"/>
-      <text x="16" y="28" fill="#34D399" font-family="${FONT}" font-size="13.5" font-weight="800">Ngăn Chi Tiết: Google Gemini (Drawer)</text>
-      <rect x="276" y="11" width="58" height="22" rx="6" fill="#1E293B" stroke="#475569"/><text x="305" y="26" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="10" font-weight="700">🔑 Key ↗</text>
-      <rect x="340" y="11" width="62" height="22" rx="6" fill="#1E293B" stroke="#475569"/><text x="371" y="26" text-anchor="middle" fill="#FDE047" font-family="${FONT}" font-size="10" font-weight="700">📊 Quota ↗</text>
-
-      <text x="16" y="54" fill="#94A3B8" font-family="${FONT}" font-size="11" font-weight="700">Chọn Model đề xuất 1 chạm:</text>
-      <rect x="16" y="62" width="128" height="24" rx="12" fill="#047857"/><text x="80" y="78" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="10.5" font-weight="800">⭐ 3.5 Flash-Lite</text>
-      <rect x="150" y="62" width="108" height="24" rx="12" fill="#1E293B" stroke="#475569"/><text x="204" y="78" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="10.5" font-weight="700">⚡ 2.5 Flash</text>
-      <rect x="264" y="62" width="100" height="24" rx="12" fill="#1E293B" stroke="#475569"/><text x="314" y="78" text-anchor="middle" fill="#E2E8F0" font-family="${FONT}" font-size="10.5" font-weight="700">🧠 2.5 Pro</text>
-
-      <rect x="16" y="94" width="382" height="30" rx="7" fill="#111827" stroke="#334155"/><text x="26" y="113" fill="#E2E8F0" font-family="${FONT}" font-size="11">⭐ Gemini 3.5 Flash-Lite (Mặc định) ▾</text>
-      <text x="16" y="140" fill="#A7F3D0" font-family="${FONT}" font-size="10.5">👁 Vision trực tiếp • ⚡ Cực nhanh • 🆓 Free Tier • Tối ưu truyện tranh</text>
-
-      <rect x="16" y="152" width="382" height="30" rx="7" fill="#1E293B"/><text x="26" y="171" fill="#E2E8F0" font-family="ui-monospace, Consolas, monospace" font-size="10.5">AQ.Abc...x9Z1   🟢 92 ảnh • Check • ON • 🗑</text>
-      <rect x="16" y="188" width="382" height="30" rx="7" fill="#1E293B"/><text x="26" y="207" fill="#E2E8F0" font-family="ui-monospace, Consolas, monospace" font-size="10.5">AIzaSy...7K2m   🟢 48 ảnh • Check • ON • 🗑</text>
-
-      <rect x="16" y="228" width="234" height="30" rx="7" fill="#0B1220" stroke="#334155"/><text x="26" y="247" fill="#64748B" font-family="${FONT}" font-size="10.5">Dán thêm Key (mỗi dòng 1 Key)…</text>
-      <rect x="258" y="228" width="140" height="30" rx="8" fill="#047857"/><text x="328" y="247" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="11.5" font-weight="800">💾 Lưu &amp; Áp dụng</text>
-    </g>
-  </g>
-
-  <text x="580" y="538" text-anchor="middle" fill="#94A3B8" font-family="${FONT}" font-size="12">✓ PC: 3–4 cột gọn + Ngăn trượt phải 580px  •  Android: 2 cột chuẩn 360px + Bottom Sheet 1 tay (0 tràn viền)</text>
+  <text x="580" y="566" text-anchor="middle" fill="#94A3B8" font-family="${FONT}" font-size="12">✓ Balanced Dark (#121821 / #1B2332) &amp; Soft Paper Light (#ECEFF4 / #FAFBFC) • Tương phản chữ chính &gt; 14:1 • Đồng bộ PC + Android</text>
 </svg>`
 );
 

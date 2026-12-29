@@ -37,6 +37,15 @@ import {
   applySmartAiPreset
 } from "../shared/aiModelsCatalog.js";
 import { normalizeUniversalKeyRecord } from "../shared/universalKeyPool.js";
+import {
+  ACCORDION_STORAGE_KEY,
+  getProviderAutoFillDefaults,
+  mergeBulkKeysIntoPool,
+  classifyProbeOutcome,
+  runBatchKeyCheck,
+  computeAllSectionsAction,
+  applyAllSectionsState
+} from "../shared/keyBatchChecker.js";
 import { formatCompactNumber } from "../shared/aiUsageTracker.js";
 import { ADBLOCK_CATEGORY_META, DEFAULT_ADBLOCK_CATEGORIES, normalizeHost } from "../shared/adblockRules.js";
 import {
@@ -61,6 +70,7 @@ import {
 } from "../shared/bookshelfAndAnalytics.js";
 import { clampTtsRate } from "../shared/tts-engine.js";
 import { sendMessageSafe } from "../shared/runtime-bridge.js";
+import { loadSettings, saveSettings as saveSettingsLocal } from "../shared/storage.js";
 
 let settings = null;
 let universalKeyStatus = [];
@@ -78,7 +88,37 @@ let bsActiveTab = "saved";
 let bsTagFilter = "all";
 let bsSortBy = "recent";
 let lastProbeResult = null;
+let savedKeyFilter = "all";
+let revealRawKeys = false;
+let editingKeyId = null;
+let pendingDeleteKeyId = null;
+let batchCheckAbortController = null;
+let liveCheckOutcomes = new Map(); // keyId -> { checking, bucket, icon, label, detail }
+let lastBatchSummary = null;
+let accordionStates = {};
+let isHydrating = false;
+let lastSelfWriteTs = 0;
+let activeSectionId = "sec-keys";
+const renderedTabs = new Set();
+const hydratedAccordions = new Set();
+let secondaryDataLoaded = false;
+const AI_ACCORDION_IDS = [
+  "acc-providers-grid",
+  "acc-speed-token",
+  "acc-advanced-params",
+  "acc-style-prompt",
+  "acc-ai-stats"
+];
 const $ = (id) => document.getElementById(id);
+
+function safeInit(name, fn) {
+  try {
+    return fn();
+  } catch (err) {
+    console.error(`[Wipe AI Options] ${name} failed:`, err);
+    return undefined;
+  }
+}
 
 function showToast(msg) {
   const el = $("toast");
@@ -91,7 +131,29 @@ function showToast(msg) {
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+  const mode = theme === "light" ? "light" : "dark";
+  const root = document.documentElement;
+  root.setAttribute("data-theme", mode);
+  if (root.style) {
+    root.style.colorScheme = mode;
+    root.style.backgroundColor = mode === "light" ? "#eceff4" : "#121821";
+  }
+  try {
+    localStorage.setItem("wipe_ui_theme", mode);
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+  const quickLbl = mode === "dark" ? "☀️ Sáng êm" : "🌙 Tối dịu";
+  if ($("btn-theme-quick")) $("btn-theme-quick").textContent = quickLbl;
+  if ($("btn-profile-theme-quick")) $("btn-profile-theme-quick").textContent = quickLbl;
+  if ($("btn-theme")) $("btn-theme").textContent = mode === "dark" ? "☀️ Chuyển Sáng êm" : "🌙 Chuyển Tối dịu";
+  try {
+    if (globalThis.AndroidBridge && typeof globalThis.AndroidBridge.setThemeMode === "function") {
+      globalThis.AndroidBridge.setThemeMode(mode);
+    }
+  } catch {
+    // Ignore outside Android WebView
+  }
 }
 
 function populateSelect(sel, list, val, labelFn, valueFn) {
@@ -113,76 +175,165 @@ function formatBytes(bytes) {
 }
 
 // ============================================================================
-// UNIVERSAL KEY INSPECTOR & AUTO-DETECTOR (18+ AI PROVIDERS + PROXY KEYS)
+// PHẦN 1: KHUNG DÁN ĐA API KEY CÓ ĐỀ XUẤT SẴN (AUTO-POPULATE MODEL & BASE URL)
 // ============================================================================
 function renderInspectorProviderSelect() {
   const sel = $("uni-provider-select");
   if (!sel) return;
+  const prev = sel.value || "auto";
+  const frag = document.createDocumentFragment ? document.createDocumentFragment() : null;
   sel.textContent = "";
   const autoOpt = document.createElement("option");
   autoOpt.value = "auto";
-  autoOpt.textContent = "✨ Tự nhận diện theo tiền tố Key / Base URL";
-  sel.appendChild(autoOpt);
+  autoOpt.textContent = "✨ Tự nhận diện tự động theo tiền tố Key";
+  if (frag) frag.appendChild(autoOpt);
+  else sel.appendChild(autoOpt);
   for (const p of AI_PROVIDERS) {
     const opt = document.createElement("option");
     opt.value = p.id;
-    opt.textContent = `${p.name} (${p.pricingBadge})`;
-    sel.appendChild(opt);
+    const tierTag = p.pricingTier === "free" ? "🆓 FREE" : p.pricingTier === "paid" ? "💳 PAID" : "🆓 MIX";
+    opt.textContent = `${p.name} — ${tierTag}`;
+    if (frag) frag.appendChild(opt);
+    else sel.appendChild(opt);
+  }
+  if (frag) sel.appendChild(frag);
+  sel.value = prev;
+  applyInspectorProviderDefaults({ forceReplaceFields: true });
+}
+
+function applyInspectorProviderDefaults({ forceReplaceFields = false } = {}) {
+  const selectedProv = $("uni-provider-select")?.value || "auto";
+  const raw = $("uni-key-input")?.value || "";
+  const curBase = $("uni-base-url")?.value?.trim() || "";
+  const info = getProviderAutoFillDefaults(selectedProv, {
+    rawKeyText: raw,
+    customBaseUrl: selectedProv === "custom" ? curBase : ""
+  });
+  const prov = info.provider;
+
+  // 1. Pricing badge + 2 Quick Links
+  const chip = $("uni-inline-chip");
+  if (chip) {
+    chip.hidden = false;
+    chip.className = `mini-pill ${prov.pricingTier}`;
+    chip.textContent = prov.pricingBadge;
+  }
+  if ($("uni-quick-key-link")) {
+    $("uni-quick-key-link").href = info.keyUrl;
+    $("uni-quick-key-link").textContent = `🔑 Lấy Key ${prov.shortName} ↗`;
+  }
+  if ($("uni-quick-usage-link")) {
+    $("uni-quick-usage-link").href = info.usageUrl;
+    $("uni-quick-usage-link").textContent = "📊 Hạn mức ↗";
+  }
+
+  // 2. Auto-populate Model AI đề xuất & Datalist + Quick Chips (2-3 chips)
+  const modelInp = $("uni-model-input");
+  const modelList = $("uni-model-datalist");
+  if (modelInp && (forceReplaceFields || !modelInp.value.trim() || modelInp.dataset.autoProvider !== prov.id)) {
+    modelInp.value = info.modelId;
+    modelInp.dataset.autoProvider = prov.id;
+  }
+  if (modelList) {
+    modelList.textContent = "";
+    for (const m of prov.models || []) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.label = m.label || m.id;
+      modelList.appendChild(opt);
+    }
+  }
+  const chipsWrap = $("uni-quick-model-chips");
+  if (chipsWrap) {
+    chipsWrap.textContent = "";
+    for (const m of info.quickModels) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${modelInp?.value === m.id ? " active" : ""}`;
+      b.textContent = m.shortLabel || m.id;
+      b.title = m.advice || m.label;
+      b.addEventListener("click", () => {
+        if (modelInp) {
+          modelInp.value = m.id;
+          modelInp.dataset.autoProvider = prov.id;
+        }
+        chipsWrap.querySelectorAll(".option-chip").forEach((x) => x.classList.toggle("active", x === b));
+        const mi = getModelInfo(prov.id, m.id);
+        if ($("uni-model-advice-line")) {
+          $("uni-model-advice-line").textContent =
+            `${mi.vision ? "👁 Vision trực tiếp" : "📝 Dịch 2 bước"} • ⚡ ${mi.speed || "Nhanh"} • ${mi.free ? "🆓 Miễn phí" : "💳 Trả phí"} • ${mi.advice || ""}`;
+        }
+      });
+      chipsWrap.appendChild(b);
+    }
+  }
+
+  // 3. Auto-populate Base URL đề xuất & Advice line
+  const baseInp = $("uni-base-url");
+  if (baseInp && (forceReplaceFields || !baseInp.value.trim() || baseInp.dataset.autoProvider !== prov.id)) {
+    baseInp.value = info.baseUrl;
+    baseInp.dataset.autoProvider = prov.id;
+  }
+  if ($("uni-model-advice-line")) {
+    const mi = info.modelInfo;
+    $("uni-model-advice-line").textContent =
+      `${mi.vision ? "👁 Vision trực tiếp" : "📝 Dịch 2 bước"} • ⚡ ${mi.speed || "Nhanh"} • ${mi.free ? "🆓 Miễn phí" : "💳 Trả phí"} • ${mi.advice || prov.pricingDesc}`;
+  }
+
+  // 4. Show Local/Proxy templates bar ONLY when Custom / Ollama is selected
+  const proxyBar = $("quick-proxy-expand");
+  const tplWrap = $("uni-proxy-templates");
+  if (proxyBar) {
+    proxyBar.hidden = !info.isCustomOrLocal;
+    if (info.isCustomOrLocal && tplWrap) {
+      tplWrap.textContent = "";
+      for (const tpl of LOCAL_PROXY_TEMPLATES) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "option-chip";
+        b.textContent = `⚡ ${tpl.label}`;
+        b.addEventListener("click", () => {
+          if ($("uni-base-url")) $("uni-base-url").value = tpl.baseUrl;
+          if ($("uni-model-input")) $("uni-model-input").value = tpl.model;
+          if ($("uni-api-format")) $("uni-api-format").value = tpl.adapter || "openai";
+          showToast(`Đã điền mẫu ${tpl.label} ✓`);
+        });
+        tplWrap.appendChild(b);
+      }
+    }
   }
 }
 
 function updateLiveAutoDetectHint() {
   const inputEl = $("uni-key-input");
   const raw = inputEl?.value || "";
-  const baseUrl = $("uni-base-url")?.value?.trim() || "";
   const explicitProv = $("uni-provider-select")?.value || "auto";
   const keys = parseBulkApiKeys(raw);
 
-  // Auto-expand 1-line quick input smoothly to 3 rows when pasting multi-line Bulk Keys!
+  // Smoothly auto-expand bulk textarea from 3 to 6 rows when pasting multiple keys
   if (inputEl) {
-    inputEl.rows = raw.includes("\n") || keys.length > 1 ? 3 : 1;
+    const lineCount = raw.split(/\r?\n/).length;
+    inputEl.rows = Math.max(3, Math.min(6, Math.max(lineCount, keys.length)));
+  }
+
+  if (explicitProv === "auto" && keys.length > 0) {
+    applyInspectorProviderDefaults({ forceReplaceFields: false });
   }
 
   const badgeEl = $("uni-detect-badge");
-  const inlineChip = $("uni-inline-chip");
-  const keyLink = $("uni-quick-key-link");
-  const usageLink = $("uni-quick-usage-link");
+  if (!badgeEl) return;
 
-  if (keys.length === 0 && !baseUrl) {
-    if (inlineChip) inlineChip.hidden = true;
-    if (badgeEl) {
-      badgeEl.textContent = "Tự nhận diện tiền tố • Dán nhiều dòng để thêm hàng loạt";
-    }
-    if (explicitProv !== "auto") {
-      const p = getProviderById(explicitProv);
-      if (keyLink) keyLink.href = p.keyUrl;
-      if (usageLink) usageLink.href = p.usageUrl;
-    }
+  if (keys.length === 0) {
+    badgeEl.textContent = "Đã nhận: 0 Key • Tự lọc trùng & bỏ khoảng trắng";
     return;
   }
 
-  const firstKey = keys[0] || "";
-  const det = autoDetectKeyProvider(firstKey, baseUrl);
-  const effectiveId = explicitProv !== "auto" ? explicitProv : det.providerId;
-  const prov = getProviderById(effectiveId);
-
-  if (inlineChip) {
-    inlineChip.hidden = false;
-    inlineChip.textContent = `${prov.shortName} • ${prov.shortBadge || "FREE"}`;
-    inlineChip.style.background =
-      prov.pricingTier === "free" ? "#065f46" : prov.pricingTier === "paid" ? "#b45309" : "#1d4ed8";
-  }
-  if (keyLink) {
-    keyLink.href = prov.keyUrl;
-    keyLink.textContent = `🔑 Key ${prov.shortName} ↗`;
-  }
-  if (usageLink) {
-    usageLink.href = prov.usageUrl;
-    usageLink.textContent = `📊 Hạn mức ↗`;
-  }
-  if (badgeEl) {
-    const multiNote = keys.length > 1 ? ` · ${keys.length} Key dán hàng loạt` : "";
-    badgeEl.textContent = `🎯 ${prov.name} (${prov.shortBadge}) — ${det.reason}${multiNote}`;
+  if (explicitProv === "auto") {
+    const detectedNames = [...new Set(keys.map((k) => getProviderById(autoDetectKeyProvider(k).providerId).shortName))];
+    badgeEl.textContent = `Đã nhận: ${keys.length} Key (${detectedNames.join(", ")}) • Tự lọc trùng & bỏ khoảng trắng`;
+  } else {
+    const prov = getProviderById(explicitProv);
+    badgeEl.textContent = `Đã nhận: ${keys.length} Key cho ${prov.shortName} • Tự lọc trùng & bỏ khoảng trắng`;
   }
 }
 
@@ -194,14 +345,14 @@ async function runLiveKeyProbe() {
   const providerId = $("uni-provider-select")?.value || "auto";
   const model = $("uni-model-input")?.value?.trim() || "";
 
-  if (!apiKey && !baseUrl) {
-    showToast("Hãy dán ít nhất 1 API Key (hoặc nhập URL Ollama local) trước khi kiểm tra");
+  if (!apiKey && providerId !== "ollama") {
+    showToast("Hãy dán ít nhất 1 API Key vào ô phía trên trước khi kiểm tra nhanh");
     return;
   }
 
   const btn = $("btn-uni-probe");
   btn.disabled = true;
-  btn.textContent = "⏳…";
+  btn.textContent = "⏳ Đang kiểm tra…";
   if ($("uni-add-status")) {
     $("uni-add-status").textContent = "";
     $("uni-add-status").hidden = true;
@@ -228,9 +379,10 @@ async function runLiveKeyProbe() {
     badge.textContent = res.ok ? "🟢 OK" : res.rateLimited ? "🟡 RPM" : "🔴 Lỗi";
     $("probe-summary").textContent = res.summary || res.error || res.detectionReason || "";
 
-    const models = Array.isArray(res.models) && res.models.length > 0
-      ? res.models
-      : [{ id: res.recommendedModel || model || "default", displayName: res.recommendedModel || "Mặc định" }];
+    const models =
+      Array.isArray(res.models) && res.models.length > 0
+        ? res.models
+        : [{ id: res.recommendedModel || model || "default", displayName: res.recommendedModel || "Mặc định" }];
     populateSelect(
       $("probe-model-select"),
       models,
@@ -243,57 +395,34 @@ async function runLiveKeyProbe() {
     renderProvidersHub();
   } finally {
     btn.disabled = false;
-    btn.textContent = "🔍 Check";
+    btn.textContent = "🔍 Kiểm tra nhanh";
   }
 }
 
 async function addKeysFromInspector({ overrideProbe = null } = {}) {
-  const raw = $("uni-key-input")?.value || "";
-  const parsedKeys = overrideProbe?.apiKey ? [overrideProbe.apiKey] : parseBulkApiKeys(raw);
+  const raw = overrideProbe?.apiKey || $("uni-key-input")?.value || "";
   const explicitProv = overrideProbe?.detectedProviderId || $("uni-provider-select")?.value || "auto";
   const baseUrl = overrideProbe?.baseUrl || $("uni-base-url")?.value?.trim() || "";
   const customModel =
     (overrideProbe ? $("probe-model-select")?.value : $("uni-model-input")?.value?.trim()) || "";
+  const apiFormat = $("uni-api-format")?.value || "openai";
 
-  if (parsedKeys.length === 0 && !baseUrl) {
+  const merged = mergeBulkKeysIntoPool(settings.universalKeys || [], {
+    rawText: raw,
+    providerId: explicitProv,
+    modelId: customModel,
+    baseUrl,
+    apiFormat
+  });
+
+  if (merged.addedCount === 0 && merged.duplicateCount === 0) {
     showToast("Hãy dán ít nhất 1 API Key vào ô phía trên");
     return;
   }
 
-  const list = structuredClone(settings.universalKeys || []);
-  const existingSig = new Set(
-    list.map((k) => `${k.providerId}|${String(k.baseUrl || "").replace(/\/+$/, "").toLowerCase()}|${k.apiKey}`)
-  );
-
-  const keysToProcess = parsedKeys.length > 0 ? parsedKeys : [""];
-  let added = 0;
-  for (const key of keysToProcess) {
-    const pid = explicitProv !== "auto" ? explicitProv : autoDetectKeyProvider(key, baseUrl).providerId;
-    const prov = getProviderById(pid);
-    const effBase = baseUrl || prov.baseUrl;
-    const sig = `${prov.id}|${effBase.replace(/\/+$/, "").toLowerCase()}|${key}`;
-    if (existingSig.has(sig)) continue;
-    existingSig.add(sig);
-
-    const rec = normalizeUniversalKeyRecord(
-      {
-        providerId: prov.id,
-        apiKey: key,
-        baseUrl: effBase,
-        model: customModel || getRecommendedModelForProvider(prov.id)?.id || prov.defaultModel,
-        adapter: $("uni-api-format")?.value && prov.id === "custom" ? $("uni-api-format").value : prov.adapter,
-        enabled: true,
-        quotaInfo: overrideProbe?.quotaInfo || null
-      },
-      list.filter((k) => k.providerId === prov.id).length
-    );
-    list.push(rec);
-    added++;
-  }
-
   const res = await sendMessageSafe({
     type: "SAVE_UNIVERSAL_KEYS",
-    universalKeys: list,
+    universalKeys: merged.nextKeys,
     poolMode: $("opt-pool-mode")?.value || settings.poolMode || "parallel_all"
   });
   if (res?.ok) {
@@ -301,33 +430,35 @@ async function addKeysFromInspector({ overrideProbe = null } = {}) {
     universalKeyStatus = res.universalKeyStatus || [];
     poolMetrics = res.poolMetrics || null;
     if (res.usage) aiUsageState = res.usage;
-    $("uni-key-input").value = "";
-    $("uni-probe-result").hidden = true;
-    const skipped = keysToProcess.length - added;
+    if ($("uni-key-input")) $("uni-key-input").value = "";
+    if ($("uni-probe-result")) $("uni-probe-result").hidden = true;
     if ($("uni-add-status")) {
       $("uni-add-status").hidden = false;
       $("uni-add-status").textContent =
-        added > 0
-          ? `✓ Đã thêm ${added} Key vào Universal Pool chạy song song${skipped > 0 ? ` (bỏ qua ${skipped} trùng)` : ""}!`
-          : "Các Key này đã có sẵn trong Pool.";
+        merged.addedCount > 0
+          ? `✓ Đã lưu ${merged.addedCount} Key vào danh sách chạy song song${merged.duplicateCount > 0 ? ` (bỏ qua ${merged.duplicateCount} Key trùng)` : ""}!`
+          : `Tất cả ${merged.duplicateCount} Key vừa dán đã tồn tại trong danh sách.`;
     }
     renderUniversalPoolList();
     renderProvidersHub();
+    renderProfileDynamicWidgets();
     updateLiveAutoDetectHint();
-    showToast(added > 0 ? `Đã thêm ${added} Key vào Pool chạy song song ⚡` : "Key đã có trong Pool");
+    showToast(merged.addedCount > 0 ? `Đã lưu ${merged.addedCount} Key mới ✓` : "Key đã có trong danh sách");
   }
 }
 
 // ============================================================================
-// UNIFIED MULTI-AI KEY POOL LIST & CONCURRENCY SUMMARY
+// PHẦN 2: DANH SÁCH TOÀN BỘ API KEY ĐÃ LƯU + BATCH CHECK TẤT CẢ KEY (CONCURRENCY=3)
 // ============================================================================
 function updateConcurrencySummary() {
   const perKey = Math.max(1, Math.min(3, Number($("opt-per-key-concurrency")?.value) || 2));
-  const enabledKeys = (settings?.universalKeys || []).filter((k) => k && k.enabled !== false);
+  const allKeys = settings?.universalKeys || [];
+  const enabledKeys = allKeys.filter((k) => k && k.enabled !== false);
   const healthyCount = poolMetrics?.healthyCount ?? enabledKeys.length;
   const provCount = poolMetrics?.providerCount ?? new Set(enabledKeys.map((k) => k.providerId)).size;
   const totalConc = Math.min(14, Math.max(2, Math.max(1, healthyCount || enabledKeys.length) * perKey));
 
+  if ($("saved-keys-heading")) $("saved-keys-heading").textContent = `🔑 Danh sách Key đã lưu (${allKeys.length})`;
   if ($("val-per-key-concurrency")) $("val-per-key-concurrency").textContent = String(perKey);
   if ($("val-total-concurrency")) {
     $("val-total-concurrency").textContent =
@@ -335,15 +466,65 @@ function updateConcurrencySummary() {
   }
   if ($("pool-summary-line")) {
     $("pool-summary-line").textContent =
-      enabledKeys.length === 0
-        ? "Chưa có Key nào trong Pool — hãy dán 1 hoặc nhiều Key từ bất kỳ hãng AI nào ở ô phía trên."
-        : `⚡ ${healthyCount}/${enabledKeys.length} Key khỏe • ${provCount} hãng AI chạy song song • ${totalConc} luồng (Failover 0ms)`;
+      allKeys.length === 0
+        ? "Chưa có Key nào — hãy dán 1 hoặc nhiều Key từ bất kỳ hãng AI nào ở khung phía trên."
+        : `⚡ ${healthyCount}/${enabledKeys.length} Key đang bật khỏe • ${provCount} hãng AI • ${totalConc} luồng song song (Failover 0ms)`;
   }
   const sharedBanner = $("shared-project-banner");
   if (sharedBanner) {
     const warn = poolMetrics?.sharedProjectWarning || "";
     sharedBanner.textContent = warn;
     sharedBanner.hidden = !warn;
+  }
+}
+
+function getEffectiveKeyBucket(entry, statusById) {
+  const liveCheck = liveCheckOutcomes.get(entry.id);
+  if (liveCheck && !liveCheck.checking) return liveCheck.bucket;
+  const live = statusById.get(entry.id);
+  const st = live?.status || "healthy";
+  if (st === "invalid") return "invalid";
+  if (st === "daily_exhausted") return "exhausted";
+  if (st === "cooldown") return "cooldown";
+  return "ok";
+}
+
+function renderSavedKeysFilters(keys, statusById) {
+  const row = $("saved-keys-filter-row");
+  if (!row) return;
+  row.textContent = "";
+
+  let okCnt = 0;
+  let errCnt = 0;
+  const byProv = new Map();
+  for (const k of keys) {
+    const bucket = getEffectiveKeyBucket(k, statusById);
+    if (k.enabled !== false && (bucket === "ok" || bucket === "cooldown")) okCnt++;
+    if (bucket === "invalid" || bucket === "exhausted") errCnt++;
+    byProv.set(k.providerId, (byProv.get(k.providerId) || 0) + 1);
+  }
+
+  const chips = [
+    { id: "all", label: `Tất cả (${keys.length})` },
+    { id: "ok", label: `🟢 Hoạt động (${okCnt})` },
+    { id: "error", label: `🔴 Lỗi / Hết hạn (${errCnt})` }
+  ];
+  for (const [pid, cnt] of byProv.entries()) {
+    chips.push({ id: `prov:${pid}`, label: `${getProviderById(pid).shortName} (${cnt})` });
+  }
+
+  if (!chips.some((c) => c.id === savedKeyFilter)) savedKeyFilter = "all";
+
+  for (const ch of chips) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `filter-pill compact-chip${savedKeyFilter === ch.id ? " active" : ""}`;
+    b.textContent = ch.label;
+    b.addEventListener("click", () => {
+      savedKeyFilter = ch.id;
+      renderUniversalPoolList();
+    });
+    row.appendChild(b);
   }
 }
 
@@ -354,158 +535,458 @@ function renderUniversalPoolList() {
   updateConcurrencySummary();
 
   const keys = settings?.universalKeys || [];
+  const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
+  renderSavedKeysFilters(keys, statusById);
+
   if (keys.length === 0) {
     const empty = document.createElement("p");
     empty.className = "desc";
-    empty.style.margin = "0";
+    empty.style.margin = "4px 0 0";
     const link = document.createElement("a");
     link.href = AI_STUDIO_API_KEYS_URL;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.textContent = "🔑 Lấy API Key Gemini miễn phí tại Google AI Studio ↗";
     empty.append(
-      document.createTextNode("Pool đang trống. Bạn có thể dán Key Gemini, Groq, OpenRouter, ChatGPT, Claude… ở ô trên hoặc "),
+      document.createTextNode("Danh sách đang trống. Dán 1 hoặc nhiều Key ở khung phía trên để lưu ngay, hoặc "),
       link
     );
     wrap.appendChild(empty);
     return;
   }
 
-  const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
+  const filtered = keys
+    .map((entry, idx) => ({ entry, idx, bucket: getEffectiveKeyBucket(entry, statusById) }))
+    .filter(({ entry, bucket }) => {
+      if (savedKeyFilter === "all") return true;
+      if (savedKeyFilter === "ok") return entry.enabled !== false && (bucket === "ok" || bucket === "cooldown");
+      if (savedKeyFilter === "error") return bucket === "invalid" || bucket === "exhausted";
+      if (savedKeyFilter.startsWith("prov:")) return entry.providerId === savedKeyFilter.slice(5);
+      return true;
+    });
 
-  keys.forEach((entry, idx) => {
+  if (filtered.length === 0) {
+    const p = document.createElement("p");
+    p.className = "desc";
+    p.style.margin = "4px 0 0";
+    p.textContent = "Không có Key nào khớp với bộ lọc đang chọn.";
+    wrap.appendChild(p);
+    return;
+  }
+
+  for (const { entry, idx, bucket } of filtered) {
     const prov = getProviderById(entry.providerId);
     const live = statusById.get(entry.id);
+    const outcome = liveCheckOutcomes.get(entry.id);
     const masked = maskApiKey(entry.apiKey || "local");
     const keyStats = aiUsageState?.providers?.[entry.providerId]?.keys?.[masked];
     const td = keyStats?.today || { imagesTranslated: 0, requestsTotal: 0, totalTokens: 0, estimatedCostUsd: 0 };
 
     const row = document.createElement("div");
-    row.className = "uni-key-row";
+    const rowStateCls = outcome?.checking
+      ? "checking"
+      : entry.enabled === false
+        ? "st-disabled"
+        : bucket === "invalid"
+          ? "st-invalid"
+          : bucket === "exhausted"
+            ? "st-exhausted"
+            : "st-ok";
+    row.className = `sk-row ${rowStateCls}`;
+    row.dataset.keyId = entry.id;
 
-    const top = document.createElement("div");
-    top.className = "uni-key-top";
+    // CỤM 1: Brand Badge + Mini FREE/MIX/PAID Pill
+    const brandCol = document.createElement("div");
+    brandCol.className = "sk-brand-col";
+    const provBadge = document.createElement("span");
+    provBadge.className = `prov-badge prov-${prov.id}`;
+    provBadge.textContent = prov.shortName;
+    const tierPill = document.createElement("span");
+    tierPill.className = `mini-pill ${prov.pricingTier}`;
+    tierPill.textContent = prov.shortBadge || "FREE";
+    brandCol.append(provBadge, tierPill);
 
+    // CỤM 2: Key Code + Copy + Model + Live Health & Usage
+    const infoCol = document.createElement("div");
+    infoCol.className = "sk-info-col";
+
+    const line1 = document.createElement("div");
+    line1.className = "sk-line-1";
+    const codeEl = document.createElement("span");
+    codeEl.className = "sk-key-code";
+    codeEl.textContent = revealRawKeys ? entry.apiKey || "local" : masked;
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "sk-copy-btn";
+    copyBtn.title = "Sao chép mã Key";
+    copyBtn.textContent = "📋";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(entry.apiKey || "");
+        showToast("Đã sao chép API Key ✓");
+      } catch {
+        showToast("Không sao chép được vào Clipboard");
+      }
+    });
+
+    const modelTag = document.createElement("span");
+    modelTag.className = "sk-model-tag";
+    let proxyHost = "";
+    if (entry.providerId === "custom" && entry.baseUrl) {
+      try {
+        proxyHost = ` • ${new URL(entry.baseUrl).host}`;
+      } catch {
+        proxyHost = "";
+      }
+    }
+    modelTag.textContent = `${entry.model || prov.defaultModel}${proxyHost}`;
+    modelTag.title = modelTag.textContent;
+    line1.append(codeEl, copyBtn, modelTag);
+
+    const line2 = document.createElement("div");
+    line2.className = "sk-line-2";
+    const statusTxt = document.createElement("span");
+    statusTxt.className = "sk-status-txt";
+    if (outcome?.checking) {
+      statusTxt.textContent = "⏳ Đang kiểm tra trực tiếp…";
+    } else if (outcome) {
+      statusTxt.textContent = `${outcome.icon} ${outcome.label} • ${outcome.detail}`;
+    } else if (entry.enabled === false) {
+      statusTxt.textContent = "⚪ Đang tạm tắt (không chạy trong Pool)";
+    } else if (live?.status === "cooldown") {
+      statusTxt.textContent = `🟡 Nghỉ ${Math.max(1, Math.ceil((live.cooldownRemainingMs || 3000) / 1000))}s (RPM)`;
+    } else if (live?.status === "daily_exhausted") {
+      statusTxt.textContent = "⛔ Hết hạn mức ngày";
+    } else if (live?.status === "invalid") {
+      statusTxt.textContent = "🔴 Key lỗi / không hợp lệ";
+    } else {
+      const snap = keyStats?.lastQuotaSnapshot?.summary;
+      statusTxt.textContent = snap ? `🟢 Hoạt động • ${snap}` : "🟢 Sẵn sàng chạy song song";
+    }
+
+    const usageTxt = document.createElement("span");
+    usageTxt.className = "sk-usage-txt";
+    usageTxt.textContent = `🖼 ${td.imagesTranslated} ảnh • ${formatCompactNumber(td.totalTokens)} tok`;
+    line2.append(statusTxt, usageTxt);
+
+    infoCol.append(line1, line2);
+
+    // Inline quick edit drawer inside row when user taps ✎
+    if (editingKeyId === entry.id) {
+      const editBox = document.createElement("div");
+      editBox.className = "sk-inline-edit";
+      const lblIn = document.createElement("input");
+      lblIn.placeholder = "Ghi chú / tên Key";
+      lblIn.value = entry.label || "";
+      const modIn = document.createElement("input");
+      modIn.placeholder = `Model (${prov.defaultModel})`;
+      modIn.value = entry.model || prov.defaultModel;
+      const saveB = document.createElement("button");
+      saveB.type = "button";
+      saveB.className = "btn primary compact-btn";
+      saveB.textContent = "Lưu";
+      saveB.addEventListener("click", async () => {
+        settings.universalKeys[idx].label = lblIn.value.trim() || `${prov.shortName} #${idx + 1}`;
+        settings.universalKeys[idx].model = modIn.value.trim() || prov.defaultModel;
+        editingKeyId = null;
+        await persistUniversalKeys();
+        showToast("Đã cập nhật Key ✓");
+      });
+      const cancelB = document.createElement("button");
+      cancelB.type = "button";
+      cancelB.className = "btn ghost compact-btn";
+      cancelB.textContent = "Hủy";
+      cancelB.addEventListener("click", () => {
+        editingKeyId = null;
+        renderUniversalPoolList();
+      });
+      editBox.append(lblIn, modIn, saveB, cancelB);
+      infoCol.appendChild(editBox);
+    }
+
+    // CỤM 3: On/Off Switch + Check + ✎ + 🗑
+    const actsCol = document.createElement("div");
+    actsCol.className = "sk-actions-col";
+
+    const sw = document.createElement("label");
+    sw.className = "mini-switch";
+    sw.title = "Bật / tắt tham gia Pool";
     const chk = document.createElement("input");
     chk.type = "checkbox";
     chk.checked = entry.enabled !== false;
-    chk.title = "Bật / tắt Key này trong Pool song song";
-    chk.style.width = "17px";
-    chk.style.height = "17px";
     chk.addEventListener("change", async () => {
       settings.universalKeys[idx].enabled = chk.checked;
       await persistUniversalKeys();
     });
+    const sl = document.createElement("span");
+    sl.className = "mini-slider";
+    sw.append(chk, sl);
 
-    const provTag = document.createElement("strong");
-    provTag.textContent = `${entry.label || `${prov.shortName} #${idx + 1}`}`;
-
-    const tierBadge = document.createElement("span");
-    tierBadge.className = `tier-badge ${prov.pricingTier}`;
-    tierBadge.textContent = prov.pricingBadge;
-
-    const capTag = document.createElement("span");
-    capTag.className = "profile-meta";
-    capTag.textContent = `${masked} · ${entry.supportsVision ? "👁 Vision" : "📝 2 Bước"}`;
-
-    const healthBadge = document.createElement("span");
-    const st = live?.status || "healthy";
-    healthBadge.className = `key-health-badge ${
-      st === "healthy" ? "healthy" : st === "cooldown" ? "cooldown" : "invalid"
-    }`;
-    healthBadge.textContent =
-      !entry.enabled
-        ? "⚪ Đang tắt"
-        : st === "healthy"
-          ? "🟢 Sẵn sàng"
-          : st === "cooldown"
-            ? `🟡 Nghỉ ${Math.max(1, Math.ceil((live?.cooldownRemainingMs || 3000) / 1000))}s`
-            : st === "daily_exhausted"
-              ? "⛔ Hết quota ngày"
-              : "🔴 Key lỗi";
-
-    top.append(chk, provTag, tierBadge, capTag, healthBadge);
-
-    const ctrl = document.createElement("div");
-    ctrl.className = "uni-key-controls";
-
-    const modelInp = document.createElement("input");
-    modelInp.type = "text";
-    modelInp.value = entry.model || prov.defaultModel;
-    modelInp.placeholder = `Model (${prov.defaultModel})`;
-    modelInp.addEventListener("change", async () => {
-      settings.universalKeys[idx].model = modelInp.value.trim() || prov.defaultModel;
-      await persistUniversalKeys();
-      showToast(`Đã cập nhật model cho ${entry.label} ✓`);
-    });
-
-    const btnTest = document.createElement("button");
-    btnTest.className = "btn ghost";
-    btnTest.type = "button";
-    btnTest.textContent = "⚡ Test";
-
-    const btnDel = document.createElement("button");
-    btnDel.className = "btn warn";
-    btnDel.type = "button";
-    btnDel.textContent = "Xóa";
-    btnDel.addEventListener("click", async () => {
-      settings.universalKeys.splice(idx, 1);
-      await persistUniversalKeys();
-      showToast("Đã xóa Key khỏi Pool");
-    });
-
-    ctrl.append(modelInp, btnTest, btnDel);
-
-    const statsLine = document.createElement("div");
-    statsLine.className = "uni-key-stats";
-    const costStr = prov.pricingTier === "free" || td.estimatedCostUsd === 0 ? "$0.00" : `$${td.estimatedCostUsd.toFixed(4)}`;
-    statsLine.textContent = `Hôm nay: ${td.imagesTranslated} ảnh • ${td.requestsTotal} req • ${formatCompactNumber(td.totalTokens)} tok • ${costStr}${
-      keyStats?.lastQuotaSnapshot?.summary ? ` | ${keyStats.lastQuotaSnapshot.summary}` : ""
-    }`;
-
-    btnTest.addEventListener("click", async () => {
-      btnTest.disabled = true;
-      btnTest.textContent = "⏳…";
-      statsLine.textContent = `Đang kiểm tra trực tiếp ${prov.name} (${modelInp.value})…`;
+    const btnCheck = document.createElement("button");
+    btnCheck.type = "button";
+    btnCheck.className = "btn ghost compact-btn";
+    btnCheck.textContent = outcome?.checking ? "⏳" : "Check";
+    btnCheck.disabled = Boolean(outcome?.checking);
+    btnCheck.addEventListener("click", async () => {
+      liveCheckOutcomes.set(entry.id, { checking: true });
+      renderUniversalPoolList();
       try {
         const r = await sendMessageSafe({
           type: "PROBE_UNIVERSAL_KEY",
           apiKey: entry.apiKey,
           providerId: entry.providerId,
           baseUrl: entry.baseUrl,
-          model: modelInp.value.trim() || prov.defaultModel
+          model: entry.model || prov.defaultModel
         });
         if (r?.usage) aiUsageState = r.usage;
-        statsLine.textContent = `${r.statusBadge || (r.ok ? "🟢" : "🔴")} ${r.summary || r.error || ""} (${r.latencyMs || 0}ms)`;
-        healthBadge.className = `key-health-badge ${r.ok ? "healthy" : r.rateLimited ? "cooldown" : "invalid"}`;
-        healthBadge.textContent = r.ok ? "🟢 Sẵn sàng" : r.rateLimited ? "🟡 RPM Limit" : "🔴 Key lỗi";
-        renderProvidersHub();
-      } finally {
-        btnTest.disabled = false;
-        btnTest.textContent = "⚡ Test";
+        liveCheckOutcomes.set(entry.id, { checking: false, ...classifyProbeOutcome(r) });
+      } catch (err) {
+        liveCheckOutcomes.set(entry.id, {
+          checking: false,
+          ...classifyProbeOutcome({ ok: false, error: err?.message || String(err) })
+        });
       }
+      renderUniversalPoolList();
+      renderProvidersHub();
     });
 
-    row.append(top, ctrl, statsLine);
+    const btnEdit = document.createElement("button");
+    btnEdit.type = "button";
+    btnEdit.className = "btn ghost compact-btn";
+    btnEdit.title = "Đổi nhanh Model / Ghi chú";
+    btnEdit.textContent = "✎";
+    btnEdit.addEventListener("click", () => {
+      editingKeyId = editingKeyId === entry.id ? null : entry.id;
+      renderUniversalPoolList();
+    });
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "btn danger compact-btn";
+    btnDel.title = "Xóa Key này";
+    btnDel.textContent = pendingDeleteKeyId === entry.id ? "Xóa?" : "🗑";
+    btnDel.addEventListener("click", async () => {
+      if (pendingDeleteKeyId !== entry.id) {
+        pendingDeleteKeyId = entry.id;
+        renderUniversalPoolList();
+        setTimeout(() => {
+          if (pendingDeleteKeyId === entry.id) {
+            pendingDeleteKeyId = null;
+            renderUniversalPoolList();
+          }
+        }, 3500);
+        return;
+      }
+      pendingDeleteKeyId = null;
+      liveCheckOutcomes.delete(entry.id);
+      settings.universalKeys.splice(idx, 1);
+      await persistUniversalKeys();
+      showToast("Đã xóa Key khỏi danh sách");
+    });
+
+    actsCol.append(sw, btnCheck, btnEdit, btnDel);
+    row.append(brandCol, infoCol, actsCol);
     wrap.appendChild(row);
+  }
+}
+
+async function runCheckAllKeysBatch() {
+  const keys = settings?.universalKeys || [];
+  if (keys.length === 0) {
+    showToast("Chưa có Key nào trong danh sách để kiểm tra");
+    return;
+  }
+  if (batchCheckAbortController) {
+    batchCheckAbortController.abort();
+  }
+  batchCheckAbortController = new AbortController();
+  const signal = batchCheckAbortController.signal;
+
+  const btnStart = $("btn-check-all-keys");
+  const btnStop = $("btn-stop-check-all");
+  const progWrap = $("batch-check-progress-wrap");
+  const progFill = $("batch-check-progress-fill");
+  const progText = $("batch-check-progress-text");
+  const sumBar = $("batch-check-summary");
+
+  if (btnStart) {
+    btnStart.disabled = true;
+    btnStart.textContent = `⏳ Đang check 0/${keys.length} Key…`;
+  }
+  if (btnStop) btnStop.hidden = false;
+  if (progWrap) progWrap.hidden = false;
+  if (progFill) progFill.style.width = "4%";
+  if (progText) progText.textContent = `⏳ Đang kiểm tra song song 0/${keys.length} Key (tối đa 3 luồng)…`;
+  if (sumBar) sumBar.hidden = true;
+
+  try {
+    const summary = await runBatchKeyCheck(
+      keys,
+      async (entry) => {
+        const prov = getProviderById(entry.providerId);
+        const r = await sendMessageSafe({
+          type: "PROBE_UNIVERSAL_KEY",
+          apiKey: entry.apiKey,
+          providerId: entry.providerId,
+          baseUrl: entry.baseUrl,
+          model: entry.model || prov.defaultModel
+        });
+        if (r?.usage) aiUsageState = r.usage;
+        return r;
+      },
+      {
+        concurrency: 3,
+        signal,
+        onItemStart: (entry) => {
+          liveCheckOutcomes.set(entry.id, { checking: true });
+          renderUniversalPoolList();
+        },
+        onItemDone: (itemRes) => {
+          liveCheckOutcomes.set(itemRes.id, { checking: false, ...itemRes.classified });
+          renderUniversalPoolList();
+        },
+        onProgress: ({ completed, total }) => {
+          const pct = Math.round((completed / Math.max(1, total)) * 100);
+          if (progFill) progFill.style.width = `${pct}%`;
+          if (progText) progText.textContent = `⏳ Đang check ${completed}/${total} Key (${pct}%)…`;
+          if (btnStart) btnStart.textContent = `⏳ Đang check ${completed}/${total}…`;
+        }
+      }
+    );
+
+    lastBatchSummary = summary;
+    const deadCount = summary.invalidCount + summary.exhaustedCount;
+    if (sumBar && $("batch-summary-text")) {
+      sumBar.hidden = false;
+      $("batch-summary-text").textContent = summary.aborted
+        ? `⏹ Đã dừng (${summary.completed}/${summary.total}): ${summary.okCount} sống • ${summary.cooldownCount} cooldown • ${deadCount} lỗi`
+        : `✅ Xong: ${summary.okCount} Key sống • ${summary.cooldownCount} Key cooldown • ${deadCount} Key lỗi/hết hạn`;
+      if ($("batch-summary-actions")) $("batch-summary-actions").hidden = deadCount === 0;
+    }
+    renderUniversalPoolList();
+    renderProvidersHub();
+    showToast(`Đã kiểm tra xong ${summary.completed}/${summary.total} Key ✓`);
+  } finally {
+    batchCheckAbortController = null;
+    if (btnStart) {
+      btnStart.disabled = false;
+      btnStart.textContent = "⚡ Check tất cả Key";
+    }
+    if (btnStop) btnStop.hidden = true;
+    if (progWrap) progWrap.hidden = true;
+  }
+}
+
+// ============================================================================
+// PHẦN 3: BỘ ĐIỀU KHIỂN HIỆN / ẨN TẤT CẢ MỤC (CÓ LƯU TRẠNG THÁI BỀN VỮNG)
+// ============================================================================
+async function loadAccordionStatesFromStorage() {
+  try {
+    const raw = await new Promise((resolve) => chrome.storage.local.get([ACCORDION_STORAGE_KEY], resolve));
+    const saved = raw?.[ACCORDION_STORAGE_KEY];
+    if (saved && typeof saved === "object") {
+      accordionStates = { ...saved };
+      for (const id of AI_ACCORDION_IDS) {
+        const el = $(id);
+        if (el && typeof accordionStates[id] === "boolean") el.open = accordionStates[id];
+      }
+      document.querySelectorAll("#sec-profile details.profile-item").forEach((el) => {
+        const pid = `profile_${el.dataset.profileItem}`;
+        if (typeof accordionStates[pid] === "boolean") el.open = accordionStates[pid];
+      });
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  syncToggleAllButtons();
+}
+
+function saveAccordionStatesToStorage() {
+  try {
+    chrome.storage.local.set({ [ACCORDION_STORAGE_KEY]: accordionStates });
+  } catch {
+    // Ignore
+  }
+}
+
+function readCurrentAiAccordionMap() {
+  const map = {};
+  for (const id of AI_ACCORDION_IDS) {
+    const el = $(id);
+    if (el) map[id] = Boolean(el.open);
+  }
+  return map;
+}
+
+function readCurrentProfileAccordionMap() {
+  const map = {};
+  document.querySelectorAll("#sec-profile details.profile-item").forEach((el) => {
+    map[`profile_${el.dataset.profileItem}`] = Boolean(el.open);
   });
+  return map;
+}
+
+function syncToggleAllButtons() {
+  const aiAct = computeAllSectionsAction(readCurrentAiAccordionMap());
+  if ($("btn-ai-toggle-all-top")) $("btn-ai-toggle-all-top").textContent = aiAct.buttonLabel;
+  if ($("btn-ai-toggle-all-mid")) $("btn-ai-toggle-all-mid").textContent = aiAct.buttonLabel;
+
+  const profAct = computeAllSectionsAction(readCurrentProfileAccordionMap());
+  if ($("btn-profile-toggle-all")) $("btn-profile-toggle-all").textContent = profAct.buttonLabel;
+}
+
+function toggleAllAiSections() {
+  const act = computeAllSectionsAction(readCurrentAiAccordionMap());
+  accordionStates = applyAllSectionsState(AI_ACCORDION_IDS, act.nextOpen, accordionStates);
+  for (const id of AI_ACCORDION_IDS) {
+    const el = $(id);
+    if (el) {
+      el.open = act.nextOpen;
+      if (act.nextOpen) hydrateAccordionContent(id);
+    }
+  }
+  saveAccordionStatesToStorage();
+  syncToggleAllButtons();
+  showToast(act.nextOpen ? "Đã mở tất cả các mục AI 📂" : "Đã thu gọn tất cả các mục phụ 📁");
+}
+
+function toggleAllProfileSections() {
+  const curMap = readCurrentProfileAccordionMap();
+  const ids = Object.keys(curMap);
+  const act = computeAllSectionsAction(curMap);
+  accordionStates = applyAllSectionsState(ids, act.nextOpen, accordionStates);
+  document.querySelectorAll("#sec-profile details.profile-item").forEach((el) => {
+    el.open = act.nextOpen;
+  });
+  saveAccordionStatesToStorage();
+  syncToggleAllButtons();
+  showToast(act.nextOpen ? "Đã mở toàn bộ 11 mục Cài đặt 📂" : "Đã thu gọn toàn bộ 11 mục 📁");
 }
 
 async function persistUniversalKeys() {
-  const res = await sendMessageSafe({
-    type: "SAVE_UNIVERSAL_KEYS",
+  lastSelfWriteTs = Date.now();
+  const payload = {
     universalKeys: settings.universalKeys || [],
     poolMode: $("opt-pool-mode")?.value || settings.poolMode || "parallel_all",
     perKeyConcurrency: Math.max(1, Math.min(3, Number($("opt-per-key-concurrency")?.value) || 2))
-  });
+  };
+  let res = null;
+  try {
+    res = await sendMessageSafe({ type: "SAVE_UNIVERSAL_KEYS", ...payload }, { retries: 1, timeoutMs: 5000 });
+  } catch {
+    res = null;
+  }
   if (res?.ok) {
     settings = res.settings;
     universalKeyStatus = res.universalKeyStatus || [];
     poolMetrics = res.poolMetrics || null;
     if (res.usage) aiUsageState = res.usage;
-    renderUniversalPoolList();
-    renderProvidersHub();
+  } else {
+    settings = await saveSettingsLocal(payload).catch(() => settings);
   }
+  renderUniversalPoolList();
+  renderProvidersHub();
 }
 
 async function refreshPoolStatus() {
@@ -836,8 +1317,7 @@ function renderProvidersHub() {
   const grid = $("providers-grid");
   if (!grid || !settings) return;
   renderStickyStripAndAccordionsMeta();
-  renderSmartAiPresetsStrip();
-  renderAiStatsTable();
+  if ($("acc-ai-stats")?.open) renderAiStatsTable();
 
   const uniKeys = settings.universalKeys || [];
   const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
@@ -856,6 +1336,7 @@ function renderProvidersHub() {
   }
 
   const list = filterProvidersByTier(providerFilter, settings.providerConfigs || {}, uniKeys, providerSearchQuery);
+  const frag = document.createDocumentFragment ? document.createDocumentFragment() : null;
   grid.textContent = "";
 
   for (const p of list) {
@@ -927,8 +1408,10 @@ function renderProvidersHub() {
 
     card.append(row1, row2);
     card.addEventListener("click", () => openProviderDrawer(p.id));
-    grid.appendChild(card);
+    if (frag) frag.appendChild(card);
+    else grid.appendChild(card);
   }
+  if (frag) grid.appendChild(frag);
 }
 
 // ============================================================================
@@ -1364,13 +1847,22 @@ function renderProfiles() {
 }
 
 async function saveSettings(partial) {
-  const res = await sendMessageSafe({ type: "SAVE_SETTINGS", partial });
+  lastSelfWriteTs = Date.now();
+  let res = null;
+  try {
+    res = await sendMessageSafe({ type: "SAVE_SETTINGS", partial }, { retries: 1, timeoutMs: 5000 });
+  } catch {
+    res = null;
+  }
   if (res?.ok) {
     settings = res.settings;
     if (res.universalKeyStatus) universalKeyStatus = res.universalKeyStatus;
     if (res.poolMetrics) poolMetrics = res.poolMetrics;
+    return res;
   }
-  return res;
+  // Local fallback ensures zero data loss if Service Worker is momentarily restarting
+  settings = await saveSettingsLocal(partial).catch(() => ({ ...settings, ...partial }));
+  return { ok: true, settings };
 }
 
 async function refreshCacheStats() {
@@ -1884,10 +2376,8 @@ function collectFormPartial() {
   };
 }
 
-function populateForm() {
-  applyTheme(settings.theme);
-  renderInspectorProviderSelect();
-
+function hydrateAiHubFields() {
+  if (!settings) return;
   if ($("opt-pool-mode")) $("opt-pool-mode").value = settings.poolMode || "parallel_all";
   if ($("opt-per-key-concurrency")) {
     $("opt-per-key-concurrency").value = String(Math.max(1, Math.min(3, Number(settings.perKeyConcurrency) || 2)));
@@ -1895,10 +2385,43 @@ function populateForm() {
   if ($("opt-model-fallback")) $("opt-model-fallback").checked = settings.enableModelFallback !== false;
   if ($("opt-cross-provider-fallback")) $("opt-cross-provider-fallback").checked = settings.enableCrossProviderFallback !== false;
   if ($("opt-hybrid-twostep")) $("opt-hybrid-twostep").checked = settings.enableHybridTwoStep !== false;
-
+  if ($("opt-smart-token-saver")) $("opt-smart-token-saver").checked = settings.smartTokenSaver !== false;
+  if ($("opt-turbo-manhwa")) $("opt-turbo-manhwa").checked = settings.enableTurboManhwaBatch !== false;
   populateSelect($("opt-comic-style"), COMIC_STYLE_PRESETS, settings.comicStyle || "auto", (c) => c.label, (c) => c.id);
   if ($("opt-custom-system-prompt")) $("opt-custom-system-prompt").value = settings.customSystemPrompt || "";
 
+  safeInit("renderInspectorProviderSelect", renderInspectorProviderSelect);
+  safeInit("renderStickyStripAndAccordionsMeta", renderStickyStripAndAccordionsMeta);
+  safeInit("renderSmartAiPresetsStrip", renderSmartAiPresetsStrip);
+  safeInit("renderUniversalPoolList", renderUniversalPoolList);
+  safeInit("renderProvidersHub", renderProvidersHub);
+
+  // Lazy-hydrate only secondary accordions that are currently open (providers grid already rendered above!)
+  for (const id of AI_ACCORDION_IDS) {
+    if (id !== "acc-providers-grid" && $(id)?.open) hydrateAccordionContent(id);
+  }
+  renderedTabs.add("sec-keys");
+}
+
+function hydrateAccordionContent(accId) {
+  if (!settings) return;
+  if (accId === "acc-speed-token" || accId === "acc-advanced-params") {
+    safeInit("renderManualControlPanel", renderManualControlPanel);
+    safeInit("renderAiAccordionChips", renderAiAccordionChips);
+  } else if (accId === "acc-style-prompt") {
+    safeInit("renderAiAccordionChips", renderAiAccordionChips);
+    safeInit("renderGlossary", renderGlossary);
+    safeInit("renderProfiles", renderProfiles);
+  } else if (accId === "acc-ai-stats") {
+    safeInit("renderAiStatsTable", renderAiStatsTable);
+  } else if (accId === "acc-providers-grid") {
+    safeInit("renderProvidersHub", renderProvidersHub);
+  }
+  hydratedAccordions.add(accId);
+}
+
+function hydrateProfileTab() {
+  if (!settings) return;
   populateSelect($("opt-overlay-mode"), OVERLAY_MODES, settings.overlayMode, (m) => m.label, (m) => m.id);
   populateSelect($("opt-comic-font"), COMIC_FONTS, settings.comicFont, (f) => f.label, (f) => f.id);
   const fScale = Number(settings.fontScale) || 1.0;
@@ -1908,7 +2431,7 @@ function populateForm() {
   populateSelect($("opt-color-preset"), COLOR_PRESETS, settings.colorPreset || "standard", (p) => p.label, (p) => p.id);
   if ($("opt-preserve-accent")) $("opt-preserve-accent").checked = settings.preserveAccentColor !== false;
   populateSelect($("opt-dark-bg-color"), DARK_BG_TEXT_COLORS, settings.darkBgTextColor || "#FFE600", (c) => c.label, (c) => c.hex);
-  renderColorPreviewSandbox();
+  safeInit("renderColorPreviewSandbox", renderColorPreviewSandbox);
 
   populateSelect($("opt-source-lang"), LANGUAGES, settings.sourceLang || "auto", (l) => l.name, (l) => l.code);
   populateSelect($("opt-target-lang"), TARGET_LANGUAGES, settings.targetLang || "vi", (l) => l.name, (l) => l.code);
@@ -1941,52 +2464,62 @@ function populateForm() {
   const ttsRate = clampTtsRate(settings.ttsRate ?? 1.25);
   if ($("opt-tts-rate")) $("opt-tts-rate").value = String(ttsRate);
   if ($("val-tts-rate")) $("val-tts-rate").textContent = `${ttsRate}x`;
-  if ($("opt-smart-token-saver")) $("opt-smart-token-saver").checked = settings.smartTokenSaver !== false;
   if ($("opt-tts-camera")) $("opt-tts-camera").checked = settings.ttsAutoFollowCamera !== false;
   if ($("opt-tts-codeswitch")) $("opt-tts-codeswitch").checked = settings.ttsCodeSwitch !== false;
-  if ($("opt-turbo-manhwa")) $("opt-turbo-manhwa").checked = settings.enableTurboManhwaBatch !== false;
   if ($("opt-manga-uppercase")) $("opt-manga-uppercase").checked = settings.mangaUppercase !== false;
   if ($("opt-include-sfx")) $("opt-include-sfx").checked = settings.includeSfx !== false;
 
   if ($("opt-adblock-enabled")) $("opt-adblock-enabled").checked = settings.adblockEnabled !== false;
-  renderAdblockCategories();
+  safeInit("renderAdblockCategories", renderAdblockCategories);
   if ($("opt-adblock-whitelist")) $("opt-adblock-whitelist").value = (settings.adblockWhitelist || []).join("\n");
   if ($("opt-adblock-custom")) $("opt-adblock-custom").value = (settings.adblockCustomRules || []).join("\n");
 
-  renderManualControlPanel();
-  renderAiAccordionChips();
-  renderStickyStripAndAccordionsMeta();
-  renderUniversalPoolList();
-  renderProvidersHub();
-  renderGlossary();
-  renderProfiles();
-  renderHomeDiscoverTab();
-  renderBookshelfTab();
-  renderProfileDynamicWidgets();
+  safeInit("renderProfileDynamicWidgets", renderProfileDynamicWidgets);
+  renderedTabs.add("sec-profile");
 }
 
-async function init() {
-  const res = await sendMessageSafe({ type: "GET_SETTINGS" });
-  settings = res.settings;
-  const brandSub = document.querySelector(".brand span");
-  if (brandSub && APP_VERSION) brandSub.textContent = `v${APP_VERSION} • FREE 0 XU · 18 AI Pool`;
-  universalKeyStatus = res.universalKeyStatus || [];
-  poolMetrics = res.poolMetrics || null;
-  const [usageRes, bsLoaded, analyticsLoaded, snapsLoaded] = await Promise.all([
-    sendMessageSafe({ type: "GET_AI_USAGE" }).catch(() => null),
+async function ensureSecondaryDataLoaded() {
+  if (secondaryDataLoaded) return;
+  secondaryDataLoaded = true;
+  const [bsLoaded, analyticsLoaded, snapsLoaded] = await Promise.all([
     loadBookshelfState().catch(() => ({ bookmarks: [], history: [] })),
     loadGlobalAnalytics().catch(() => null),
     listOfflineSnapshots().catch(() => [])
   ]);
-  aiUsageState = usageRes?.usage || null;
   bookshelfState = bsLoaded;
   globalAnalytics = analyticsLoaded;
   offlineSnapshots = snapsLoaded;
+}
 
-  populateForm();
-  await refreshCacheStats();
-  await refreshAdblockLog();
+function populateForm() {
+  applyTheme(settings.theme);
+  hydrateAiHubFields();
+  if (renderedTabs.has("sec-profile")) hydrateProfileTab();
+  if (renderedTabs.has("sec-home")) safeInit("renderHomeDiscoverTab", renderHomeDiscoverTab);
+  if (renderedTabs.has("sec-bookshelf")) safeInit("renderBookshelfTab", renderBookshelfTab);
+}
 
+async function renderSectionLazily(secId) {
+  activeSectionId = secId;
+  if (secId === "sec-keys") {
+    hydrateAiHubFields();
+  } else if (secId === "sec-home") {
+    await ensureSecondaryDataLoaded();
+    safeInit("renderHomeDiscoverTab", renderHomeDiscoverTab);
+    renderedTabs.add("sec-home");
+  } else if (secId === "sec-bookshelf") {
+    await ensureSecondaryDataLoaded();
+    safeInit("renderBookshelfTab", renderBookshelfTab);
+    renderedTabs.add("sec-bookshelf");
+  } else if (secId === "sec-profile") {
+    await ensureSecondaryDataLoaded();
+    hydrateProfileTab();
+    refreshCacheStats().catch(() => {});
+    refreshAdblockLog().catch(() => {});
+  }
+}
+
+async function init() {
   const normalizeSectionHash = (rawId) => {
     if (rawId === "sec-comic" || rawId === "sec-data") return "sec-profile";
     if (rawId === "sec-context") return "sec-keys";
@@ -1997,14 +2530,87 @@ async function init() {
     if (!secId || !$(secId)) return;
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.sec === secId));
     document.querySelectorAll(".section").forEach((s) => s.classList.toggle("active", s.id === secId));
-    if (secId === "sec-profile") renderProfileDynamicWidgets();
-    if (secId === "sec-bookshelf") renderBookshelfTab();
-    if (secId === "sec-home") renderHomeDiscoverTab();
+    renderSectionLazily(secId);
   };
-  if (location.hash && location.hash.startsWith("#sec-")) activateSectionById(location.hash.slice(1));
-  window.addEventListener("hashchange", () => {
-    if (location.hash && location.hash.startsWith("#sec-")) activateSectionById(location.hash.slice(1));
+
+  isHydrating = true;
+  try {
+    // 1. FAST LOCAL-FIRST HYDRATION (< 5ms, NEVER blocks on MV3 Service Worker cold start!)
+    settings = await loadSettings().catch(() => null);
+    if (!settings) {
+      const swRes = await sendMessageSafe({ type: "GET_SETTINGS" }, { retries: 1, timeoutMs: 4000 }).catch(() => null);
+      settings = swRes?.settings || {};
+      universalKeyStatus = swRes?.universalKeyStatus || [];
+      poolMetrics = swRes?.poolMetrics || null;
+    }
+
+    const brandSub = document.querySelector(".brand span");
+    if (brandSub && APP_VERSION) brandSub.textContent = `v${APP_VERSION} • FREE 0 XU · 18 AI Pool`;
+
+    // 2. Immediately apply saved theme (0ms match with theme-boot.js -> ZERO flash!)
+    applyTheme(settings.theme);
+
+    const initialSec =
+      location.hash && location.hash.startsWith("#sec-")
+        ? normalizeSectionHash(location.hash.slice(1))
+        : "sec-keys";
+
+    // 3. Render ONLY active tab immediately (< 30ms First Interactive — zero wasted DOM work!)
+    await loadAccordionStatesFromStorage();
+    activateSectionById(initialSec);
+    window.addEventListener("hashchange", () => {
+      if (location.hash && location.hash.startsWith("#sec-")) activateSectionById(location.hash.slice(1));
+    });
+  } finally {
+    isHydrating = false;
+  }
+
+  // 4. Non-blocking background SW enrichment (only re-renders if live status/usage actually has data!)
+  Promise.all([
+    sendMessageSafe({ type: "GET_SETTINGS" }, { retries: 0, timeoutMs: 3500 }).catch(() => null),
+    sendMessageSafe({ type: "GET_AI_USAGE" }, { retries: 0, timeoutMs: 3500 }).catch(() => null)
+  ]).then(([swRes, usageRes]) => {
+    let dirty = false;
+    if (swRes?.ok) {
+      if (Array.isArray(swRes.universalKeyStatus) && swRes.universalKeyStatus.length > 0) {
+        universalKeyStatus = swRes.universalKeyStatus;
+        dirty = true;
+      }
+      if (swRes.poolMetrics && swRes.poolMetrics.totalCount > 0) {
+        poolMetrics = swRes.poolMetrics;
+        dirty = true;
+      }
+    }
+    if (usageRes?.usage?.providers && Object.keys(usageRes.usage.providers).length > 0) {
+      aiUsageState = usageRes.usage;
+      dirty = true;
+    }
+    if (dirty && activeSectionId === "sec-keys") {
+      safeInit("renderStickyStripAndAccordionsMeta", renderStickyStripAndAccordionsMeta);
+      safeInit("renderUniversalPoolList", renderUniversalPoolList);
+      safeInit("renderProvidersHub", renderProvidersHub);
+    }
   });
+
+  // 5. External storage sync with self-write + debounce guard (ZERO infinite storage loop!)
+  if (typeof chrome !== "undefined" && chrome.storage?.onChanged?.addListener) {
+    let syncTimer = null;
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local" || !changes.wipe_gemini_settings_v1) return;
+      if (isHydrating || Date.now() - lastSelfWriteTs < 450) return;
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(async () => {
+        isHydrating = true;
+        try {
+          settings = await loadSettings();
+          applyTheme(settings.theme);
+          renderSectionLazily(activeSectionId);
+        } finally {
+          isHydrating = false;
+        }
+      }, 120);
+    });
+  }
 
   // Tab 1 Home Discover listeners
   const openOmnibox = () => {
@@ -2117,7 +2723,9 @@ async function init() {
       acc.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
-  $("kpi-chip-keys")?.addEventListener("click", jumpToStatsAccordion);
+  $("kpi-chip-keys")?.addEventListener("click", () => {
+    $("saved-keys-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   $("kpi-chip-threads")?.addEventListener("click", () => {
     const acc = $("acc-speed-token");
     if (acc) {
@@ -2134,21 +2742,133 @@ async function init() {
     }
   });
 
-  // Tab 3 AI Hub — Tier 2 (Quick Inspector + Inline Proxy Expand + Close Probe)
-  $("btn-toggle-proxy-bar")?.addEventListener("click", () => {
-    const box = $("quick-proxy-expand");
-    if (box) box.hidden = !box.hidden;
+  // Phần 3: Hiện / Ẩn tất cả mục (Nút thống nhất + Profile + Lazy Hydrate + lưu bền vững storage)
+  $("btn-ai-toggle-all-top")?.addEventListener("click", toggleAllAiSections);
+  $("btn-profile-toggle-all")?.addEventListener("click", toggleAllProfileSections);
+  for (const id of AI_ACCORDION_IDS) {
+    $(id)?.addEventListener("toggle", () => {
+      const isOpen = Boolean($(id)?.open);
+      accordionStates[id] = isOpen;
+      if (isOpen) hydrateAccordionContent(id);
+      saveAccordionStatesToStorage();
+      syncToggleAllButtons();
+    });
+  }
+  document.querySelectorAll("#sec-profile details.profile-item").forEach((el) => {
+    el.addEventListener("toggle", () => {
+      accordionStates[`profile_${el.dataset.profileItem}`] = Boolean(el.open);
+      saveAccordionStatesToStorage();
+      syncToggleAllButtons();
+    });
+  });
+
+  // Phần 1: Multi-Key Add Card (Auto-Populate Model & Base URL + Fetch Models + Reset BaseURL)
+  $("uni-provider-select")?.addEventListener("change", () => {
+    applyInspectorProviderDefaults({ forceReplaceFields: true });
+    updateLiveAutoDetectHint();
+  });
+  $("btn-uni-reset-baseurl")?.addEventListener("click", () => {
+    const info = getProviderAutoFillDefaults($("uni-provider-select")?.value || "auto", {
+      rawKeyText: $("uni-key-input")?.value || ""
+    });
+    if ($("uni-base-url")) {
+      $("uni-base-url").value = info.baseUrl;
+      $("uni-base-url").dataset.autoProvider = info.providerId;
+    }
+    showToast(`Đã khôi phục Base URL chuẩn của ${info.provider.shortName} ✓`);
+  });
+  $("btn-uni-fetch-models")?.addEventListener("click", async () => {
+    const info = getProviderAutoFillDefaults($("uni-provider-select")?.value || "auto", {
+      rawKeyText: $("uni-key-input")?.value || ""
+    });
+    const keys = parseBulkApiKeys($("uni-key-input")?.value || "");
+    const existingForProv = (settings.universalKeys || []).find((k) => k.providerId === info.providerId);
+    const apiKey = keys[0] || existingForProv?.apiKey || "";
+    const baseUrl = $("uni-base-url")?.value?.trim() || info.baseUrl;
+    const btn = $("btn-uni-fetch-models");
+    btn.disabled = true;
+    btn.textContent = "⏳ Đang tải…";
+    try {
+      const r = await sendMessageSafe({
+        type: "LIST_PROVIDER_MODELS",
+        providerId: info.providerId,
+        apiKey,
+        baseUrl
+      });
+      if (r?.ok && Array.isArray(r.models) && r.models.length > 0) {
+        const dl = $("uni-model-datalist");
+        if (dl) {
+          dl.textContent = "";
+          for (const m of r.models) {
+            const opt = document.createElement("option");
+            opt.value = m.id || m;
+            opt.label = m.displayName || m.id || m;
+            dl.appendChild(opt);
+          }
+        }
+        showToast(`Đã nạp ${r.models.length} Model từ API ${info.provider.shortName} ✓`);
+      } else {
+        showToast(r?.error || `Đang dùng danh mục chuẩn có sẵn của ${info.provider.shortName}`);
+      }
+    } catch (err) {
+      showToast(`Không tải được Model từ API: ${err?.message || err}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "↻ Tải model";
+    }
   });
   $("btn-probe-close")?.addEventListener("click", () => {
     if ($("uni-probe-result")) $("uni-probe-result").hidden = true;
   });
   $("uni-key-input")?.addEventListener("input", updateLiveAutoDetectHint);
   $("uni-base-url")?.addEventListener("input", updateLiveAutoDetectHint);
-  $("uni-provider-select")?.addEventListener("change", updateLiveAutoDetectHint);
 
   $("btn-uni-probe")?.addEventListener("click", runLiveKeyProbe);
   $("btn-uni-add")?.addEventListener("click", () => addKeysFromInspector());
   $("btn-probe-add")?.addEventListener("click", () => addKeysFromInspector({ overrideProbe: lastProbeResult }));
+
+  // Phần 2: Check tất cả Key (concurrency=3) + Dừng + Hiện/Ẩn mã Key + Tắt/Xóa Key lỗi
+  $("btn-check-all-keys")?.addEventListener("click", runCheckAllKeysBatch);
+  $("btn-stop-check-all")?.addEventListener("click", () => {
+    batchCheckAbortController?.abort();
+    showToast("Đã gửi lệnh dừng kiểm tra hàng loạt ⏹");
+  });
+  $("btn-toggle-mask-keys")?.addEventListener("click", () => {
+    revealRawKeys = !revealRawKeys;
+    if ($("btn-toggle-mask-keys")) {
+      $("btn-toggle-mask-keys").textContent = revealRawKeys ? "🙈 Ẩn mã Key" : "👁 Hiện mã Key";
+    }
+    renderUniversalPoolList();
+  });
+  $("btn-disable-failed-keys")?.addEventListener("click", async () => {
+    const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
+    let cnt = 0;
+    for (const k of settings.universalKeys || []) {
+      const b = getEffectiveKeyBucket(k, statusById);
+      if ((b === "invalid" || b === "exhausted") && k.enabled !== false) {
+        k.enabled = false;
+        cnt++;
+      }
+    }
+    if (cnt > 0) {
+      await persistUniversalKeys();
+      showToast(`Đã tạm tắt ${cnt} Key lỗi / hết hạn ⏸`);
+    }
+  });
+  $("btn-delete-failed-keys")?.addEventListener("click", async () => {
+    const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
+    const before = (settings.universalKeys || []).length;
+    settings.universalKeys = (settings.universalKeys || []).filter((k) => {
+      const b = getEffectiveKeyBucket(k, statusById);
+      return b !== "invalid" && b !== "exhausted";
+    });
+    const removed = before - settings.universalKeys.length;
+    if (removed > 0) {
+      if ($("batch-summary-actions")) $("batch-summary-actions").hidden = true;
+      await persistUniversalKeys();
+      showToast(`Đã xóa ${removed} Key chết / sai Key 🗑`);
+    }
+  });
 
   // Tab 3 AI Hub — Tier 3 (Search + Focused Provider Detail Drawer)
   $("ai-provider-search")?.addEventListener("input", (e) => {
@@ -2430,31 +3150,7 @@ async function init() {
     showToast("Đã cập nhật trạng thái Universal Pool");
   });
 
-  $("btn-test-all-keys")?.addEventListener("click", async () => {
-    const keys = settings.universalKeys || [];
-    if (keys.length === 0) {
-      showToast("Chưa có Key nào trong Pool để kiểm tra");
-      return;
-    }
-    const btn = $("btn-test-all-keys");
-    btn.disabled = true;
-    btn.textContent = `⏳ Đang test ${keys.length} Key…`;
-    try {
-      const r = await sendMessageSafe({ type: "TEST_ALL_UNIVERSAL_KEYS", universalKeys: keys });
-      if (r?.ok) {
-        universalKeyStatus = r.universalKeyStatus || [];
-        poolMetrics = r.poolMetrics || null;
-        if (r.usage) aiUsageState = r.usage;
-        renderUniversalPoolList();
-        renderProvidersHub();
-        const okCount = (r.results || []).filter((x) => x.ok).length;
-        showToast(`Đã test xong: ${okCount}/${keys.length} Key hoạt động tốt ✓`);
-      }
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "🧪 Test tất cả Key trong Pool";
-    }
-  });
+  $("btn-test-all-keys")?.addEventListener("click", runCheckAllKeysBatch);
 
   document.querySelectorAll("#provider-filter-row .filter-pill").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2484,18 +3180,19 @@ async function init() {
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".section").forEach((s) => s.classList.remove("active"));
-      btn.classList.add("active");
-      $(btn.dataset.sec).classList.add("active");
+      activateSectionById(btn.dataset.sec);
     });
   });
 
-  $("btn-theme").addEventListener("click", async () => {
+  const toggleDualTheme = async () => {
     const next = settings.theme === "dark" ? "light" : "dark";
     applyTheme(next);
     await saveSettings({ theme: next });
-  });
+    showToast(next === "dark" ? "Đã chuyển sang Giao diện Tối dịu 🌙" : "Đã chuyển sang Giao diện Sáng êm ☀️");
+  };
+  $("btn-theme")?.addEventListener("click", toggleDualTheme);
+  $("btn-theme-quick")?.addEventListener("click", toggleDualTheme);
+  $("btn-profile-theme-quick")?.addEventListener("click", toggleDualTheme);
 
   const applyInstantColorChange = async () => {
     renderColorPreviewSandbox();

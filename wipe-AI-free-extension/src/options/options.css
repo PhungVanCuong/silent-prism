@@ -1,34 +1,4 @@
-:root {
-  --bg: #f4f5f1;
-  --surface: #ffffff;
-  --surface-soft: #ebf0ea;
-  --border: #cfd7ce;
-  --ink: #131b16;
-  --ink-muted: #4c5c53;
-  --accent: #0f7657;
-  --accent-hover: #0b5c44;
-  --accent-soft: #e2f2ec;
-  --amber: #f59e0b;
-  --amber-soft: #fef3c7;
-  --amber-border: #fcd34d;
-  --amber-ink: #92400e;
-}
-
-:root[data-theme="dark"] {
-  --bg: #0b1411;
-  --surface: #0d1411;
-  --surface-soft: #16231e;
-  --border: #243830;
-  --ink: #eef4f0;
-  --ink-muted: #9bb0a4;
-  --accent: #10b981;
-  --accent-hover: #059669;
-  --accent-soft: #103227;
-  --amber: #f59e0b;
-  --amber-soft: #3a2a0a;
-  --amber-border: #b45309;
-  --amber-ink: #fcd34d;
-}
+/* Design tokens inherited from ../shared/themes.css (Balanced Dark + Soft Paper Light) */
 
 * {
   box-sizing: border-box;
@@ -1436,7 +1406,7 @@ html, body, .layout, .content, .section {
   color: var(--ink);
 }
 
-/* FOCUSED PROVIDER DRAWER (PC Modal/Side Drawer 580px / Mobile Bottom Sheet) */
+/* FOCUSED PROVIDER MODAL (Centered on PC 580px / Mobile Bottom Sheet) */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -1445,7 +1415,7 @@ html, body, .layout, .content, .section {
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   padding: 16px;
 }
 
@@ -1613,4 +1583,390 @@ html, body, .layout, .content, .section {
   .drawer-drag-handle {
     display: block;
   }
+}
+
+/* ============================================================================
+ * v2.4.0 ERGONOMIC MULTI-KEY ADD CARD, SAVED KEYS LIST & CHECK-ALL PROGRESS
+ * ============================================================================ */
+.sticky-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-add-key-card {
+  padding: 14px !important;
+  margin-bottom: 12px !important;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.add-key-row-1 {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.add-key-prov-wrap {
+  flex: 1;
+  min-width: 240px;
+}
+
+.add-key-links-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini-field-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.mini-lbl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.rec-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.add-key-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.add-key-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.quick-model-chips .option-chip {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.add-key-advice {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proxy-preset-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+}
+
+.add-key-row-3 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bulk-key-textarea {
+  width: 100%;
+  min-height: 76px;
+  max-height: 156px;
+  resize: vertical;
+  padding: 9px 11px !important;
+  border-radius: 10px !important;
+  font-family: ui-monospace, Consolas, monospace !important;
+  font-size: 12.5px !important;
+  line-height: 1.45;
+}
+
+.add-key-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* PHẦN 2: UNIFIED SAVED KEYS CARD & BATCH CHECKER */
+.saved-keys-card {
+  padding: 14px !important;
+  margin-bottom: 12px !important;
+  box-shadow: var(--card-shadow);
+}
+
+.saved-keys-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.saved-keys-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch-progress-wrap {
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.batch-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.batch-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #34d399);
+  transition: width 0.2s ease;
+}
+
+.batch-progress-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.batch-summary-bar {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-summary-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.saved-keys-filters {
+  margin-bottom: 10px;
+}
+
+.saved-keys-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.sk-row {
+  min-height: 56px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.sk-row.checking {
+  border-color: #f59e0b;
+}
+
+.sk-row.st-ok {
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.sk-row.st-invalid,
+.sk-row.st-exhausted {
+  border-color: rgba(220, 38, 38, 0.55);
+}
+
+.sk-row.st-disabled {
+  opacity: 0.65;
+}
+
+.sk-brand-col {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sk-info-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sk-line-1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sk-key-code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.sk-copy-btn {
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sk-model-tag {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sk-line-2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.sk-status-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sk-usage-txt {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.sk-actions-col {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sk-inline-edit {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-strong);
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.sk-inline-edit input {
+  flex: 1;
+  min-width: 120px;
+  min-height: 30px !important;
+  padding: 4px 8px !important;
+  font-size: 12px !important;
+}
+
+.sections-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .add-key-row-2 {
+    grid-template-columns: 1fr;
+  }
+  .sk-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .sk-info-col {
+    flex: 1 1 100%;
+    order: 2;
+  }
+  .sk-brand-col {
+    order: 1;
+  }
+  .sk-actions-col {
+    order: 1;
+    margin-left: auto;
+  }
+}
+
+/* Iron-clad [hidden] enforcement overriding all display:flex / display:grid classes */
+[hidden],
+.is-hidden {
+  display: none !important;
 }

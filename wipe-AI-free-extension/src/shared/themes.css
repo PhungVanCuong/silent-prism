@@ -1,0 +1,278 @@
+/* ============================================================================
+ * Ergonomic Dual-Theme Design System (`themes.css`)
+ * Shared Single Source of Truth across Chrome Extension (options, popup)
+ * and Android WebView (`mobile-overrides.css`).
+ *
+ * 1. Soft Paper Light Mode  (`#ECEFF4` page / `#FAFBFC` card / `#FFFFFF` input)
+ * 2. Balanced Dark Mode     (`#121821` page / `#1B2332` card / `#253145` input)
+ * 3. Iron-Clad Contrast Rules (Zero same-color text/bg, >= 4.5:1 all, >= 7:1 primary)
+ * ============================================================================ */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  forced-color-adjust: none;
+
+  /* Soft Paper Light Mode (Cool Paper — zero harsh glare) */
+  --bg-page: #eceff4;
+  --bg-card: #fafbfc;
+  --bg-input: #ffffff;
+  --bg-subtle: #e4e9f2;
+  --border-default: #cbd5e1;
+  --border-strong: #94a3b8;
+  --border-focus: #059669;
+
+  --text-primary: #0f172a;   /* 17.23:1 on #FAFBFC */
+  --text-secondary: #334155; /* 9.99:1 on #FAFBFC */
+  --text-muted: #64748b;     /* 4.59:1 on #FAFBFC, 4.76:1 on #FFFFFF */
+
+  /* Action Button Tokens (WCAG AAA on primary & secondary) */
+  --btn-primary-bg: #065f46;       /* #FFFFFF on #065F46 = 7.68:1 */
+  --btn-primary-hover: #047857;
+  --btn-primary-fg: #ffffff;
+  --btn-primary-border: #064e3b;
+
+  --btn-secondary-bg: #ffffff;     /* #0F172A on #FFFFFF = 17.85:1 */
+  --btn-secondary-hover: #e2e8f0;
+  --btn-secondary-fg: #0f172a;
+  --btn-secondary-border: #94a3b8;
+
+  --btn-amber-bg: #f59e0b;         /* #09090B on #F59E0B = 9.26:1 */
+  --btn-amber-fg: #09090b;
+  --btn-danger-bg: #dc2626;        /* #FFFFFF on #DC2626 = 4.83:1 */
+  --btn-danger-hover: #b91c1c;
+  --btn-danger-fg: #ffffff;
+
+  /* Compatibility Aliases for options.css / popup.css / ui-contrast-reset.css */
+  --bg: var(--bg-page);
+  --surface: var(--bg-card);
+  --surface-soft: var(--bg-subtle);
+  --border: var(--border-default);
+  --ink: var(--text-primary);
+  --ink-muted: var(--text-secondary);
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --accent-soft: #d1fae5;
+  --amber: #f59e0b;
+  --amber-soft: #fef3c7;
+  --amber-border: #d97706;
+  --amber-ink: #78350f;
+
+  --ui-btn-bg: var(--btn-secondary-bg);
+  --ui-btn-fg: var(--btn-secondary-fg);
+  --ui-btn-border: var(--btn-secondary-border);
+  --ui-btn-hover-bg: var(--btn-secondary-hover);
+  --ui-btn-active-bg: var(--btn-primary-bg);
+  --ui-btn-active-fg: var(--btn-primary-fg);
+  --ui-input-bg: var(--bg-input);
+  --ui-input-fg: var(--text-primary);
+  --ui-amber-bg: var(--btn-amber-bg);
+  --ui-amber-fg: var(--btn-amber-fg);
+  --ui-danger-bg: var(--btn-danger-bg);
+  --ui-danger-fg: var(--btn-danger-fg);
+  --ui-disabled-bg: #cbd5e1;
+  --ui-disabled-fg: #475569;
+
+  --card-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  forced-color-adjust: none;
+
+  /* Balanced Dark Mode (Slate Charcoal — calm night viewing, crystal clear elevation) */
+  --bg-page: #121821;
+  --bg-card: #1b2332;
+  --bg-input: #253145;
+  --bg-subtle: #253145;
+  --border-default: #384761;
+  --border-strong: #4b5e7e;
+  --border-focus: #34d399;
+
+  --text-primary: #f1f5f9;   /* 14.38:1 on #1B2332 */
+  --text-secondary: #cbd5e1; /* 10.61:1 on #1B2332 */
+  --text-muted: #94a3b8;     /* 6.14:1 on #1B2332, 5.11:1 on #253145 */
+
+  /* Action Button Tokens (WCAG AAA on primary & secondary) */
+  --btn-primary-bg: #34d399;       /* #042F2E on #34D399 = 8.78:1 */
+  --btn-primary-hover: #10b981;
+  --btn-primary-fg: #042f2e;
+  --btn-primary-border: #10b981;
+
+  --btn-secondary-bg: #28354b;     /* #F8FAFC on #28354B = 11.80:1 */
+  --btn-secondary-hover: #334460;
+  --btn-secondary-fg: #f8fafc;
+  --btn-secondary-border: #475569;
+
+  --btn-amber-bg: #f59e0b;         /* #09090B on #F59E0B = 9.26:1 */
+  --btn-amber-fg: #09090b;
+  --btn-danger-bg: #dc2626;        /* #FFFFFF on #DC2626 = 4.83:1 */
+  --btn-danger-hover: #b91c1c;
+  --btn-danger-fg: #ffffff;
+
+  /* Compatibility Aliases */
+  --bg: var(--bg-page);
+  --surface: var(--bg-card);
+  --surface-soft: var(--bg-subtle);
+  --border: var(--border-default);
+  --ink: var(--text-primary);
+  --ink-muted: var(--text-secondary);
+  --accent: #34d399;
+  --accent-hover: #10b981;
+  --accent-soft: #13352f;
+  --amber: #f59e0b;
+  --amber-soft: #3a2a0a;
+  --amber-border: #b45309;
+  --amber-ink: #fde68a;
+
+  --ui-btn-bg: var(--btn-secondary-bg);
+  --ui-btn-fg: var(--btn-secondary-fg);
+  --ui-btn-border: var(--btn-secondary-border);
+  --ui-btn-hover-bg: var(--btn-secondary-hover);
+  --ui-btn-active-bg: var(--btn-primary-bg);
+  --ui-btn-active-fg: var(--btn-primary-fg);
+  --ui-input-bg: var(--bg-input);
+  --ui-input-fg: var(--text-primary);
+  --ui-amber-bg: var(--btn-amber-bg);
+  --ui-amber-fg: var(--btn-amber-fg);
+  --ui-danger-bg: var(--btn-danger-bg);
+  --ui-danger-fg: var(--btn-danger-fg);
+  --ui-disabled-bg: #1e293b;
+  --ui-disabled-fg: #94a3b8;
+
+  --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+
+/* ============================================================================
+ * IRON-CLAD FORM, BUTTON & SELECT/OPTION CONTRAST GUARANTEES
+ * ============================================================================ */
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+input[type="text"],
+input[type="password"],
+input[type="search"],
+input[type="number"],
+input[type="url"],
+input:not([type]),
+select,
+textarea {
+  background-color: var(--bg-input) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-strong) !important;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--border-focus) !important;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.22);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted) !important;
+  opacity: 1 !important;
+}
+
+select option,
+select optgroup {
+  background-color: var(--bg-input) !important;
+  color: var(--text-primary) !important;
+}
+
+.btn.primary {
+  background-color: var(--btn-primary-bg) !important;
+  color: var(--btn-primary-fg) !important;
+  border: 1px solid var(--btn-primary-border) !important;
+  font-weight: 700 !important;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background-color: var(--btn-primary-hover) !important;
+}
+
+.btn.ghost {
+  background-color: var(--btn-secondary-bg) !important;
+  color: var(--btn-secondary-fg) !important;
+  border: 1px solid var(--btn-secondary-border) !important;
+  font-weight: 700 !important;
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background-color: var(--btn-secondary-hover) !important;
+}
+
+.btn.warn,
+.btn.danger {
+  background-color: var(--btn-danger-bg) !important;
+  color: var(--btn-danger-fg) !important;
+  border: 1px solid var(--btn-danger-hover) !important;
+  font-weight: 700 !important;
+}
+
+.btn.warn:hover:not(:disabled),
+.btn.danger:hover:not(:disabled) {
+  background-color: var(--btn-danger-hover) !important;
+}
+
+.btn.amber {
+  background-color: var(--btn-amber-bg) !important;
+  color: var(--btn-amber-fg) !important;
+  border: 1px solid #d97706 !important;
+  font-weight: 800 !important;
+}
+
+/* ============================================================================
+ * DISTINCT PROVIDER BRAND BADGES (ALL VERIFIED WCAG >= 4.5:1)
+ * ============================================================================ */
+.prov-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.15px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.prov-badge.prov-gemini      { background-color: #1d4ed8; color: #ffffff; }
+.prov-badge.prov-groq        { background-color: #c2410c; color: #ffffff; }
+.prov-badge.prov-openrouter  { background-color: #6d28d9; color: #ffffff; }
+.prov-badge.prov-openai      { background-color: #065f46; color: #ffffff; }
+.prov-badge.prov-claude      { background-color: #9a3412; color: #ffffff; }
+.prov-badge.prov-deepseek    { background-color: #1e40af; color: #ffffff; }
+.prov-badge.prov-grok        { background-color: #334155; color: #ffffff; }
+.prov-badge.prov-perplexity  { background-color: #0f766e; color: #ffffff; }
+.prov-badge.prov-github      { background-color: #1f2937; color: #ffffff; }
+.prov-badge.prov-mistral     { background-color: #b45309; color: #ffffff; }
+.prov-badge.prov-qwen        { background-color: #4338ca; color: #ffffff; }
+.prov-badge.prov-together    { background-color: #0369a1; color: #ffffff; }
+.prov-badge.prov-siliconflow { background-color: #7e22ce; color: #ffffff; }
+.prov-badge.prov-zhipu       { background-color: #1e3a8a; color: #ffffff; }
+.prov-badge.prov-fireworks   { background-color: #be123c; color: #ffffff; }
+.prov-badge.prov-cohere      { background-color: #3f6212; color: #ffffff; }
+.prov-badge.prov-ollama      { background-color: #374151; color: #ffffff; }
+.prov-badge.prov-custom      { background-color: #047857; color: #ffffff; }
+
+/* ============================================================================
+ * ZERO-FOUC ROOT BACKGROUND & IRON-CLAD [hidden] ENFORCEMENT
+ * Prevents display:flex / display:grid rules from ever exposing hidden panels!
+ * ============================================================================ */
+html {
+  background-color: var(--bg-page);
+}
+
+[hidden],
+.is-hidden {
+  display: none !important;
+}
+

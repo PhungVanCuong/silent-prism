@@ -1,24 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_obsidian">#0B0E14</color>
-    <color name="bg_amoled">#000000</color>
-    <color name="bg_light">#F4F6FA</color>
-    <color name="toolbar_solid">#0E131D</color>
-    <color name="card_slate">#131926</color>
-    <color name="card_elevated">#1B2436</color>
-    <color name="border_glass">#14FFFFFF</color>
-    <color name="border_emerald">#6610B981</color>
+    <!-- Ergonomic Balanced Dark (#121821 / #1B2332 / #253145) & Soft Paper Light (#ECEFF4 / #FAFBFC) -->
+    <color name="bg_obsidian">#121821</color>
+    <color name="bg_amoled">#0C1118</color>
+    <color name="bg_light">#ECEFF4</color>
+    <color name="toolbar_solid">#1B2332</color>
+    <color name="card_slate">#1B2332</color>
+    <color name="card_elevated">#253145</color>
+    <color name="card_light">#FAFBFC</color>
+    <color name="border_glass">#384761</color>
+    <color name="border_emerald">#6634D399</color>
     <color name="border_yellow">#66FACC15</color>
-    <color name="accent_emerald">#10B981</color>
-    <color name="accent_emerald_dark">#059669</color>
-    <color name="accent_emerald_soft">#2610B981</color>
-    <color name="accent_yellow">#FACC15</color>
-    <color name="accent_yellow_soft">#24FACC15</color>
-    <color name="accent_danger">#EF4444</color>
-    <color name="accent_danger_soft">#26EF4444</color>
+    <color name="accent_emerald">#34D399</color>
+    <color name="accent_emerald_dark">#065F46</color>
+    <color name="accent_emerald_soft">#2634D399</color>
+    <color name="accent_yellow">#F59E0B</color>
+    <color name="accent_yellow_soft">#24F59E0B</color>
+    <color name="accent_danger">#DC2626</color>
+    <color name="accent_danger_soft">#26DC2626</color>
     <color name="text_primary">#F1F5F9</color>
-    <color name="text_secondary">#94A3B8</color>
-    <color name="text_dark">#090D16</color>
-    <color name="nav_bar_glass">#F60B0E14</color>
-    <color name="pill_glass">#E8131926</color>
+    <color name="text_secondary">#CBD5E1</color>
+    <color name="text_dark">#0F172A</color>
+    <color name="nav_bar_glass">#F6121821</color>
+    <color name="nav_bar_light">#FAFBFC</color>
+    <color name="pill_glass">#EE1B2332</color>
 </resources>

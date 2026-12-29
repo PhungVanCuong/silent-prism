@@ -4,7 +4,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 cd /d "%~dp0"
 echo ====================================================================
-echo  WIPE GEMINI — PUSH CODE ^& TU DONG BUILD FILE .APK (GITHUB RELEASES)
+echo  WIPE AI FREE — PUSH CODE ^& TU DONG BUILD EXTENSION + .APK (GITHUB RELEASES)
 echo ====================================================================
 echo.
 

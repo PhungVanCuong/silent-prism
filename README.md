@@ -4,12 +4,12 @@
 
 # Wipe AI Free — Dịch Truyện Tranh Đa AI Siêu Tốc (PC Extension + Android APK)
 
-**100% Miễn phí (BYOK) • Không cần tài khoản • Chạy song song 18 nền tảng AI • Khử đè chữ 100% • Chặn quảng cáo chuẩn AdGuard • Audio Chị Google 1x–3x**
+**100% Miễn phí (BYOK) • Không cần tài khoản • 18 nền tảng AI (62 Model) chạy song song • Zero-FOUC Tối dịu / Sáng êm • Khử đè chữ 100% • Chặn QC AdGuard • Audio Chị Google 1x–3x**
 
 [![Phiên bản mới nhất](https://img.shields.io/github/v/release/PhungVanCuong/silent-prism?label=Phi%C3%AAn%20b%E1%BA%A3n&color=10b981&style=for-the-badge)](https://github.com/PhungVanCuong/silent-prism/releases/latest)
 [![Lượt tải](https://img.shields.io/github/downloads/PhungVanCuong/silent-prism/total?label=L%C6%B0%E1%BB%A3t%20t%E1%BA%A3i&color=3b82f6&style=for-the-badge)](https://github.com/PhungVanCuong/silent-prism/releases)
 [![CI Build](https://img.shields.io/github/actions/workflow/status/PhungVanCuong/silent-prism/build-apk.yml?label=CI%20Build&style=for-the-badge)](https://github.com/PhungVanCuong/silent-prism/actions/workflows/build-apk.yml)
-[![Nền tảng](https://img.shields.io/badge/N%E1%BB%81n%20t%E1%BA%A3ng-Chrome%20MV3%20%7C%20Android%207.0%2B-facc15?style=for-the-badge)](#tải-xuống-ngay-1-chạm)
+[![Nền tảng](https://img.shields.io/badge/N%E1%BB%81n%20t%E1%BA%A3ng-Chrome%20MV3%20%7C%20Android%207.0%2B%20(API%2024%2B)-facc15?style=for-the-badge)](#tải-xuống-ngay-1-chạm)
 [![Giấy phép MIT](https://img.shields.io/badge/Gi%E1%BA%A5y%20ph%C3%A9p-MIT-8b5cf6?style=for-the-badge)](./LICENSE)
 
 </div>
@@ -52,6 +52,20 @@
 </table>
 
 > **Trang phát hành đầy đủ (kèm bản gắn số phiên bản & Changelog):** [GitHub Releases — PhungVanCuong/silent-prism](https://github.com/PhungVanCuong/silent-prism/releases/latest) · **Lịch sử cập nhật:** [CHANGELOG.md](./CHANGELOG.md)
+
+---
+
+## Bảng Thông Số Kỹ Thuật Tổng Quan (Kiểm Kê 100% Từ Mã Nguồn)
+
+| Hạng mục | Thông số thực tế (`v2.4.0`) |
+| :--- | :--- |
+| **Phiên bản đồng bộ** | `v2.4.0` (`versionCode: 240`) — quản lý tập trung tại [`version.json`](./version.json) |
+| **Chrome Extension PC** | Thư mục [`./wipe-AI-free-extension`](./wipe-AI-free-extension) · Manifest V3 · 7 quyền (`storage`, `activeTab`, `scripting`, `contextMenus`, `unlimitedStorage`, `declarativeNetRequest`, `declarativeNetRequestWithHostAccess`) · Strict Opt-In Zero-Footprint |
+| **Ứng dụng Android APK** | Thư mục [`./android-app`](./android-app) · `com.wipegemini.reader` · Kotlin + Material 3 + OkHttp (`Dispatcher 32/12`) + Hardware WebView · `minSdk 24` (Android 7.0+) / `targetSdk 35` / `compileSdk 35` · 3 quyền (`INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES`) |
+| **Kho Đa Nền Tảng AI** | **18 nền tảng AI** (`4` Miễn phí hoàn toàn · `8` Freemium/Mix · `6` Trả phí/Proxy) · **62 Model tuyển chọn sẵn** (đều gắn `⭐ Đề xuất`) · **5 Smart 1-Click AI Presets** · Hỗ trợ **112 ngôn ngữ đích** (+ Auto-detect) |
+| **Nguồn Truyện & Chặn QC** | **16 nền tảng truyện & tiểu thuyết** · **6 nhóm bộ lọc AdGuard** (`6` DNR rulesets: `121` rule gộp + `39` Base / `36` VN / `22` Privacy / `15` Pop-under / `10` Annoyances · `126` domain `O(1)` Trie) + Element Picker & Whitelist |
+| **Hiệu Năng & Giao Diện** | **Zero-FOUC Theme Boot (`theme-boot.js` 0ms)** · **Options Local-First Lazy-Render (`< 30ms`)** · Web Worker `OffscreenCanvas` + `CanvasVirtualizer (±3)` + `DualLaneZeroDelayScheduler` · **Balanced Dark** (`#121821`/`#1B2332`) & **Soft Paper Light** (`#ECEFF4`/`#FAFBFC`) đạt WCAG AA/AAA (`≥ 7:1` chữ & nút chính) |
+| **Kiểm Thử & Bảo Mật** | **8 bộ kiểm thử tự động (90 test cases PASS 100%)** · Quét lộ Key 0 lỗ hổng · Local-First BYOK (0 server trung gian) |
 
 ---
 
@@ -114,12 +128,16 @@
   - **Bóng viền gai đen ruột trắng & khung hệ thống RPG:** Giữ nguyên viền gai, xóa sạch lòng trắng hoặc phủ gọn đúng tông nền hộp.
 - **4 chế độ hiển thị chuyển tức thì `0 API call`:** `Auto` · `Wipe` · `Cổ điển` · `Gọn` — kèm **Live Preview 8 mẫu bóng thoại** ngay trong trang Cài đặt.
 
-### 2.3. Tab "Nền Tảng AI" 4 Tầng Siêu Gọn • Kho 18 Hãng & 5 Đề Xuất 1 Chạm (`UniversalKeyPoolManager`)
-- **Bố cục 4 tầng bao quát 1 màn hình (chống tràn chữ tuyệt đối PC & Android 360px):**
-  1. **Tầng 1 (Sticky Strip 52px):** Chuyển 1 chạm **`⚡ Auto`** (hợp lực song song mọi Key & Failover 0ms) ↔ **`🎯 Thủ công`** (ghim Hãng/Model/Key + luồng `1–12`), Micro KPI (`🟢 Key • Hãng`, `⚡ Luồng`, `🖼 Ảnh`) và nút `+ Thêm Key`.
-  2. **Tầng 2 (Quick Inspector 1 dòng):** Tự nhận diện tiền tố (`AQ.`, `AIza`, `gsk_`, `sk-or-v1-`, `sk-ant-`, `xai-`, `pplx-`, `ghp_`, `fw_`, `sk-`…), dán nhiều dòng thêm hàng loạt, mở rộng nội tuyến Proxy & kết quả Check.
-  3. **Tầng 3 (5 Đề Xuất 1 Chạm + Lưới 18 Hãng AI thẻ 2 dòng + Drawer):** Chạm 1 lần để nạp cấu hình sẵn (`⭐ Free Siêu Tốc`, `🪙 Siêu Tiết Kiệm Token`, `⚔ Cổ Trang/Manhua`, `💎 Chất Lượng Cao`, `🏠 Local/Proxy`); chạm thẻ hãng bất kỳ để mở **Ngăn Chi Tiết (Side Drawer PC / Bottom Sheet Android)** chọn Model có nhãn `⭐ Đề xuất`, tải live model từ API và quản lý từng Key.
-  4. **Tầng 4 (4 Accordion mặc định đóng gọn):** Nén ảnh & Gộp lát 1–4 • Tham số AI (Temperature, Rolling Context, `maxOutputTokens`, Safety) • Văn phong, Prompt & Từ điển mẫu • Bảng thống kê từng hãng & xuất `.CSV`.
+### 2.3. Tab "Nền Tảng AI" Siêu Gọn • Khung Dán Đa Key Có Đề Xuất Sẵn • Check Tất Cả Key 1 Chạm
+- **Khung Dán Đa API Key Auto-Populate (`keyBatchChecker.js`):**
+  - Chọn `✨ Tự nhận diện tự động theo tiền tố Key` hoặc 1 trong **18 hãng AI** (`4` Free, `8` Mix, `6` Paid) → tự động điền sẵn **`Model AI đề xuất`** (kèm 2–3 chip chọn nhanh, nút `↻ Tải model` từ API) và **`Base URL đề xuất`** (kèm 3 mẫu 1 chạm `Ollama Local` / `LM Studio` / `OneAPI Proxy` khi chọn Custom/Local), cùng 2 link `🔑 Lấy Key ↗` & `📊 Hạn mức ↗`.
+  - Ô dán nhiều dòng `<textarea rows="3..6">` tự lọc trùng & đếm trực tiếp số Key; khung **Kết quả kiểm tra nhanh** mặc định ẩn hoàn toàn cho đến khi bạn bấm `🔍 Kiểm tra nhanh`.
+- **Danh Sách Toàn Bộ Key Đã Lưu Trực Tiếp + `⚡ Check tất cả Key` (`concurrency = 3`):**
+  - Hiển thị trực tiếp toàn bộ Key đã dán ngay dưới Khung Thêm Key với huy hiệu màu riêng từng hãng AI, nhãn `FREE/MIX/PAID`, chip lọc nhanh (`Tất cả`, `🟢 Hoạt động`, `🔴 Lỗi/Hết hạn`, từng hãng), nút `👁 Hiện/Ẩn mã Key`, copy `📋`, sửa nhanh `✎` và xóa `🗑` có xác nhận.
+  - Bấm **`⚡ Check tất cả Key`** kiểm tra song song tối đa 3 luồng kèm thanh tiến độ mượt, nút **`⏹ Dừng`**, thanh tổng kết (`✅ X sống • Y cooldown • Z lỗi`) và nút 1 chạm **`⏸ Tắt hết Key lỗi`** / **`🗑 Xóa Key chết`**.
+- **Chuyển Chế Độ `⚡ Auto` ↔ `🎯 Thủ công` + 5 Đề Xuất 1 Chạm + Nút `📂 Hiện/Ẩn tất cả mục`:**
+  - Chọn nhanh 1 chạm: `⭐ Free Siêu Tốc`, `🪙 Siêu Tiết Kiệm Token`, `⚔ Cổ Trang/Manhua`, `💎 Chất Lượng Cao`, `🏠 Local/Proxy` (bảo toàn 100% API Key); chạm thẻ hãng mở **Modal Chi Tiết căn giữa màn hình (PC) / Bottom Sheet (Android)**.
+  - Nút **`📂 Hiện tất cả mục` / `📁 Ẩn tất cả mục`** đồng bộ lưu trạng thái bền vững + nút đổi nhanh **`🌙 Tối dịu` / `☀️ Sáng êm`** (Zero-FOUC `0ms`, đồng bộ 2 chiều PC ↔ Android).
 - **Chẩn đoán lỗi chuẩn 9 mã (`errorDiagnostics.js`):** Phân biệt rõ `QUOTA_DAILY_EXHAUSTED` (hết lượt ngày — dừng báo ngay, không treo chờ vô ích), `TOKEN_LIMIT_EXCEEDED`, `RATE_LIMIT_RPM`, `AUTH_KEY_INVALID`, `BAD_REQUEST_400` (tự động thử lại bằng Minimal Safe Payload), `SAFETY_BLOCKED`, `REQUEST_SEND_FAILED`.
 - **Phát hiện Shared-Project Keys:** Cảnh báo sớm khi nhiều Gemini Key cùng tạo trong 1 Google Cloud Project bị dùng chung hạn mức.
 - **Thống kê & Kiểm tra hạn mức trực tiếp:** Đếm ảnh đã dịch, token đầu vào/ra, chi phí ước tính theo từng hãng AI + kiểm tra trực tiếp số dư trên OpenRouter, DeepSeek, Proxy OneAPI/NewAPI.
@@ -151,7 +169,7 @@
 - **Thanh Toolbar Android 1 hàng cố định tách lớp tuyệt đối với `WebView` tăng tốc phần cứng (`LAYER_TYPE_HARDWARE`):** Không bao giờ che ô tìm kiếm Google; hỗ trợ Toàn màn hình (`⛶`), Khóa xoay, Lọc đêm, **cuộn 75% trang bằng phím âm lượng**, **thanh kéo tiến độ nhảy nhanh ảnh `#N`**, và **Lưu chap đọc Offline**.
 - **Hệ thống tự động báo cập nhật phiên bản (`GitHubUpdateManager.kt`):**
   - Tự kiểm tra phiên bản mới từ GitHub Releases khi khởi động (giãn nhịp 6 giờ/lần) và kiểm tra thủ công bất cứ lúc nào trong **Hồ sơ → 11. Giới thiệu**.
-  - Hiển thị số phiên bản đang cài (`v2.3.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên **Trang chủ**.
+  - Hiển thị số phiên bản đang cài (`v2.4.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên **Trang chủ**.
   - Hộp thoại Material 3 hiển thị rõ `vHiệnTại → vMớiNhất`, dung lượng file `.apk`, nội dung Changelog, nút **Bỏ qua bản này** và nút **Tải & Cài đặt ngay** qua `DownloadManager` + `FileProvider`.
 
 ---
@@ -358,19 +376,20 @@ silent-prism/
 node scripts/sync-version.mjs
 node scripts/sync-to-android.mjs
 
-# 2. Chạy đầy đủ 7 bộ kiểm thử tự động (83+ test cases)
+# 2. Chạy đầy đủ 8 bộ kiểm thử tự động (90 test cases PASS 100%)
 npm --prefix wipe-AI-free-extension test
 node tests/android-shim.test.mjs
 node tests/master-upgrade.test.mjs
 node tests/v3-universal-upgrade.test.mjs
 node tests/fumetto-performance-4tab.test.mjs
 node tests/ai-hub-compact-rename.test.mjs
+node tests/ui-keyhub-themes.test.mjs
 node tests/release-and-updater.test.mjs
 ```
 
 ### Quy trình phát hành phiên bản mới (tự động báo cập nhật tới toàn bộ máy Android)
 
-1. Cập nhật `version` (ví dụ `"2.2.0"`), tăng `versionCode` (`220`) và `highlights` trong [`version.json`](./version.json).
+1. Cập nhật `version` (ví dụ `"2.4.0"`), tăng `versionCode` (`240`) và `highlights` trong [`version.json`](./version.json).
 2. Cập nhật ghi chú trong [`CHANGELOG.md`](./CHANGELOG.md).
 3. Chạy `node scripts/sync-to-android.mjs` (hoặc nhấp đúp `push-and-build.bat` trên Windows) rồi `git push origin main`.
 4. GitHub Actions tự chạy toàn bộ kiểm thử, đóng gói `chrome-extension-latest.zip` + `android-app-latest.apk` và xuất bản GitHub Release tag `v<VERSION>` (`make_latest: true`). Toàn bộ ứng dụng Android đang cài bản cũ sẽ tự động nhận thông báo cập nhật ngay!

@@ -2,7 +2,7 @@
 
 ## 1. Kiến trúc Local-First & Không Lưu API Key Trên Máy Chủ Trung Gian
 
-**Wipe Gemini Free** (cả **Chrome Extension PC** và **Ứng dụng Android `.APK`**) được thiết kế theo mô hình **BYOK (Bring Your Own Key)** hoàn toàn cục bộ:
+**Wipe AI Free** (cả **Chrome Extension PC** tại `./wipe-AI-free-extension` và **Ứng dụng Android `.APK`** tại `./android-app`) được thiết kế theo mô hình **BYOK (Bring Your Own Key)** hoàn toàn cục bộ:
 
 - **Không có máy chủ trung gian (Zero Backend):** Toàn bộ yêu cầu dịch ảnh truyện đi trực tiếp từ Service Worker của Extension hoặc tầng Native Kotlin (`OkHttpClient`) của ứng dụng Android tới API của hãng AI mà người dùng đã chọn.
 - **Lưu trữ cục bộ:** API Key, cấu hình màu sắc, danh sách chặn quảng cáo, hồ sơ nhân vật và lịch sử đọc truyện chỉ lưu trong `chrome.storage.local` (trên PC) hoặc `SharedPreferences` cục bộ trong sandbox ứng dụng (trên Android).
@@ -21,7 +21,7 @@
 
 Mọi bản build CI trên GitHub Actions đều chạy kiểm thử tự động xác minh:
 - Không tồn tại chuỗi API Key thật (`AQ.`, `AIza`, `gsk_`, `sk-`, `xai-`, `pplx-`, `ghp_`, `github_pat_`) trong mã nguồn, bộ test và tài liệu.
-- Không sử dụng `eval()`, `new Function()`, inline `<script>` hay inline event handler trong Extension pages (tuân thủ CSP Manifest V3).
+- Không sử dụng `eval()`, `new Function()`, inline `<script>` hay inline event handler trong Extension pages (tuân thủ CSP Manifest V3 — kể cả file `theme-boot.js` cũng nạp ngoài).
 - File ký số Android (`*.keystore`, `*.jks`, `keystore.properties`, `local.properties`) bị chặn tuyệt đối trong `.gitignore`.
 
 ## 4. Báo cáo lỗ hổng bảo mật
