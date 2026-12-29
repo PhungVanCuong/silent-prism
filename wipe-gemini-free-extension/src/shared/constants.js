@@ -1,5 +1,5 @@
-export const APP_VERSION = "2.1.0";
-export const APP_VERSION_CODE = 210;
+export const APP_VERSION = "2.2.0";
+export const APP_VERSION_CODE = 220;
 export const GITHUB_REPO = "PhungVanCuong/silent-prism";
 
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -123,22 +123,22 @@ export const COMIC_FONTS = [
 ];
 
 export const SUPPORTED_PLATFORMS = [
-  { name: "MANGA Plus", url: "https://mangaplus.shueisha.co.jp/", type: "comic", tag: "Wipe · Audio" },
-  { name: "Shonen Jump+", url: "https://shonenjumpplus.com/", type: "comic", tag: "Wipe · Manga" },
-  { name: "MangaDex", url: "https://mangadex.org/", type: "comic", tag: "Wipe · WARP" },
-  { name: "WEBTOON", url: "https://www.webtoons.com/en/", type: "comic", tag: "Manhwa · Audio" },
-  { name: "Bato.to", url: "https://bato.to/", type: "comic", tag: "Wipe · Manhwa" },
-  { name: "ComicK", url: "https://comick.io/", type: "comic", tag: "Wipe · Audio" },
-  { name: "Rawkuma", url: "https://rawkuma.com/", type: "comic", tag: "Wipe · Manga Raw" },
-  { name: "Naver Webtoon", url: "https://comic.naver.com/", type: "comic", tag: "Manhwa · Hàn" },
-  { name: "KakaoPage", url: "https://page.kakao.com/", type: "comic", tag: "Manhwa · Audio" },
-  { name: "Asura Scans", url: "https://asuracomic.net/", type: "comic", tag: "Manhwa · Anh" },
-  { name: "LuaComic", url: "https://luacomic.org/", type: "comic", tag: "Manhwa · Audio" },
-  { name: "Pixiv Comic", url: "https://comic.pixiv.net/", type: "comic", tag: "Wipe · Manga" },
-  { name: "MangaPark", url: "https://mangapark.net/", type: "comic", tag: "Wipe · Audio" },
-  { name: "Bilibili Comics", url: "https://manga.bilibili.com/", type: "comic", tag: "Manhua · Trung" },
-  { name: "Kuaikan Manhua", url: "https://www.kuaikanmanhua.com/", type: "comic", tag: "Manhua · Trung" },
-  { name: "Mangakakalot", url: "https://chapmanganato.to/", type: "comic", tag: "Wipe · Audio" }
+  { name: "MANGA Plus", url: "https://mangaplus.shueisha.co.jp/", type: "comic", genre: "manga", featured: true, tag: "Wipe mượt · Audio" },
+  { name: "Shonen Jump+", url: "https://shonenjumpplus.com/", type: "comic", genre: "manga", featured: true, tag: "Wipe · Raw tốc độ cao" },
+  { name: "MangaDex", url: "https://mangadex.org/", type: "comic", genre: "manga", featured: true, tag: "Wipe · WARP" },
+  { name: "WEBTOON", url: "https://www.webtoons.com/en/", type: "comic", genre: "webtoon", featured: true, tag: "Gộp 4 ảnh · Audio" },
+  { name: "Bato.to", url: "https://bato.to/", type: "comic", genre: "manhwa", featured: true, tag: "Wipe mượt · Manhwa" },
+  { name: "ComicK", url: "https://comick.io/", type: "comic", genre: "manga", featured: true, tag: "Wipe · Audio" },
+  { name: "Rawkuma", url: "https://rawkuma.com/", type: "comic", genre: "raw", featured: false, tag: "Raw tốc độ cao" },
+  { name: "Naver Webtoon", url: "https://comic.naver.com/", type: "comic", genre: "manhwa", featured: true, tag: "Gộp 4 ảnh · Hàn" },
+  { name: "KakaoPage", url: "https://page.kakao.com/", type: "comic", genre: "manhwa", featured: false, tag: "Manhwa · Audio" },
+  { name: "Asura Scans", url: "https://asuracomic.net/", type: "comic", genre: "manhwa", featured: true, tag: "Gộp 4 ảnh · Anh" },
+  { name: "LuaComic", url: "https://luacomic.org/", type: "comic", genre: "manhwa", featured: false, tag: "Manhwa · Audio" },
+  { name: "Pixiv Comic", url: "https://comic.pixiv.net/", type: "comic", genre: "manga", featured: false, tag: "Wipe · Manga" },
+  { name: "Bilibili Comics", url: "https://manga.bilibili.com/", type: "comic", genre: "manhua", featured: false, tag: "Manhua · Trung" },
+  { name: "Kuaikan Manhua", url: "https://www.kuaikanmanhua.com/", type: "comic", genre: "manhua", featured: false, tag: "Gộp 4 ảnh · Trung" },
+  { name: "Syosetu (Novel)", url: "https://syosetu.com/", type: "novel", genre: "novel", featured: false, tag: "Tiểu thuyết · Có TTS" },
+  { name: "Qidian / 69Shuba", url: "https://www.qidian.com/", type: "novel", genre: "novel", featured: false, tag: "Tiểu thuyết · Hán-Việt" }
 ];
 
 // 100+ languages with Vietnamese labels and native/English names for fast search
@@ -280,12 +280,34 @@ export const DEFAULT_SETTINGS = {
   enableModelFallback: true, // Auto-switch to backup flash model on Key×Model Matrix when hitting limit
   enableCrossProviderFallback: true, // Auto-switch 0ms to next configured AI provider on daily quota exhaustion
   smartTokenSaver: true, // Omit original `"o"` field when in VI-only audio mode (~45% token savings)
-  poolMode: "parallel_all", // "parallel_all" (all enabled Vision keys run together) | "primary_with_fallback"
+  poolMode: "parallel_all", // "parallel_all" (Auto Pool) | "manual" (Manual Control) | "primary_with_fallback"
+  manualPinnedKeyId: "",
+  manualProviderId: "gemini",
+  manualModel: "",
+  manualFallbackOnError: true,
+  manualMaxConcurrency: 3,
+  manualPriorityOrder: [],
+  enableHybridTwoStep: true,
+  customSystemPrompt: "",
   universalKeys: [], // Unified multi-AI key pool records across all 18+ providers
   activeProvider: "gemini",
   hybridVisionHelperProvider: "gemini",
   providerConfigs: {}, // { [providerId]: { apiKeys: [], model: "", customModel: "", baseUrl: "", cachedModels: [] } }
   providerFallbackOrder: ["gemini", "groq", "openrouter", "github", "zhipu", "siliconflow", "mistral", "qwen", "together", "cohere", "openai", "anthropic", "grok", "fireworks", "ollama", "custom"],
+  // 11-Item Fumetto Profile Settings extensions
+  fontScale: 1.0, // 0.8x - 1.5x
+  uiLang: "vi",
+  showYellowIndicator: true,
+  autoSpaDetect: true,
+  autoRetryFailed: true,
+  centerTapHud: true,
+  volumeKeyScroll: false,
+  keepScreenOn: true,
+  nightDimLevel: 0, // 0..3
+  autoTranslateSites: [], // Empty by default (Strict Opt-In!)
+  privacyNoHistory: false,
+  showFpsHud: false,
+  customShortcuts: [], // User-pinned quick shortcuts on Home tab
   adblockEnabled: true,
   adblockCategories: {
     base: true,

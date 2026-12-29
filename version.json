@@ -1,15 +1,15 @@
 {
-  "version": "2.1.0",
-  "versionCode": 210,
+  "version": "2.2.0",
+  "versionCode": 220,
   "releaseDate": "2026-12-29",
   "repo": "PhungVanCuong/silent-prism",
   "author": "Phùng Văn Cường",
   "email": "cuongphung1810@gmail.com",
   "highlights": [
-    "Hợp nhất Universal Multi-AI Key Pool (chạy song song 18+ hãng AI & Key Proxy mua ngoài, tự nhận diện tiền tố, failover 0ms)",
-    "Khử đè chữ 100%, sửa triệt để lỗi \\N/\\n, SmartBubbleInteriorSnap khớp sát bóng thoại tròn & tỷ lệ cỡ chữ theo pixel gốc",
-    "Chặn quảng cáo 6 nhóm chuẩn AdGuard (xóa tham số utm_*/fbclid/gclid, Element Picker & Nhật ký lọc cho cả Extension + Android APK)",
-    "Audio Chị Google song ngữ 1.0x–3.0x đọc chuẩn viết tắt (EXP, Lv., HP, MP, CEO) & tự chuyển giọng tên riêng đa ngôn ngữ",
-    "Thanh Toolbar Android 1 hàng chuẩn Fumetto không che tìm kiếm + Hệ thống tự động báo & tải cập nhật phiên bản ngay trong APK"
+    "Khử triệt để giật lag 60–120fps: Web Worker OffscreenCanvas + CanvasVirtualizer (±3 màn hình thu hồi VRAM) + RenderFrameScheduler (100% passive scroll) + Dual-Lane Zero-Delay Scheduler (Làn 0 ưu tiên tức thì khung nhìn)",
+    "Tái cấu trúc 4 Tab chuẩn Fumetto tách bạch hoàn toàn cho cả Extension PC & Android APK: Trang chủ (Khám phá & Đọc tiếp) • Tủ sách (Lưu trữ gom bộ + Lịch sử theo ngày + Offline) • Nền tảng AI • Hồ sơ & Cài đặt (11 mục chuyên biệt — 0 trùng lặp AI)",
+    "Chế độ điều phối Đa API Key rõ ràng: Tự động hợp lực (Auto Pool) vs Thủ công (Manual Control: ghim Hãng/Model/Key + luồng song song 1–12)",
+    "Chặn quảng cáo O(1) Reversed-Domain Trie (< 0.05ms/URL) cho cả Extension PC & Android Native + công tắc 1 chạm & Trang không chặn",
+    "Pro Extras: Đồng bộ 1 tệp JSON PC ↔ Android, lưu chap đọc Offline, cuộn trang 75% bằng phím âm lượng Android, thanh kéo nhảy nhanh ảnh #N & bảng đo FPS/Latency HUD"
   ]
 }

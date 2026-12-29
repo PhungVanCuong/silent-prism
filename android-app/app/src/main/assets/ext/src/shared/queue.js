@@ -476,3 +476,98 @@ export class PriorityConcurrencyQueue {
     });
   }
 }
+
+/**
+ * Dual-Lane Zero-Delay Scheduler (`DualLaneZeroDelayScheduler`):
+ *  - Lane 0 (Urgent Viewport-First): Current visible image + 2 images below it jump straight
+ *    to the front of dispatch (0ms wait when user jumps straight down to image #40!).
+ *  - Lane 1 (Sequential Chapter Sweep): All remaining images (`#0..#39`, `#43..#N`) remain queued
+ *    in strict ascending `orderIndex` — NOTHING is ever cancelled or skipped! Once Lane 0 finishes,
+ *    workers immediately resume sweeping Lane 1 until 100% of the chapter is translated.
+ */
+export class DualLaneZeroDelayScheduler extends SequentialSlidingWindowQueue {
+  constructor(options = {}) {
+    super(options);
+    this._urgentWindow = Math.max(1, Number(options.urgentWindow) || 3); // anchor + 2 below
+    this._urgentAnchorIndex = null;
+  }
+
+  enqueue({ id, orderIndex = 0, lane = 1, run, metadata = {}, timeoutMs = null }) {
+    if (this._running.has(id)) {
+      return this._running.get(id).promise;
+    }
+    if (this._pending.has(id)) {
+      const existing = this._pending.get(id);
+      existing.orderIndex = Math.min(existing.orderIndex, orderIndex);
+      existing.lane = Math.min(existing.lane ?? 1, lane);
+      this.pumpQueue();
+      return existing.promise;
+    }
+
+    let resolveFn;
+    let rejectFn;
+    const promise = new Promise((resolve, reject) => {
+      resolveFn = resolve;
+      rejectFn = reject;
+    });
+
+    const isInsideUrgent =
+      lane === 0 ||
+      (this._urgentAnchorIndex !== null &&
+        orderIndex >= this._urgentAnchorIndex &&
+        orderIndex < this._urgentAnchorIndex + this._urgentWindow);
+
+    const task = {
+      id,
+      orderIndex: Number.isFinite(orderIndex) ? orderIndex : this._seq,
+      lane: isInsideUrgent ? 0 : 1,
+      seq: this._seq++,
+      run,
+      metadata,
+      timeoutMs: timeoutMs ?? this._jobTimeoutMs,
+      resolve: resolveFn,
+      reject: rejectFn,
+      promise
+    };
+
+    this._pending.set(id, task);
+    this._emit();
+    this.pumpQueue();
+    return promise;
+  }
+
+  /**
+   * Promotes the visible image (`anchorOrderIndex`) and `lookBelow` images immediately below it
+   * (default 2 -> e.g. #40, #41, #42) into Lane 0 without EVER dropping #0..#39!
+   */
+  prioritizeViewport(anchorOrderIndex, lookBelow = 2) {
+    if (!Number.isFinite(anchorOrderIndex) || anchorOrderIndex < 0) return [];
+    const span = Math.max(1, Number(lookBelow) + 1);
+    this._urgentAnchorIndex = anchorOrderIndex;
+    this._urgentWindow = span;
+
+    const promotedIds = [];
+    for (const task of this._pending.values()) {
+      const inUrgentBand =
+        task.orderIndex >= anchorOrderIndex && task.orderIndex < anchorOrderIndex + span;
+      if (inUrgentBand) {
+        task.lane = 0;
+        promotedIds.push(task.id);
+      } else if (task.orderIndex >= 0) {
+        // Demote previous viewport band back to Lane 1 (still preserved for full sweep!)
+        task.lane = 1;
+      }
+    }
+    this.pumpQueue();
+    return promotedIds;
+  }
+
+  _sortedPending() {
+    return [...this._pending.values()].sort((a, b) => {
+      const la = a.lane ?? 1;
+      const lb = b.lane ?? 1;
+      if (la !== lb) return la - lb;
+      return a.orderIndex - b.orderIndex || a.seq - b.seq;
+    });
+  }
+}

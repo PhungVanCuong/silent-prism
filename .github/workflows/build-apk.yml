@@ -81,6 +81,9 @@ jobs:
       - name: Run Universal v3 9-group test suite
         run: node tests/v3-universal-upgrade.test.mjs
 
+      - name: Run Fumetto 60-120fps Performance & 4-Tab Architecture test suite
+        run: node tests/fumetto-performance-4tab.test.mjs
+
       - name: Run Release, SemVer Auto-Updater & Markdown Integrity tests
         run: node tests/release-and-updater.test.mjs
 

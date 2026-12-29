@@ -4,6 +4,25 @@ Tất cả các thay đổi quan trọng của **Wipe Gemini Free** (Chrome Exte
 
 ---
 
+## [2.2.0] — 2026-12-29
+
+### Kiến trúc Hiệu Năng 60–120FPS & 4 Tab Chuẩn Fumetto (Extension PC + Android APK)
+- **Khử triệt để giật lag & delay khi vừa cuộn vừa dịch (`performanceEngine.js` & `imageProcessor.worker.js`):**
+  - Đẩy nén ảnh, cắt lát Webtoon & lấy mẫu màu 3 vùng sang **Web Worker (`OffscreenCanvas` + `ImageBitmap` 0-copy)**, có fallback chia lát `<= 4ms` qua `MessageChannel` / `requestIdleCallback`.
+  - **Ảo hóa Canvas (`CanvasVirtualizer`, `±3` chiều cao màn hình):** Thu hồi bộ nhớ GPU (`canvas.width = 0; canvas.height = 0`) cho ảnh xa viewport nhưng giữ nguyên JSON `items[]` nhẹ vài KB để vẽ lại tức thì `< 6ms` khi cuộn ngược lên.
+  - **Chống Layout Thrashing (`RenderFrameScheduler`):** 100% sự kiện `scroll`/`wheel`/`touchstart`/`touchmove` dùng `{ passive: true }`, gom pha `measure → mutate` trong 1 `rAF`, debounce `MutationObserver` (`250ms`, bỏ qua overlay tự sinh) & hoãn việc phụ `120ms` khi đang vuốt nhanh.
+  - **Hàng đợi 2 làn không độ trễ (`DualLaneZeroDelayScheduler`):** Nhảy cuộn xuống ảnh `#40` lập tức đẩy `#40–#42` lên Làn 0 ưu tiên ngay tức thì mà vẫn cuốn chiếu hoàn thành 100% `#0–#39` không bỏ sót.
+  - **Android Native 60–120fps:** `OkHttpClient` `Dispatcher(maxRequests=32, maxRequestsPerHost=12)` + HTTP/2 `ConnectionPool` + nén ảnh trực tiếp trên `Dispatchers.IO` bằng `BitmapFactory.Options` + `WebView` tăng tốc phần cứng (`LAYER_TYPE_HARDWARE`).
+- **Chặn quảng cáo `O(1)` Reversed-Domain Trie (`< 0.05ms/URL`):** Biên dịch danh sách domain vào Trie cho cả Extension (`FastDomainTrie`) lẫn Android (`ReversedDomainTrie`), bổ sung chặn crypto-miner & `intent://`, bật/tắt 1 chạm & quản lý `Trang không chặn`.
+- **Tái cấu trúc 4 Tab Chuẩn Fumetto tách bạch hoàn toàn (Extension PC + Android APK):**
+  1. **Trang chủ (Khám phá & Đề xuất):** Thanh Omnibox, Carousel *Đọc tiếp gần đây*, chip lọc thể loại (`Manga / Manhwa / Manhua / Webtoon / Tiểu thuyết / Raw`), 16 nguồn nổi bật & lối tắt tự ghim.
+  2. **Tủ sách (Lưu trữ & Lịch sử):** Tự gom bộ truyện, nhãn phân loại (`Đang đọc / Yêu thích / Đọc sau / Đọc xong`), lọc bản đọc Offline, lịch sử phân nhóm `Hôm nay / Hôm qua / 7 ngày qua / Cũ hơn`.
+  3. **Nền tảng AI (Toàn bộ cấu hình AI):** Bộ chọn rõ ràng **`⚡ Tự động (Auto Pool)`** vs **`🎯 Thủ công (Manual Control)`** (ghim cứng Hãng / Model / Key + luồng `1–12`), Universal Key Inspector, 18 hãng AI, văn phong, System Prompt, Từ điển & Hồ sơ NV.
+  4. **Hồ sơ & Cài đặt (11 mục chuẩn Fumetto — 0 trùng lặp AI):** `1. Bộ dịch`, `2. Kiểu chữ`, `3. Ngôn ngữ & Giọng đọc`, `4. Trang web luôn dịch`, `5. Chặn quảng cáo`, `6. Trang không chặn`, `7. Cách dùng`, `8. Dung lượng + Đồng bộ 1 tệp JSON PC ↔ Android`, `9. Quyền riêng tư`, `10. Thống kê tổng quát mọi thứ`, `11. Giới thiệu + GitHub Auto-Update + Bảng đo FPS/Latency`.
+- **Fumetto Pro Extras:** Lưu chap đọc Offline, cuộn mượt 75% trang bằng phím Tăng/Giảm âm lượng trên Android, thanh kéo tiến độ chương nhảy nhanh ảnh `#N` và bảng đo hiệu năng FPS/Latency.
+
+---
+
 ## [2.1.0] — 2026-12-29
 
 ### Mới & Nâng cấp nổi bật

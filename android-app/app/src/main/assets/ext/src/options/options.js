@@ -1,10 +1,14 @@
 import {
   APP_VERSION,
+  COMIC_STYLE_PRESETS,
   OVERLAY_MODES,
   COMIC_FONTS,
   TTS_AUDIO_MODES,
   TTS_READING_DIRECTIONS,
   DARK_BG_TEXT_COLORS,
+  LANGUAGES,
+  TARGET_LANGUAGES,
+  SUPPORTED_PLATFORMS,
   AI_STUDIO_API_KEYS_URL
 } from "../shared/constants.js";
 import { parseBulkApiKeys, maskApiKey } from "../shared/apiKeyPool.js";
@@ -16,12 +20,27 @@ import {
 } from "../shared/aiProvidersRegistry.js";
 import { normalizeUniversalKeyRecord } from "../shared/universalKeyPool.js";
 import { formatCompactNumber } from "../shared/aiUsageTracker.js";
-import { ADBLOCK_CATEGORY_META, DEFAULT_ADBLOCK_CATEGORIES } from "../shared/adblockRules.js";
+import { ADBLOCK_CATEGORY_META, DEFAULT_ADBLOCK_CATEGORIES, normalizeHost } from "../shared/adblockRules.js";
 import {
   COLOR_PRESETS,
   buildSolidZoneFromHex,
   resolveAdaptiveTextStyle
 } from "../shared/colorContrastEngine.js";
+import {
+  BOOKSHELF_TAGS,
+  groupBookmarksBySeries,
+  filterAndSortSeries,
+  groupHistoryByTimeBucket,
+  buildUnifiedBackupPayload,
+  parseUnifiedBackupPayload,
+  loadBookshelfState,
+  saveBookshelfState,
+  loadGlobalAnalytics,
+  saveGlobalAnalytics,
+  listOfflineSnapshots,
+  deleteOfflineSnapshot,
+  GlobalAnalyticsTracker
+} from "../shared/bookshelfAndAnalytics.js";
 import { clampTtsRate } from "../shared/tts-engine.js";
 import { sendMessageSafe } from "../shared/runtime-bridge.js";
 
@@ -29,7 +48,14 @@ let settings = null;
 let universalKeyStatus = [];
 let poolMetrics = null;
 let aiUsageState = null;
+let bookshelfState = { bookmarks: [], history: [] };
+let offlineSnapshots = [];
+let globalAnalytics = null;
 let providerFilter = "all";
+let homeGenreFilter = "all";
+let bsActiveTab = "saved";
+let bsTagFilter = "all";
+let bsSortBy = "recent";
 let lastProbeResult = null;
 const $ = (id) => document.getElementById(id);
 
@@ -758,10 +784,428 @@ async function saveSettings(partial) {
 }
 
 async function refreshCacheStats() {
-  const res = await sendMessageSafe({ type: "GET_CACHE_STATS" });
-  if (!res?.ok) return;
-  const st = res.stats;
-  $("cache-stats-text").textContent = `Đã lưu ${st.comicCount} ảnh truyện trong IndexedDB (~${formatBytes(st.totalBytes)}).`;
+  const res = await sendMessageSafe({ type: "GET_CACHE_STATS" }).catch(() => null);
+  const st = res?.stats || { comicCount: 0, totalBytes: 0 };
+  offlineSnapshots = await listOfflineSnapshots().catch(() => []);
+  const snapBytes = JSON.stringify(offlineSnapshots || []).length * 2;
+  const totalBytes = (st.totalBytes || 0) + snapBytes;
+  const comicPct = totalBytes > 0 ? Math.max(10, Math.round(((st.totalBytes || 0) / totalBytes) * 100)) : 65;
+  const offPct = totalBytes > 0 ? Math.max(5, Math.min(85, Math.round((snapBytes / totalBytes) * 100))) : 20;
+  const ttsPct = Math.max(5, 100 - comicPct - offPct);
+
+  if ($("storage-bar-comic")) $("storage-bar-comic").style.width = `${comicPct}%`;
+  if ($("storage-bar-offline")) $("storage-bar-offline").style.width = `${offPct}%`;
+  if ($("storage-bar-tts")) $("storage-bar-tts").style.width = `${ttsPct}%`;
+  if ($("cache-stats-text")) {
+    $("cache-stats-text").textContent =
+      `Cache ảnh truyện: ${st.comicCount} ảnh (~${formatBytes(st.totalBytes)}) · Offline Chap: ${offlineSnapshots.length} chap (~${formatBytes(snapBytes)}) · Tổng: ~${formatBytes(totalBytes)}.`;
+  }
+}
+
+// ============================================================================
+// TAB 1 (HOME DISCOVER), TAB 2 (BOOKSHELF), MANUAL MODE & 11 PROFILE ITEMS
+// ============================================================================
+function renderHomeDiscoverTab() {
+  // 1. Continue Reading Carousel
+  const carousel = $("home-continue-carousel");
+  if (carousel) {
+    carousel.textContent = "";
+    const recent = (bookshelfState.history || []).slice(0, 8);
+    if (recent.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "profile-meta";
+      empty.textContent = "Chưa có chương đọc gần đây — bấm chọn một nguồn truyện bên dưới hoặc dán link ở thanh Omnibox!";
+      carousel.appendChild(empty);
+    } else {
+      for (const item of recent) {
+        const card = document.createElement("div");
+        card.className = "continue-card";
+        const title = document.createElement("strong");
+        title.textContent = item.title || item.domain || item.url;
+        const meta = document.createElement("small");
+        meta.textContent = `${item.domain || ""}${item.translatedImages ? ` · Đã dịch ${item.translatedImages} ảnh` : ""}`;
+        const go = document.createElement("a");
+        go.className = "btn primary sm";
+        go.href = item.url;
+        go.target = "_blank";
+        go.rel = "noopener noreferrer";
+        go.textContent = "Đọc tiếp ▶";
+        card.append(title, meta, go);
+        carousel.appendChild(card);
+      }
+    }
+  }
+
+  // 2. Featured Platforms filtered by genre chip
+  const grid = $("home-featured-grid");
+  if (grid) {
+    const filtered = SUPPORTED_PLATFORMS.filter(
+      (p) => homeGenreFilter === "all" || p.genre === homeGenreFilter
+    );
+    if ($("home-platform-count")) $("home-platform-count").textContent = `${filtered.length} nền tảng`;
+    grid.textContent = "";
+    for (const p of filtered) {
+      const a = document.createElement("a");
+      a.className = "featured-card";
+      a.href = p.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      const head = document.createElement("div");
+      head.className = "featured-card-head";
+      const nm = document.createElement("strong");
+      nm.textContent = p.name;
+      const bd = document.createElement("span");
+      bd.className = "featured-badge";
+      bd.textContent = (p.genre || "comic").toUpperCase();
+      head.append(nm, bd);
+      const tg = document.createElement("span");
+      tg.className = "featured-tag";
+      tg.textContent = p.tag;
+      a.append(head, tg);
+      grid.appendChild(a);
+    }
+  }
+
+  // 3. Custom Pinned Shortcuts
+  const scWrap = $("home-shortcuts-list");
+  if (scWrap) {
+    scWrap.textContent = "";
+    const list = settings?.customShortcuts || [];
+    if (list.length === 0) {
+      const p = document.createElement("span");
+      p.className = "profile-meta";
+      p.textContent = "Chưa có lối tắt tự ghim. Thêm trang truyện yêu thích của bạn ở ô phía trên.";
+      scWrap.appendChild(p);
+    } else {
+      list.forEach((sc, idx) => {
+        const chip = document.createElement("span");
+        chip.className = "shortcut-chip";
+        const a = document.createElement("a");
+        a.href = sc.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = `📌 ${sc.name || sc.url}`;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.textContent = "×";
+        del.title = "Bỏ ghim";
+        del.addEventListener("click", async () => {
+          const next = (settings.customShortcuts || []).filter((_, i) => i !== idx);
+          await saveSettings({ customShortcuts: next });
+          renderHomeDiscoverTab();
+        });
+        chip.append(a, del);
+        scWrap.appendChild(chip);
+      });
+    }
+  }
+}
+
+function renderBookshelfTab() {
+  const query = $("bs-search-input")?.value || "";
+  const offlineSet = new Set((offlineSnapshots || []).map((s) => s.url));
+
+  // Sub-panel 1: Saved Series Grouping
+  const savedWrap = $("bs-saved-list");
+  if (savedWrap) {
+    const grouped = groupBookmarksBySeries(bookshelfState.bookmarks || [], offlineSet);
+    const list = filterAndSortSeries(grouped, {
+      query,
+      tag: bsTagFilter === "offline" ? "all" : bsTagFilter,
+      offlineOnly: bsTagFilter === "offline",
+      sortBy: bsSortBy
+    });
+    savedWrap.textContent = "";
+    if (list.length === 0) {
+      const p = document.createElement("p");
+      p.className = "desc";
+      p.textContent = "Chưa có bộ truyện phù hợp trong mục Lưu trữ.";
+      savedWrap.appendChild(p);
+    } else {
+      for (const s of list) {
+        const row = document.createElement("div");
+        row.className = "bs-row";
+        const main = document.createElement("div");
+        main.className = "bs-row-main";
+        const t = document.createElement("strong");
+        t.textContent = `${s.pinned ? "📌 " : ""}${s.seriesTitle}`;
+        const tagObj = BOOKSHELF_TAGS.find((x) => x.id === s.tag) || BOOKSHELF_TAGS[0];
+        const meta = document.createElement("span");
+        meta.className = "profile-meta";
+        meta.textContent = `${s.domain}${s.highestChapter !== null ? ` · Chap ${s.highestChapter}` : ""} · [${tagObj.label}]${s.hasOffline ? " · 💾 Offline" : ""}`;
+        main.append(t, meta);
+
+        const acts = document.createElement("div");
+        acts.className = "btn-row";
+        const openA = document.createElement("a");
+        openA.className = "btn primary sm";
+        openA.href = s.latestUrl;
+        openA.target = "_blank";
+        openA.rel = "noopener noreferrer";
+        openA.textContent = "Đọc tiếp ▶";
+
+        const pinBtn = document.createElement("button");
+        pinBtn.className = "btn ghost sm";
+        pinBtn.type = "button";
+        pinBtn.textContent = s.pinned ? "Bỏ ghim" : "📌 Ghim";
+        pinBtn.addEventListener("click", async () => {
+          for (const b of bookshelfState.bookmarks) {
+            if (b.url === s.latestUrl) b.pinned = !s.pinned;
+          }
+          await saveBookshelfState(bookshelfState);
+          renderBookshelfTab();
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn warn sm";
+        delBtn.type = "button";
+        delBtn.textContent = "Xóa";
+        delBtn.addEventListener("click", async () => {
+          const urls = new Set(s.chapters.map((c) => c.url));
+          bookshelfState.bookmarks = bookshelfState.bookmarks.filter((b) => !urls.has(b.url));
+          await saveBookshelfState(bookshelfState);
+          renderBookshelfTab();
+        });
+
+        acts.append(openA, pinBtn, delBtn);
+        row.append(main, acts);
+        savedWrap.appendChild(row);
+      }
+    }
+  }
+
+  // Sub-panel 2: Time-Bucketed History
+  const histWrap = $("bs-history-buckets");
+  if (histWrap) {
+    const q = query.trim().toLowerCase();
+    const filteredHist = (bookshelfState.history || []).filter(
+      (h) => !q || `${h.title || ""} ${h.domain || ""} ${h.url || ""}`.toLowerCase().includes(q)
+    );
+    if ($("bs-history-count")) $("bs-history-count").textContent = `${filteredHist.length} mục lịch sử`;
+    const buckets = groupHistoryByTimeBucket(filteredHist);
+    histWrap.textContent = "";
+    if (buckets.length === 0) {
+      const p = document.createElement("p");
+      p.className = "desc";
+      p.textContent = "Chưa có lịch sử đọc truyện nào.";
+      histWrap.appendChild(p);
+    } else {
+      for (const bucket of buckets) {
+        const hdr = document.createElement("div");
+        hdr.className = "bs-bucket-title";
+        hdr.textContent = `${bucket.label} (${bucket.items.length})`;
+        histWrap.appendChild(hdr);
+        for (const item of bucket.items) {
+          const row = document.createElement("div");
+          row.className = "bs-row";
+          const main = document.createElement("div");
+          main.className = "bs-row-main";
+          const t = document.createElement("strong");
+          t.textContent = item.title || item.domain || item.url;
+          const m = document.createElement("span");
+          m.className = "profile-meta";
+          const tsStr = item.timestamp ? new Date(item.timestamp).toLocaleString("vi-VN") : "";
+          m.textContent = `${item.domain || ""}${tsStr ? ` · ${tsStr}` : ""}${item.translatedImages ? ` · Đã dịch ${item.translatedImages} ảnh` : ""}`;
+          main.append(t, m);
+
+          const acts = document.createElement("div");
+          acts.className = "btn-row";
+          const openA = document.createElement("a");
+          openA.className = "btn ghost sm";
+          openA.href = item.url;
+          openA.target = "_blank";
+          openA.rel = "noopener noreferrer";
+          openA.textContent = "Mở ↗";
+          const del = document.createElement("button");
+          del.className = "btn warn sm";
+          del.type = "button";
+          del.textContent = "×";
+          del.addEventListener("click", async () => {
+            bookshelfState.history = bookshelfState.history.filter((x) => x.url !== item.url);
+            await saveBookshelfState(bookshelfState);
+            renderBookshelfTab();
+            renderHomeDiscoverTab();
+          });
+          acts.append(openA, del);
+          row.append(main, acts);
+          histWrap.appendChild(row);
+        }
+      }
+    }
+  }
+}
+
+function renderManualControlPanel() {
+  const panel = $("manual-control-panel");
+  if (!panel || !settings) return;
+  const isManual = ($("opt-pool-mode")?.value || settings.poolMode) === "manual";
+  panel.hidden = !isManual;
+
+  populateSelect(
+    $("opt-manual-provider"),
+    AI_PROVIDERS,
+    settings.manualProviderId || settings.activeProvider || "gemini",
+    (p) => `${p.name} (${p.pricingBadge})`,
+    (p) => p.id
+  );
+
+  const keySel = $("opt-manual-key");
+  if (keySel) {
+    keySel.textContent = "";
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "";
+    autoOpt.textContent = "Tự chọn Key khỏe nhất của hãng đã ghim";
+    keySel.appendChild(autoOpt);
+    for (const k of settings.universalKeys || []) {
+      const opt = document.createElement("option");
+      opt.value = k.id;
+      opt.textContent = `${k.label} (${k.providerName} · ${k.model})`;
+      if (k.id === settings.manualPinnedKeyId) opt.selected = true;
+      keySel.appendChild(opt);
+    }
+  }
+
+  if ($("opt-manual-model")) $("opt-manual-model").value = settings.manualModel || "";
+  if ($("opt-manual-fallback")) $("opt-manual-fallback").checked = settings.manualFallbackOnError !== false;
+  const mc = Math.max(1, Math.min(12, Number(settings.manualMaxConcurrency) || 3));
+  if ($("opt-manual-concurrency")) $("opt-manual-concurrency").value = String(mc);
+  if ($("val-manual-concurrency")) $("val-manual-concurrency").textContent = String(mc);
+}
+
+function renderProfileDynamicWidgets() {
+  // Compact AI Summary Jump Card inside Tab 4
+  const enabledKeys = (settings?.universalKeys || []).filter((k) => k && k.enabled !== false);
+  const provCount = new Set(enabledKeys.map((k) => k.providerId)).size;
+  const modeLabel =
+    settings?.poolMode === "manual"
+      ? `Thủ công (${getProviderById(settings.manualProviderId || settings.activeProvider).shortName})`
+      : "Tự động Auto Pool";
+  if ($("profile-ai-summary-title")) {
+    $("profile-ai-summary-title").textContent = `🤖 Nền tảng AI: ${enabledKeys.length} Key từ ${provCount} hãng · ${modeLabel}`;
+  }
+
+  // Item 4: Auto-Translate Sites chips
+  const autoWrap = $("auto-sites-chips");
+  if (autoWrap) {
+    autoWrap.textContent = "";
+    const sites = settings?.autoTranslateSites || [];
+    if (sites.length === 0) {
+      const sp = document.createElement("span");
+      sp.className = "profile-meta";
+      sp.textContent = "Danh sách đang trống (Strict Opt-In 100% — chỉ dịch khi bạn bấm bật).";
+      autoWrap.appendChild(sp);
+    } else {
+      sites.forEach((host, idx) => {
+        const chip = document.createElement("span");
+        chip.className = "shortcut-chip";
+        const lbl = document.createElement("span");
+        lbl.textContent = `⚡ ${host}`;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.textContent = "×";
+        del.addEventListener("click", async () => {
+          const next = (settings.autoTranslateSites || []).filter((_, i) => i !== idx);
+          await saveSettings({ autoTranslateSites: next });
+          renderProfileDynamicWidgets();
+        });
+        chip.append(lbl, del);
+        autoWrap.appendChild(chip);
+      });
+    }
+  }
+
+  // Item 6: Allowlist chips
+  const wlWrap = $("allowlist-chips");
+  if (wlWrap) {
+    wlWrap.textContent = "";
+    const wl = settings?.adblockWhitelist || [];
+    if (wl.length === 0) {
+      const sp = document.createElement("span");
+      sp.className = "profile-meta";
+      sp.textContent = "Chưa có trang nào trong danh sách bỏ qua chặn quảng cáo.";
+      wlWrap.appendChild(sp);
+    } else {
+      wl.forEach((host, idx) => {
+        const chip = document.createElement("span");
+        chip.className = "shortcut-chip";
+        const lbl = document.createElement("span");
+        lbl.textContent = `✅ ${host}`;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.textContent = "×";
+        del.addEventListener("click", async () => {
+          const next = (settings.adblockWhitelist || []).filter((_, i) => i !== idx);
+          await saveSettings({ adblockWhitelist: next });
+          if ($("opt-adblock-whitelist")) $("opt-adblock-whitelist").value = next.join("\n");
+          renderProfileDynamicWidgets();
+        });
+        chip.append(lbl, del);
+        wlWrap.appendChild(chip);
+      });
+    }
+  }
+
+  // Item 10: All-in-One Analytics Dashboard
+  const kpiGrid = $("analytics-kpi-grid");
+  const shareBox = $("analytics-ai-shares");
+  if (kpiGrid) {
+    const tracker = new GlobalAnalyticsTracker(globalAnalytics || null);
+    const sum = tracker.getSummary();
+    // Merge live AI usage totals when larger so analytics always reflect real activity
+    let aiTotalImages = 0;
+    let aiTotalTokens = 0;
+    const byProv = { ...(sum.byProviderImages || {}) };
+    if (aiUsageState?.providers) {
+      for (const [pid, pRec] of Object.entries(aiUsageState.providers)) {
+        const imgs = Number(pRec?.allTime?.imagesTranslated || 0);
+        const toks = Number(pRec?.allTime?.totalTokens || 0);
+        aiTotalImages += imgs;
+        aiTotalTokens += toks;
+        if (imgs > (byProv[pid] || 0)) byProv[pid] = imgs;
+      }
+    }
+    const effImages = Math.max(sum.imagesTranslated, aiTotalImages);
+    const effTokens = Math.max(sum.tokensUsed, aiTotalTokens);
+    const effBlocked = Math.max(sum.totalBlocked, Number(settings?.adblockBlockedTotal || 0));
+    const estMb = Number(((effBlocked * 85) / 1024).toFixed(2));
+
+    const kpis = [
+      { v: `${sum.chaptersTranslated}`, l: "Tổng chương đã dịch" },
+      { v: `${formatCompactNumber(effImages)} ảnh`, l: `Ảnh dịch (Hôm nay: ${sum.todayImages})` },
+      { v: `${formatCompactNumber(sum.bubblesTranslated)} ô`, l: "Bóng thoại đã dịch" },
+      { v: sum.avgSecPerImage > 0 ? `${sum.avgSecPerImage}s/ảnh` : "Siêu tốc", l: "Tốc độ dịch trung bình" },
+      { v: `${formatCompactNumber(effBlocked)}`, l: `QC & Tracker chặn (~${estMb} MB)` },
+      { v: `${formatCompactNumber(effTokens)} tok`, l: `Tiết kiệm ~${sum.tokenSavedPercent}% nhờ Cache/Batch` }
+    ];
+    kpiGrid.textContent = "";
+    for (const k of kpis) {
+      const card = document.createElement("div");
+      card.className = "kpi-card";
+      const st = document.createElement("strong");
+      st.textContent = k.v;
+      const sp = document.createElement("span");
+      sp.textContent = k.l;
+      card.append(st, sp);
+      kpiGrid.appendChild(card);
+    }
+    if (shareBox) {
+      const totalP = Object.values(byProv).reduce((a, b) => a + b, 0);
+      if (totalP === 0) {
+        shareBox.textContent = "Tỷ trọng đóng góp các nền tảng AI: Chưa có dữ liệu dịch trong phiên.";
+      } else {
+        const parts = Object.entries(byProv)
+          .filter(([, c]) => c > 0)
+          .sort((a, b) => b[1] - a[1])
+          .map(([pid, c]) => `${getProviderById(pid).shortName} ${Math.round((c / totalP) * 100)}%`);
+        shareBox.textContent = `🤖 Tỷ trọng đóng góp các nền tảng AI: ${parts.join(" • ")}`;
+      }
+    }
+  }
+
+  // Item 11: About version title
+  if ($("about-version-title")) {
+    $("about-version-title").textContent = `Wipe Gemini Free v${APP_VERSION}`;
+  }
 }
 
 function collectFormPartial() {
@@ -772,46 +1216,72 @@ function collectFormPartial() {
     })
     .filter((g) => g.source && g.target);
 
-  const perKeyConc = Math.max(1, Math.min(3, Number($("opt-per-key-concurrency").value) || 2));
+  const perKeyConc = Math.max(1, Math.min(3, Number($("opt-per-key-concurrency")?.value) || 2));
   const adblockCategories = {};
   for (const cat of ADBLOCK_CATEGORY_META) {
     const el = $(`adblock-cat-${cat.id}`);
     adblockCategories[cat.id] = el ? el.checked : true;
   }
+  if ($("opt-privacy-strip-params")) {
+    adblockCategories.privacy = $("opt-privacy-strip-params").checked;
+  }
 
   return {
     universalKeys: settings.universalKeys || [],
-    poolMode: $("opt-pool-mode").value || "parallel_all",
-    enableModelFallback: $("opt-model-fallback").checked,
-    enableCrossProviderFallback: $("opt-cross-provider-fallback").checked,
+    poolMode: $("opt-pool-mode")?.value || "parallel_all",
+    manualProviderId: $("opt-manual-provider")?.value || settings.activeProvider || "gemini",
+    manualPinnedKeyId: $("opt-manual-key")?.value || "",
+    manualModel: $("opt-manual-model")?.value?.trim() || "",
+    manualFallbackOnError: $("opt-manual-fallback")?.checked !== false,
+    manualMaxConcurrency: Math.max(1, Math.min(12, Number($("opt-manual-concurrency")?.value) || 3)),
+    enableHybridTwoStep: $("opt-hybrid-twostep")?.checked !== false,
+    comicStyle: $("opt-comic-style")?.value || "auto",
+    customSystemPrompt: $("opt-custom-system-prompt")?.value?.trim() || "",
+    enableModelFallback: $("opt-model-fallback")?.checked !== false,
+    enableCrossProviderFallback: $("opt-cross-provider-fallback")?.checked !== false,
     perKeyConcurrency: perKeyConc,
-    overlayMode: $("opt-overlay-mode").value,
-    comicFont: $("opt-comic-font").value,
-    colorPreset: $("opt-color-preset").value || "standard",
-    preserveAccentColor: $("opt-preserve-accent").checked,
-    darkBgTextColor: $("opt-dark-bg-color").value || "#FFE600",
-    maxImageWidth: Number($("opt-max-width").value) || 860,
-    jpegQuality: Number($("opt-quality").value) || 0.72,
-    minImageSize: Number($("opt-min-size").value) || 180,
-    ttsAudioMode: $("opt-tts-mode").value || "vi",
-    ttsReadingDirection: $("opt-tts-direction").value || "auto",
-    ttsRate: clampTtsRate($("opt-tts-rate").value),
-    smartTokenSaver: $("opt-smart-token-saver").checked,
-    ttsAutoFollowCamera: $("opt-tts-camera").checked,
-    ttsCodeSwitch: $("opt-tts-codeswitch").checked,
-    enableTurboManhwaBatch: $("opt-turbo-manhwa").checked,
-    mangaUppercase: $("opt-manga-uppercase").checked,
-    includeSfx: $("opt-include-sfx").checked,
-    adblockEnabled: $("opt-adblock-enabled").checked,
+    overlayMode: $("opt-overlay-mode")?.value || "auto",
+    comicFont: $("opt-comic-font")?.value || "wipe-baloo2",
+    fontScale: Number($("opt-font-scale")?.value) || 1.0,
+    colorPreset: $("opt-color-preset")?.value || "standard",
+    preserveAccentColor: $("opt-preserve-accent")?.checked !== false,
+    darkBgTextColor: $("opt-dark-bg-color")?.value || "#FFE600",
+    sourceLang: $("opt-source-lang")?.value || "auto",
+    targetLang: $("opt-target-lang")?.value || "vi",
+    uiLang: $("opt-ui-lang")?.value || "vi",
+    maxImageWidth: Number($("opt-max-width")?.value) || 860,
+    jpegQuality: Number($("opt-quality")?.value) || 0.72,
+    minImageSize: Number($("opt-min-size")?.value) || 180,
+    nightDimLevel: Number($("opt-night-dim")?.value) || 0,
+    showYellowIndicator: $("opt-yellow-indicator")?.checked !== false,
+    autoSpaDetect: $("opt-auto-spa")?.checked !== false,
+    autoRetryFailed: $("opt-auto-retry-failed")?.checked !== false,
+    centerTapHud: $("opt-center-tap-hud")?.checked !== false,
+    volumeKeyScroll: Boolean($("opt-volume-key-scroll")?.checked),
+    keepScreenOn: $("opt-keep-screen-on")?.checked !== false,
+    privacyNoHistory: Boolean($("opt-privacy-no-history")?.checked),
+    showFpsHud: Boolean($("opt-show-fps-hud")?.checked),
+    ttsAudioMode: $("opt-tts-mode")?.value || "vi",
+    ttsReadingDirection: $("opt-tts-direction")?.value || "auto",
+    ttsRate: clampTtsRate($("opt-tts-rate")?.value),
+    smartTokenSaver: $("opt-smart-token-saver")?.checked !== false,
+    ttsAutoFollowCamera: $("opt-tts-camera")?.checked !== false,
+    ttsCodeSwitch: $("opt-tts-codeswitch")?.checked !== false,
+    enableTurboManhwaBatch: $("opt-turbo-manhwa")?.checked !== false,
+    mangaUppercase: $("opt-manga-uppercase")?.checked !== false,
+    includeSfx: $("opt-include-sfx")?.checked !== false,
+    adblockEnabled: $("opt-adblock-enabled")?.checked !== false,
     adblockCategories,
-    adblockWhitelist: String($("opt-adblock-whitelist").value || "")
+    adblockWhitelist: String($("opt-adblock-whitelist")?.value || "")
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean),
-    adblockCustomRules: String($("opt-adblock-custom").value || "")
+    adblockCustomRules: String($("opt-adblock-custom")?.value || "")
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean),
+    autoTranslateSites: settings.autoTranslateSites || [],
+    customShortcuts: settings.customShortcuts || [],
     glossary
   };
 }
@@ -820,17 +1290,31 @@ function populateForm() {
   applyTheme(settings.theme);
   renderInspectorProviderSelect();
 
-  $("opt-pool-mode").value = settings.poolMode || "parallel_all";
-  $("opt-per-key-concurrency").value = String(Math.max(1, Math.min(3, Number(settings.perKeyConcurrency) || 2)));
-  $("opt-model-fallback").checked = settings.enableModelFallback !== false;
-  $("opt-cross-provider-fallback").checked = settings.enableCrossProviderFallback !== false;
+  if ($("opt-pool-mode")) $("opt-pool-mode").value = settings.poolMode || "parallel_all";
+  if ($("opt-per-key-concurrency")) {
+    $("opt-per-key-concurrency").value = String(Math.max(1, Math.min(3, Number(settings.perKeyConcurrency) || 2)));
+  }
+  if ($("opt-model-fallback")) $("opt-model-fallback").checked = settings.enableModelFallback !== false;
+  if ($("opt-cross-provider-fallback")) $("opt-cross-provider-fallback").checked = settings.enableCrossProviderFallback !== false;
+  if ($("opt-hybrid-twostep")) $("opt-hybrid-twostep").checked = settings.enableHybridTwoStep !== false;
+
+  populateSelect($("opt-comic-style"), COMIC_STYLE_PRESETS, settings.comicStyle || "auto", (c) => c.label, (c) => c.id);
+  if ($("opt-custom-system-prompt")) $("opt-custom-system-prompt").value = settings.customSystemPrompt || "";
 
   populateSelect($("opt-overlay-mode"), OVERLAY_MODES, settings.overlayMode, (m) => m.label, (m) => m.id);
   populateSelect($("opt-comic-font"), COMIC_FONTS, settings.comicFont, (f) => f.label, (f) => f.id);
+  const fScale = Number(settings.fontScale) || 1.0;
+  if ($("opt-font-scale")) $("opt-font-scale").value = String(fScale);
+  if ($("val-font-scale")) $("val-font-scale").textContent = `${fScale}x`;
+
   populateSelect($("opt-color-preset"), COLOR_PRESETS, settings.colorPreset || "standard", (p) => p.label, (p) => p.id);
-  $("opt-preserve-accent").checked = settings.preserveAccentColor !== false;
+  if ($("opt-preserve-accent")) $("opt-preserve-accent").checked = settings.preserveAccentColor !== false;
   populateSelect($("opt-dark-bg-color"), DARK_BG_TEXT_COLORS, settings.darkBgTextColor || "#FFE600", (c) => c.label, (c) => c.hex);
   renderColorPreviewSandbox();
+
+  populateSelect($("opt-source-lang"), LANGUAGES, settings.sourceLang || "auto", (l) => l.name, (l) => l.code);
+  populateSelect($("opt-target-lang"), TARGET_LANGUAGES, settings.targetLang || "vi", (l) => l.name, (l) => l.code);
+  if ($("opt-ui-lang")) $("opt-ui-lang").value = settings.uiLang || "vi";
 
   populateSelect($("opt-tts-mode"), TTS_AUDIO_MODES, settings.ttsAudioMode || "vi", (m) => m.label, (m) => m.id);
   populateSelect(
@@ -840,55 +1324,178 @@ function populateForm() {
     (d) => `${d.label}${d.id === "ltr" ? " (Manhwa/Webtoon)" : d.id === "rtl" ? " (Manga Nhật)" : " (Tự động)"}`,
     (d) => d.id
   );
-  $("opt-max-width").value = settings.maxImageWidth ?? 860;
-  $("val-max-width").textContent = String(settings.maxImageWidth ?? 860);
-  $("opt-quality").value = settings.jpegQuality ?? 0.72;
-  $("val-quality").textContent = String(settings.jpegQuality ?? 0.72);
-  $("opt-min-size").value = settings.minImageSize ?? 180;
+  if ($("opt-max-width")) $("opt-max-width").value = settings.maxImageWidth ?? 860;
+  if ($("val-max-width")) $("val-max-width").textContent = String(settings.maxImageWidth ?? 860);
+  if ($("opt-quality")) $("opt-quality").value = settings.jpegQuality ?? 0.72;
+  if ($("val-quality")) $("val-quality").textContent = String(settings.jpegQuality ?? 0.72);
+  if ($("opt-min-size")) $("opt-min-size").value = settings.minImageSize ?? 180;
+  if ($("opt-night-dim")) $("opt-night-dim").value = String(settings.nightDimLevel ?? 0);
+  if ($("opt-yellow-indicator")) $("opt-yellow-indicator").checked = settings.showYellowIndicator !== false;
+  if ($("opt-auto-spa")) $("opt-auto-spa").checked = settings.autoSpaDetect !== false;
+  if ($("opt-auto-retry-failed")) $("opt-auto-retry-failed").checked = settings.autoRetryFailed !== false;
+  if ($("opt-center-tap-hud")) $("opt-center-tap-hud").checked = settings.centerTapHud !== false;
+  if ($("opt-volume-key-scroll")) $("opt-volume-key-scroll").checked = Boolean(settings.volumeKeyScroll);
+  if ($("opt-keep-screen-on")) $("opt-keep-screen-on").checked = settings.keepScreenOn !== false;
+  if ($("opt-privacy-strip-params")) $("opt-privacy-strip-params").checked = settings.adblockCategories?.privacy !== false;
+  if ($("opt-privacy-no-history")) $("opt-privacy-no-history").checked = Boolean(settings.privacyNoHistory);
+  if ($("opt-show-fps-hud")) $("opt-show-fps-hud").checked = Boolean(settings.showFpsHud);
+
   const ttsRate = clampTtsRate(settings.ttsRate ?? 1.25);
-  $("opt-tts-rate").value = String(ttsRate);
-  $("val-tts-rate").textContent = `${ttsRate}x`;
-  $("opt-smart-token-saver").checked = settings.smartTokenSaver !== false;
-  $("opt-tts-camera").checked = settings.ttsAutoFollowCamera !== false;
-  $("opt-tts-codeswitch").checked = settings.ttsCodeSwitch !== false;
-  $("opt-turbo-manhwa").checked = settings.enableTurboManhwaBatch !== false;
-  $("opt-manga-uppercase").checked = settings.mangaUppercase !== false;
-  $("opt-include-sfx").checked = settings.includeSfx !== false;
+  if ($("opt-tts-rate")) $("opt-tts-rate").value = String(ttsRate);
+  if ($("val-tts-rate")) $("val-tts-rate").textContent = `${ttsRate}x`;
+  if ($("opt-smart-token-saver")) $("opt-smart-token-saver").checked = settings.smartTokenSaver !== false;
+  if ($("opt-tts-camera")) $("opt-tts-camera").checked = settings.ttsAutoFollowCamera !== false;
+  if ($("opt-tts-codeswitch")) $("opt-tts-codeswitch").checked = settings.ttsCodeSwitch !== false;
+  if ($("opt-turbo-manhwa")) $("opt-turbo-manhwa").checked = settings.enableTurboManhwaBatch !== false;
+  if ($("opt-manga-uppercase")) $("opt-manga-uppercase").checked = settings.mangaUppercase !== false;
+  if ($("opt-include-sfx")) $("opt-include-sfx").checked = settings.includeSfx !== false;
 
-  $("opt-adblock-enabled").checked = settings.adblockEnabled !== false;
+  if ($("opt-adblock-enabled")) $("opt-adblock-enabled").checked = settings.adblockEnabled !== false;
   renderAdblockCategories();
-  $("opt-adblock-whitelist").value = (settings.adblockWhitelist || []).join("\n");
-  $("opt-adblock-custom").value = (settings.adblockCustomRules || []).join("\n");
+  if ($("opt-adblock-whitelist")) $("opt-adblock-whitelist").value = (settings.adblockWhitelist || []).join("\n");
+  if ($("opt-adblock-custom")) $("opt-adblock-custom").value = (settings.adblockCustomRules || []).join("\n");
 
+  renderManualControlPanel();
   renderUniversalPoolList();
   renderProvidersHub();
   renderGlossary();
   renderProfiles();
+  renderHomeDiscoverTab();
+  renderBookshelfTab();
+  renderProfileDynamicWidgets();
 }
 
 async function init() {
   const res = await sendMessageSafe({ type: "GET_SETTINGS" });
   settings = res.settings;
   const brandSub = document.querySelector(".brand span");
-  if (brandSub && APP_VERSION) brandSub.textContent = `v${APP_VERSION} • FREE 0 XU · 18+ AI Pool`;
+  if (brandSub && APP_VERSION) brandSub.textContent = `v${APP_VERSION} • FREE 0 XU · 18 AI Pool`;
   universalKeyStatus = res.universalKeyStatus || [];
   poolMetrics = res.poolMetrics || null;
-  const usageRes = await sendMessageSafe({ type: "GET_AI_USAGE" }).catch(() => null);
+  const [usageRes, bsLoaded, analyticsLoaded, snapsLoaded] = await Promise.all([
+    sendMessageSafe({ type: "GET_AI_USAGE" }).catch(() => null),
+    loadBookshelfState().catch(() => ({ bookmarks: [], history: [] })),
+    loadGlobalAnalytics().catch(() => null),
+    listOfflineSnapshots().catch(() => [])
+  ]);
   aiUsageState = usageRes?.usage || null;
+  bookshelfState = bsLoaded;
+  globalAnalytics = analyticsLoaded;
+  offlineSnapshots = snapsLoaded;
+
   populateForm();
   await refreshCacheStats();
   await refreshAdblockLog();
 
-  const activateSectionById = (secId) => {
+  const normalizeSectionHash = (rawId) => {
+    if (rawId === "sec-comic" || rawId === "sec-data") return "sec-profile";
+    if (rawId === "sec-context") return "sec-keys";
+    return rawId;
+  };
+  const activateSectionById = (rawId) => {
+    const secId = normalizeSectionHash(rawId);
     if (!secId || !$(secId)) return;
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.sec === secId));
     document.querySelectorAll(".section").forEach((s) => s.classList.toggle("active", s.id === secId));
+    if (secId === "sec-profile") renderProfileDynamicWidgets();
+    if (secId === "sec-bookshelf") renderBookshelfTab();
+    if (secId === "sec-home") renderHomeDiscoverTab();
   };
   if (location.hash && location.hash.startsWith("#sec-")) activateSectionById(location.hash.slice(1));
   window.addEventListener("hashchange", () => {
     if (location.hash && location.hash.startsWith("#sec-")) activateSectionById(location.hash.slice(1));
   });
 
+  // Tab 1 Home Discover listeners
+  const openOmnibox = () => {
+    const q = $("home-omnibox-input")?.value?.trim();
+    if (!q) return;
+    const url = /^https?:\/\//i.test(q)
+      ? q
+      : q.includes(".") && !q.includes(" ")
+        ? `https://${q}`
+        : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+  $("btn-home-go")?.addEventListener("click", openOmnibox);
+  $("home-omnibox-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") openOmnibox();
+  });
+  $("btn-home-open-bookshelf")?.addEventListener("click", () => activateSectionById("sec-bookshelf"));
+  document.querySelectorAll("#home-genre-chips .filter-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      homeGenreFilter = btn.dataset.genre || "all";
+      document.querySelectorAll("#home-genre-chips .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderHomeDiscoverTab();
+    });
+  });
+  $("btn-add-shortcut")?.addEventListener("click", async () => {
+    const name = $("shortcut-name-input")?.value?.trim();
+    let url = $("shortcut-url-input")?.value?.trim();
+    if (!url) return showToast("Hãy nhập đường dẫn trang truyện");
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    const next = [...(settings.customShortcuts || []), { name: name || normalizeHost(url), url }];
+    await saveSettings({ customShortcuts: next });
+    $("shortcut-name-input").value = "";
+    $("shortcut-url-input").value = "";
+    renderHomeDiscoverTab();
+    showToast("Đã ghim lối tắt vào Trang chủ ✓");
+  });
+
+  // Tab 2 Bookshelf listeners
+  document.querySelectorAll("[data-bs-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      bsActiveTab = btn.dataset.bsTab || "saved";
+      document.querySelectorAll("[data-bs-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      if ($("bs-panel-saved")) $("bs-panel-saved").hidden = bsActiveTab !== "saved";
+      if ($("bs-panel-history")) $("bs-panel-history").hidden = bsActiveTab !== "history";
+      renderBookshelfTab();
+    });
+  });
+  $("bs-search-input")?.addEventListener("input", renderBookshelfTab);
+  $("bs-sort-select")?.addEventListener("change", () => {
+    bsSortBy = $("bs-sort-select").value || "recent";
+    renderBookshelfTab();
+  });
+  document.querySelectorAll("#bs-tag-filters .filter-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      bsTagFilter = btn.dataset.tag || "all";
+      document.querySelectorAll("#bs-tag-filters .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderBookshelfTab();
+    });
+  });
+  $("btn-bs-add-bookmark")?.addEventListener("click", async () => {
+    const title = $("bs-add-title")?.value?.trim();
+    let url = $("bs-add-url")?.value?.trim();
+    const tag = $("bs-add-tag")?.value || "reading";
+    if (!url) return showToast("Hãy nhập đường dẫn truyện cần lưu");
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    const domain = normalizeHost(url);
+    bookshelfState.bookmarks.unshift({
+      url,
+      title: title || domain,
+      domain,
+      tag,
+      pinned: false,
+      timestamp: Date.now()
+    });
+    await saveBookshelfState(bookshelfState);
+    $("bs-add-title").value = "";
+    $("bs-add-url").value = "";
+    renderBookshelfTab();
+    showToast("Đã lưu vào Tủ sách ✓");
+  });
+  $("btn-bs-clear-history")?.addEventListener("click", async () => {
+    bookshelfState.history = [];
+    await saveBookshelfState(bookshelfState);
+    renderBookshelfTab();
+    renderHomeDiscoverTab();
+    showToast("Đã xóa toàn bộ lịch sử đọc");
+  });
+
+  // Tab 3 AI Hub Auto/Manual listeners
   $("uni-key-input")?.addEventListener("input", updateLiveAutoDetectHint);
   $("uni-base-url")?.addEventListener("input", updateLiveAutoDetectHint);
   $("uni-provider-select")?.addEventListener("change", updateLiveAutoDetectHint);
@@ -899,11 +1506,73 @@ async function init() {
 
   $("opt-pool-mode")?.addEventListener("change", async () => {
     settings.poolMode = $("opt-pool-mode").value;
+    renderManualControlPanel();
     await persistUniversalKeys();
-    showToast("Đã cập nhật chế độ điều phối Pool ✓");
+    renderProfileDynamicWidgets();
+    showToast(settings.poolMode === "manual" ? "Đã chuyển sang chế độ Thủ công (Manual) 🎯" : "Đã chuyển sang chế độ Tự động (Auto Pool) ⚡");
+  });
+  $("opt-manual-concurrency")?.addEventListener("input", (e) => {
+    if ($("val-manual-concurrency")) $("val-manual-concurrency").textContent = e.target.value;
   });
   $("opt-per-key-concurrency")?.addEventListener("input", updateConcurrencySummary);
   $("opt-per-key-concurrency")?.addEventListener("change", persistUniversalKeys);
+
+  // Tab 4 Profile 11-item interactive helpers
+  $("btn-jump-ai-hub")?.addEventListener("click", () => activateSectionById("sec-keys"));
+  $("opt-font-scale")?.addEventListener("input", (e) => {
+    if ($("val-font-scale")) $("val-font-scale").textContent = `${e.target.value}x`;
+  });
+  $("btn-add-auto-site")?.addEventListener("click", async () => {
+    const host = normalizeHost($("auto-site-input")?.value || "");
+    if (!host) return showToast("Nhập tên miền hợp lệ (VD: mangadex.org)");
+    const next = Array.from(new Set([...(settings.autoTranslateSites || []), host]));
+    await saveSettings({ autoTranslateSites: next });
+    $("auto-site-input").value = "";
+    renderProfileDynamicWidgets();
+    showToast(`Đã thêm ${host} vào Trang web luôn dịch ✓`);
+  });
+  $("btn-add-allowlist")?.addEventListener("click", async () => {
+    const host = normalizeHost($("allowlist-quick-input")?.value || "");
+    if (!host) return showToast("Nhập tên miền hợp lệ");
+    const next = Array.from(new Set([...(settings.adblockWhitelist || []), host]));
+    await saveSettings({ adblockWhitelist: next });
+    if ($("opt-adblock-whitelist")) $("opt-adblock-whitelist").value = next.join("\n");
+    $("allowlist-quick-input").value = "";
+    renderProfileDynamicWidgets();
+    showToast(`Đã thêm ${host} vào Trang không chặn ✓`);
+  });
+  $("btn-clear-offline-snaps")?.addEventListener("click", async () => {
+    for (const snap of offlineSnapshots) {
+      await deleteOfflineSnapshot(snap.url).catch(() => {});
+    }
+    await refreshCacheStats();
+    renderBookshelfTab();
+    showToast("Đã dọn sạch Cache Offline Chap");
+  });
+  $("btn-privacy-clear-history")?.addEventListener("click", async () => {
+    bookshelfState.history = [];
+    await saveBookshelfState(bookshelfState);
+    renderBookshelfTab();
+    renderHomeDiscoverTab();
+    showToast("Đã xóa toàn bộ lịch sử duyệt ✓");
+  });
+  $("btn-privacy-clear-cookies")?.addEventListener("click", async () => {
+    await sendMessageSafe({ type: "CLEAR_CACHE" }).catch(() => {});
+    await refreshCacheStats();
+    showToast("Đã dọn phiên tạm & bộ nhớ đệm ✓");
+  });
+  $("btn-refresh-analytics")?.addEventListener("click", async () => {
+    globalAnalytics = await loadGlobalAnalytics().catch(() => globalAnalytics);
+    renderProfileDynamicWidgets();
+    showToast("Đã cập nhật thống kê tổng quát");
+  });
+  $("btn-reset-analytics")?.addEventListener("click", async () => {
+    const empty = new GlobalAnalyticsTracker().reset();
+    globalAnalytics = empty;
+    await saveGlobalAnalytics(empty).catch(() => {});
+    renderProfileDynamicWidgets();
+    showToast("Đã đặt lại thống kê tổng quát về 0 ✓");
+  });
 
   $("btn-refresh-pool")?.addEventListener("click", async () => {
     await refreshPoolStatus();
@@ -1008,35 +1677,40 @@ async function init() {
   });
 
   $("btn-export-json").addEventListener("click", () => {
-    const includeKeys = $("chk-export-keys").checked;
-    const payload = structuredClone(settings);
-    if (!includeKeys) {
-      delete payload.apiKeys;
-      delete payload.universalKeys;
-      if (payload.providerConfigs) {
-        for (const cfg of Object.values(payload.providerConfigs)) {
-          if (cfg && typeof cfg === "object") cfg.apiKeys = [];
-        }
-      }
-    }
+    const includeKeys = Boolean($("chk-export-keys")?.checked);
+    const payload = buildUnifiedBackupPayload({
+      settings,
+      bookshelf: bookshelfState,
+      analytics: globalAnalytics,
+      includeApiKeys: includeKeys,
+      appVersion: APP_VERSION
+    });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `wipe-gemini-config-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `wipe-gemini-sync-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(includeKeys ? "Đã xuất Sync JSON (kèm API Key) ✓" : "Đã xuất Sync JSON an toàn (ẩn API Key) ✓");
   });
 
   $("import-file").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text());
-      if (!parsed || typeof parsed !== "object") throw new Error("JSON không hợp lệ");
-      await saveSettings(parsed);
+      const imported = parseUnifiedBackupPayload(await file.text(), settings);
+      await saveSettings(imported.settings);
+      if (imported.bookshelf) {
+        bookshelfState = imported.bookshelf;
+        await saveBookshelfState(bookshelfState);
+      }
+      if (imported.analytics) {
+        globalAnalytics = imported.analytics;
+        await saveGlobalAnalytics(globalAnalytics);
+      }
       populateForm();
-      showToast("Đã nhập cấu hình thành công ✓");
+      showToast("Đã nhập đồng bộ cấu hình PC ↔ Android thành công ✓");
     } catch (err) {
       showToast(`Lỗi nhập JSON: ${err.message}`);
     }

@@ -322,6 +322,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
     tts.setCodeSwitch(s.ttsCodeSwitch !== false);
     comicEngine.setCameraAutoFollow(s.ttsAutoFollowCamera !== false);
     comicEngine.setReadingDirection(s.ttsReadingDirection || "auto");
+    comicEngine.setFpsHudVisible(Boolean(s.showFpsHud));
     if (latestPoolMetrics) comicEngine.setPoolMetrics(latestPoolMetrics);
     dock.update({
       overlayMode: s.overlayMode,
@@ -370,6 +371,21 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
           case "COMIC_CLEAR_OVERLAYS":
             await toggleComicMode(false);
             return { ok: true };
+
+          case "COMIC_JUMP_TO_PAGE": {
+            const ok = comicEngine.jumpToPageIndex(msg.index ?? 0);
+            return { ok };
+          }
+
+          case "COMIC_EXPORT_SNAPSHOT": {
+            const snapshot = comicEngine.exportChapterSnapshot();
+            return { ok: snapshot.pageCount > 0, snapshot };
+          }
+
+          case "COMIC_RESTORE_SNAPSHOT": {
+            const restored = comicEngine.restoreChapterSnapshot(msg.snapshot);
+            return { ok: restored > 0, restored };
+          }
 
           case "TTS_TOGGLE":
             if (!comicEnabled) return { ok: false, error: "Hãy bật Dịch Ảnh Truyện trước" };

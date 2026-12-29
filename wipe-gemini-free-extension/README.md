@@ -18,7 +18,7 @@ Chrome Extension **Manifest V3** hoàn toàn miễn phí (**100% Free · BYOK ·
 
 ---
 
-## 2. Tính năng cốt lõi (Phiên bản `v2.1.0`)
+## 2. Tính năng cốt lõi (Phiên bản `v2.2.0`)
 
 1. **Zero-Footprint tuyệt đối trên web thường (Strict Opt-In):**
    - Đã loại bỏ hoàn toàn chế độ dịch văn bản bôi đen/web thường. Không chèn DOM, Shadow DOM hay sự kiện chuột lên bất kỳ trang web nào khi bạn chưa bấm **Dịch Ảnh Truyện**.

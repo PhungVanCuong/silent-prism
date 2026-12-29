@@ -166,20 +166,55 @@ export class UniversalKeyPoolManager {
     this._sleep = options.sleep || ((ms, signal) => sleepWithSignal(ms, signal));
     this._perKeyConcurrency = Math.max(1, Math.min(3, Number(options.perKeyConcurrency) || 2));
     this._minDispatchGapMs = Math.max(0, Number(options.minDispatchGapMs ?? 120));
-    this._poolMode = options.poolMode === "primary_with_fallback" ? "primary_with_fallback" : "parallel_all";
+    this._poolMode = this._normalizePoolMode(options.poolMode);
     this._primaryProviderId = String(options.primaryProviderId || "gemini").toLowerCase();
+    // Explicit Manual Control configuration
+    this._manualPinnedKeyId = String(options.manualPinnedKeyId || "").trim();
+    this._manualProviderId = String(options.manualProviderId || options.primaryProviderId || "").toLowerCase();
+    this._manualModel = String(options.manualModel || "").trim();
+    this._manualFallbackOnError = options.manualFallbackOnError !== false;
+    this._manualPriorityOrder = Array.isArray(options.manualPriorityOrder) ? options.manualPriorityOrder.slice() : [];
+    this._manualMaxConcurrency = Math.max(1, Math.min(12, Number(options.manualMaxConcurrency) || 3));
     this._onPoolRecovered = typeof options.onPoolRecovered === "function" ? options.onPoolRecovered : null;
     this._entries = [];
     this._timers = new Map();
     this.setRecords(records);
   }
 
+  _normalizePoolMode(mode) {
+    if (mode === "manual") return "manual";
+    if (mode === "primary_with_fallback") return "primary_with_fallback";
+    return "parallel_all"; // "auto" and "parallel_all" both map to unified Auto Pool
+  }
+
   get poolMode() {
     return this._poolMode;
   }
 
+  get isManualMode() {
+    return this._poolMode === "manual";
+  }
+
   setPoolMode(mode) {
-    this._poolMode = mode === "primary_with_fallback" ? "primary_with_fallback" : "parallel_all";
+    this._poolMode = this._normalizePoolMode(mode);
+  }
+
+  setManualConfig({
+    pinnedKeyId = undefined,
+    providerId = undefined,
+    model = undefined,
+    fallbackOnError = undefined,
+    priorityOrder = undefined,
+    maxConcurrency = undefined
+  } = {}) {
+    if (pinnedKeyId !== undefined) this._manualPinnedKeyId = String(pinnedKeyId || "").trim();
+    if (providerId !== undefined) this._manualProviderId = String(providerId || "").toLowerCase();
+    if (model !== undefined) this._manualModel = String(model || "").trim();
+    if (fallbackOnError !== undefined) this._manualFallbackOnError = Boolean(fallbackOnError);
+    if (Array.isArray(priorityOrder)) this._manualPriorityOrder = priorityOrder.slice();
+    if (maxConcurrency !== undefined) {
+      this._manualMaxConcurrency = Math.max(1, Math.min(12, Number(maxConcurrency) || 3));
+    }
   }
 
   setPrimaryProvider(providerId) {
@@ -244,6 +279,9 @@ export class UniversalKeyPoolManager {
 
   getTotalConcurrency() {
     this._refreshStates();
+    if (this._poolMode === "manual") {
+      return Math.max(1, Math.min(12, this._manualMaxConcurrency));
+    }
     const eligible = this._entries.filter((e) => {
       if (!e.enabled) return false;
       if (e.status !== "healthy") return false;
@@ -255,9 +293,11 @@ export class UniversalKeyPoolManager {
   }
 
   /**
-   * Least-Loaded Cross-Provider Round-Robin Selector:
-   *  - `parallel_all`: distributes across ALL healthy enabled keys across ALL AI providers simultaneously!
+   * Least-Loaded Cross-Provider Round-Robin Selector (`Auto` vs `Manual`):
+   *  - `parallel_all` ("auto"): distributes across ALL healthy enabled keys across ALL AI providers simultaneously!
    *  - `primary_with_fallback`: prefers `preferredProviderId` first, fails over 0ms to any other healthy provider!
+   *  - `manual`: locks strictly to user's pinned Key / Provider / Model (and custom priority order).
+   *    If `manualFallbackOnError === false`, NEVER falls back to another key or provider!
    */
   acquireKey({ excludeIds = null, requireVision = false, preferredProviderId = null } = {}) {
     this._refreshStates();
@@ -280,6 +320,44 @@ export class UniversalKeyPoolManager {
     });
 
     if (pool.length === 0) return null;
+
+    if (this._poolMode === "manual") {
+      // 1. Exact pinned key match first
+      const matchesPin = (e) => {
+        if (this._manualPinnedKeyId) return e.id === this._manualPinnedKeyId;
+        if (this._manualProviderId) return e.providerId === this._manualProviderId;
+        return true;
+      };
+
+      const pinnedMatches = pool.filter(matchesPin);
+      let chosen = null;
+      if (pinnedMatches.length > 0) {
+        pinnedMatches.sort((a, b) => a.activeRequests - b.activeRequests || a.lastUsedAt - b.lastUsedAt);
+        chosen = pinnedMatches[0];
+      } else if (!this._manualFallbackOnError) {
+        // Strict manual lock: NEVER fail over to another provider/key when disabled!
+        return null;
+      } else {
+        // Manual fallback enabled: follow explicit user-defined priority order!
+        const orderIndex = (e) => {
+          const idx = this._manualPriorityOrder.indexOf(e.id);
+          return idx === -1 ? 9999 : idx;
+        };
+        pool.sort((a, b) => orderIndex(a) - orderIndex(b) || a.activeRequests - b.activeRequests || a.lastUsedAt - b.lastUsedAt);
+        chosen = pool[0];
+      }
+
+      if (!chosen) return null;
+      const nowTs = this._now();
+      chosen.activeRequests += 1;
+      chosen.lastUsedAt = nowTs;
+      chosen.rpmWindow.push(nowTs);
+      // Apply manual model override if pinned to that provider
+      if (this._manualModel && (!this._manualProviderId || chosen.providerId === this._manualProviderId)) {
+        chosen.model = this._manualModel;
+      }
+      return chosen;
+    }
 
     // Prefer entries under perKeyConcurrency cap
     const underCap = pool.filter((e) => e.activeRequests < this._perKeyConcurrency);
@@ -469,6 +547,10 @@ export class UniversalKeyPoolManager {
             this.markCooldown(entry, retryMs, diag.userMessage || err.message);
             continue; // 0ms instant hot-swap to next key/provider!
           }
+          // Strict manual lock without fallback: surface error immediately instead of hopping keys
+          if (this._poolMode === "manual" && !this._manualFallbackOnError) {
+            throw err;
+          }
           // Non-fatal provider-specific error (e.g. model 404/400 on one provider) -> fail over to another provider if available!
           const otherHealthy = this._entries.some(
             (e) => e.enabled && e.status === "healthy" && !triedIds.has(e.id) && (!requireVision || e.supportsVision)
@@ -481,6 +563,10 @@ export class UniversalKeyPoolManager {
         } finally {
           this.releaseKey(entry);
         }
+      }
+
+      if (this._poolMode === "manual" && !this._manualFallbackOnError && lastErr) {
+        throw lastErr;
       }
 
       // Check if 100% of enabled keys across ALL providers are permanently exhausted or invalid

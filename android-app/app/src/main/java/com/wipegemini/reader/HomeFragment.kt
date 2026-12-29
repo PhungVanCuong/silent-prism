@@ -29,6 +29,7 @@ class HomeFragment : Fragment() {
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
     private lateinit var adapter: PlatformAdapter
+    private var activeGenre: String = "all"
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -61,22 +62,14 @@ class HomeFragment : Fragment() {
         binding.etFilterPlatforms.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val q = s?.toString()?.trim()?.lowercase().orEmpty()
-                val filtered = if (q.isEmpty()) {
-                    PlatformsData.ALL_PLATFORMS
-                } else {
-                    PlatformsData.ALL_PLATFORMS.filter { p ->
-                        p.name.lowercase().contains(q) ||
-                            p.category.lowercase().contains(q) ||
-                            p.tags.any { it.lowercase().contains(q) }
-                    }
-                }
-                adapter.submitList(filtered)
-                binding.tvPlatformCount.text = "${filtered.size} web"
+                applyPlatformFilters()
             }
 
             override fun afterTextChanged(s: Editable?) {}
         })
+
+        renderGenreChips()
+        binding.btnAddShortcutHome.setOnClickListener { showAddShortcutDialog() }
 
         val openAiHub = View.OnClickListener {
             (activity as? MainActivity)?.switchToAiHub()
@@ -104,6 +97,203 @@ class HomeFragment : Fragment() {
         super.onResume()
         refreshKeyBanner()
         refreshUpdateBanner(GitHubUpdateManager.lastResult)
+        renderContinueReadingCarousel()
+        renderCustomShortcuts()
+    }
+
+    private fun applyPlatformFilters() {
+        val q = binding.etFilterPlatforms.text?.toString()?.trim()?.lowercase().orEmpty()
+        val filtered = PlatformsData.ALL_PLATFORMS.filter { p ->
+            val genreOk = when (activeGenre) {
+                "all" -> true
+                "manga" -> p.category.contains("Manga", true)
+                "manhwa" -> p.category.contains("Manhwa", true)
+                "manhua" -> p.category.contains("Manhua", true) || p.tags.any { it.contains("Trung", true) }
+                "webtoon" -> p.category.contains("Webtoon", true) || p.tags.any { it.contains("Gộp 4", true) }
+                "novel" -> p.category.contains("Novel", true)
+                "raw" -> p.category.contains("Raw", true) || p.tags.any { it.contains("Nhật", true) || it.contains("Hàn", true) }
+                else -> true
+            }
+            val queryOk = q.isEmpty() ||
+                p.name.lowercase().contains(q) ||
+                p.category.lowercase().contains(q) ||
+                p.tags.any { it.lowercase().contains(q) }
+            genreOk && queryOk
+        }
+        adapter.submitList(filtered)
+        binding.tvPlatformCount.text = "${filtered.size} web"
+    }
+
+    private fun renderGenreChips() {
+        val container = binding.llGenreChips
+        container.removeAllViews()
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val genres = listOf(
+            "all" to "Tất cả",
+            "manga" to "Manga",
+            "manhwa" to "Manhwa",
+            "manhua" to "Manhua",
+            "webtoon" to "Webtoon",
+            "novel" to "Tiểu thuyết",
+            "raw" to "Raw gốc"
+        )
+        for ((id, label) in genres) {
+            val selected = activeGenre == id
+            val chip = TextView(ctx).apply {
+                text = label
+                textSize = 12f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(
+                    ContextCompat.getColor(
+                        ctx,
+                        if (selected) R.color.text_dark else R.color.text_primary
+                    )
+                )
+                background = GradientDrawable().apply {
+                    cornerRadius = 999f * density
+                    setColor(
+                        ContextCompat.getColor(
+                            ctx,
+                            if (selected) R.color.accent_emerald else R.color.card_elevated
+                        )
+                    )
+                }
+                val padH = (13 * density).toInt()
+                val padV = (7 * density).toInt()
+                setPadding(padH, padV, padH, padV)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.marginEnd = (8 * density).toInt()
+                layoutParams = lp
+                setOnClickListener {
+                    activeGenre = id
+                    renderGenreChips()
+                    applyPlatformFilters()
+                }
+            }
+            container.addView(chip)
+        }
+    }
+
+    private fun renderContinueReadingCarousel() {
+        val b = _binding ?: return
+        val store = (requireActivity().application as WipeApp).dataStore
+        val recent = store.getHistory().take(6)
+        if (recent.isEmpty()) {
+            b.sectionContinueReading.visibility = View.GONE
+            return
+        }
+        b.sectionContinueReading.visibility = View.VISIBLE
+        b.llContinueCards.removeAllViews()
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        for (entry in recent) {
+            val card = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_card_glass)
+                val pad = (12 * density).toInt()
+                setPadding(pad, pad, pad, pad)
+                val lp = LinearLayout.LayoutParams((196 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+                lp.marginEnd = (10 * density).toInt()
+                layoutParams = lp
+                setOnClickListener { (activity as? MainActivity)?.openReader(entry.url) }
+            }
+            val titleTv = TextView(ctx).apply {
+                text = entry.title
+                textSize = 13f
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            }
+            val subTv = TextView(ctx).apply {
+                text = "${entry.domain} · Đọc tiếp ▶"
+                textSize = 11f
+                setPadding(0, (4 * density).toInt(), 0, 0)
+                setTextColor(ContextCompat.getColor(ctx, R.color.accent_emerald))
+            }
+            card.addView(titleTv)
+            card.addView(subTv)
+            b.llContinueCards.addView(card)
+        }
+    }
+
+    private fun renderCustomShortcuts() {
+        val b = _binding ?: return
+        val store = (requireActivity().application as WipeApp).dataStore
+        val shortcuts = store.getCustomShortcuts()
+        b.llCustomShortcuts.removeAllViews()
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        if (shortcuts.isEmpty()) {
+            val hint = TextView(ctx).apply {
+                text = "Bấm '+ Ghim trang' để lưu lối tắt web truyện hay đọc."
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+            }
+            b.llCustomShortcuts.addView(hint)
+            return
+        }
+        for (sc in shortcuts) {
+            val chip = TextView(ctx).apply {
+                text = "📌 ${sc.name}"
+                textSize = 12f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                setBackgroundResource(R.drawable.bg_chip_tag)
+                val padH = (12 * density).toInt()
+                val padV = (7 * density).toInt()
+                setPadding(padH, padV, padH, padV)
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.marginEnd = (8 * density).toInt()
+                layoutParams = lp
+                setOnClickListener { (activity as? MainActivity)?.openReader(sc.url) }
+                setOnLongClickListener {
+                    MaterialAlertDialogBuilder(ctx)
+                        .setTitle("Bỏ ghim '${sc.name}'?")
+                        .setPositiveButton("Xóa") { _, _ ->
+                            store.removeCustomShortcut(sc.url)
+                            renderCustomShortcuts()
+                        }
+                        .setNegativeButton("Hủy", null)
+                        .show()
+                    true
+                }
+            }
+            b.llCustomShortcuts.addView(chip)
+        }
+    }
+
+    private fun showAddShortcutDialog() {
+        val ctx = requireContext()
+        val layout = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (18 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val etName = android.widget.EditText(ctx).apply { hint = "Tên trang (VD: NetTruyen)" }
+        val etUrl = android.widget.EditText(ctx).apply { hint = "https://..." }
+        layout.addView(etName)
+        layout.addView(etUrl)
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("📌 Ghim trang hay đọc")
+            .setView(layout)
+            .setPositiveButton("Ghim") { _, _ ->
+                val url = etUrl.text?.toString()?.trim().orEmpty()
+                if (url.isNotEmpty()) {
+                    val store = (requireActivity().application as WipeApp).dataStore
+                    store.addCustomShortcut(etName.text?.toString().orEmpty(), url)
+                    renderCustomShortcuts()
+                }
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
     }
 
     fun refreshUpdateBanner(info: AppUpdateInfo?) {

@@ -29,7 +29,7 @@ import java.nio.charset.StandardCharsets
 
 open class SettingsFragment : Fragment() {
 
-    protected open val initialOptionsHash: String = "#sec-comic"
+    protected open val initialOptionsHash: String = "#sec-profile"
     protected open val showThemeHeader: Boolean = true
 
     private var _binding: FragmentSettingsBinding? = null
@@ -279,6 +279,21 @@ open class SettingsFragment : Fragment() {
 
         @JavascriptInterface
         fun getAppVersion(): String = BuildConfig.VERSION_NAME
+
+        @JavascriptInterface
+        fun openAiHubTab() {
+            activity?.runOnUiThread {
+                (activity as? MainActivity)?.switchToAiHub()
+            }
+        }
+
+        @JavascriptInterface
+        fun getBookshelfJson(): String = store.getBookshelfJson()
+
+        @JavascriptInterface
+        fun importBookshelfJson(rawJson: String) {
+            store.importBookshelfJson(rawJson)
+        }
 
         @JavascriptInterface
         fun getCachedUpdateStatus(): String {

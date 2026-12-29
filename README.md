@@ -86,8 +86,12 @@
 
 ## 2. Hệ Sinh Thái Tính Năng Cốt Lõi
 
-### 2.1. Động Cơ Dịch Truyện Tranh Siêu Tốc & Khử Đè Chữ 100%
-- **Dịch tuần tự nghiêm ngặt từ trên xuống dưới (`Index 0 → N-1`):** Tự động sắp xếp toàn bộ trang truyện theo tọa độ dọc, kích nạp ngay ảnh Lazy-Load (`loading="eager"`, `data-src`, `data-original`, `data-lazy-src`…) để dịch trọn chương mà **không cần bạn phải cuộn chuột xuống trước**.
+### 2.1. Động Cơ Dịch Truyện Tranh 60–120FPS (Zero-Lag) & Khử Đè Chữ 100%
+- **Kiến trúc Zero-Lag 60–120FPS (`performanceEngine.js` + `imageProcessor.worker.js`):**
+  - Đẩy nén ảnh JPEG, cắt lát Webtoon & lấy mẫu màu 3 vùng sang **Web Worker (`OffscreenCanvas` + `ImageBitmap` 0-copy)** kèm fallback chia lát `<= 4ms`.
+  - **Ảo hóa Canvas (`CanvasVirtualizer`, phạm vi `±3` màn hình):** Thu hồi VRAM (`canvas.width = 0; canvas.height = 0`) cho ảnh cuộn xa khi cày chap dài 100–200 ảnh, giữ JSON `items[]` nhẹ vài KB để vẽ lại tức thì `< 6ms` khi cuộn ngược lên (`0 API call`).
+  - **100% `{ passive: true }` + `RenderFrameScheduler`:** Tách pha `measure → mutate`, debounce `MutationObserver` (`250ms`) & `ResizeObserver` (`150ms`), hoãn việc phụ `120ms` khi đang cuộn nhanh.
+- **Hàng đợi 2 làn không độ trễ (`DualLaneZeroDelayScheduler`):** Nhảy cuộn xuống bất kỳ vị trí nào (ví dụ ảnh `#40`) lập tức đẩy `#40–#42` lên **Làn 0 khẩn cấp**, đồng thời **Làn 1** tiếp tục cuốn chiếu trọn chương `0 → N-1` (tự kích nạp ảnh Lazy-Load) mà **không bỏ sót dù 1 ảnh**.
 - **Hiển thị tức thì từng bóng thoại (`< 50ms` SSE Streaming):** Luồng NDJSON đọc xong câu nào là xóa chữ gốc và vẽ chữ dịch ngay vào đúng bóng thoại đó, không chờ dịch xong cả trang.
 - **Turbo Manhwa & Cắt Lát Chống Sót Thoại:** Tự động cắt lát ảnh Webtoon/Manhwa cao (`> 1500px`) theo lát `1300px` với vùng gối `200px` (chống đứt chữ ở mép cắt) và gộp thông minh tới 4 lát/request giúp giảm mạnh số lần gọi API.
 - **Khử đè chữ 100% (`antiOverlapEngine.js`):**
@@ -110,9 +114,10 @@
   - **Bóng viền gai đen ruột trắng & khung hệ thống RPG:** Giữ nguyên viền gai, xóa sạch lòng trắng hoặc phủ gọn đúng tông nền hộp.
 - **4 chế độ hiển thị chuyển tức thì `0 API call`:** `Auto` · `Wipe` · `Cổ điển` · `Gọn` — kèm **Live Preview 8 mẫu bóng thoại** ngay trong trang Cài đặt.
 
-### 2.3. Kho Đa Nền Tảng AI Hợp Nhất (`UniversalKeyPoolManager`)
-- **1 Pool duy nhất cho 18 hãng AI + Key Proxy mua ngoài:** Dán hàng loạt nhiều API Key thuộc nhiều hãng AI khác nhau vào chung một danh sách — hệ thống tự nhận diện hãng theo tiền tố (`AQ.`, `AIza`, `gsk_`, `sk-or-v1-`, `sk-ant-`, `xai-`, `pplx-`, `ghp_`, `fw_`, `sk-`…) và cho tất cả chạy **song song luân phiên**.
-- **Chuyển Key & Đổi Model tức thì `0ms`:** Khi một Key chạm giới hạn tốc độ RPM (HTTP 429), hệ thống tự đẩy sang Key rảnh khác hoặc Model dự phòng khác ngay lập tức — **không ngồi chờ cứng 15–18 giây**.
+### 2.3. Kho Đa Nền Tảng AI Hợp Nhất (`UniversalKeyPoolManager` — Auto Pool vs Manual Control)
+- **Bộ chọn chế độ điều phối rõ ràng:**
+  - **`⚡ Tự động thay phiên & Hợp lực (Auto Pool)`** *(Mặc định)*: Dán hàng loạt nhiều API Key từ 18 hãng AI + Key Proxy vào 1 Pool duy nhất — tự nhận diện tiền tố (`AQ.`, `AIza`, `gsk_`, `sk-or-v1-`, `sk-ant-`, `xai-`, `pplx-`, `ghp_`, `fw_`, `sk-`…), chạy **song song luân phiên** và đổi Key/Model `0ms` khi chạm RPM 429.
+  - **`🎯 Tự chỉnh thủ công (Manual Control)`**: Ghim cứng chính xác 1 Hãng AI + 1 Model + 1 Key ưu tiên, tùy chỉnh số luồng `1–12` và bật/tắt tùy chọn *"Chỉ đổi sang Key kế tiếp khi Key đang chọn báo lỗi"*.
 - **Chẩn đoán lỗi chuẩn 9 mã (`errorDiagnostics.js`):** Phân biệt rõ `QUOTA_DAILY_EXHAUSTED` (hết lượt ngày — dừng báo ngay, không treo chờ vô ích), `TOKEN_LIMIT_EXCEEDED`, `RATE_LIMIT_RPM`, `AUTH_KEY_INVALID`, `BAD_REQUEST_400` (tự động thử lại bằng Minimal Safe Payload), `SAFETY_BLOCKED`, `REQUEST_SEND_FAILED`.
 - **Phát hiện Shared-Project Keys:** Cảnh báo sớm khi nhiều Gemini Key cùng tạo trong 1 Google Cloud Project bị dùng chung hạn mức.
 - **Thống kê & Kiểm tra hạn mức trực tiếp:** Đếm ảnh đã dịch, token đầu vào/ra, chi phí ước tính theo từng hãng AI + kiểm tra trực tiếp số dư trên OpenRouter, DeepSeek, Proxy OneAPI/NewAPI.
@@ -124,7 +129,8 @@
 - **Phát âm chuẩn từ viết tắt & tên riêng đa ngôn ngữ:** Tự chuẩn hóa `EXP`, `Lv.`, `HP`, `MP`, `CEO`, `OK`… và tự tách phân đoạn giọng khi câu pha trộn tên riêng tiếng Anh/Nhật/Hàn/Trung.
 - **Camera Lia Mượt 60fps (`SmoothCameraController`):** Tự cuộn êm (`EaseInOutCubic`) theo từng ô đang đọc và tự dừng ngay khi bạn chạm tay cuộn màn hình.
 
-### 2.5. Chặn Quảng Cáo 6 Nhóm Chuẩn AdGuard (Extension PC + Android APK)
+### 2.5. Chặn Quảng Cáo `O(1)` Siêu Nhẹ 6 Nhóm Chuẩn AdGuard (Extension PC + Android APK)
+- **Tra cứu `O(1)` Reversed-Domain Trie (`< 0.05ms/URL`):** Biên dịch sẵn trên RAM cho cả Extension (`FastDomainTrie` + MV3 `declarativeNetRequest`) lẫn Android (`ReversedDomainTrie`), chặn quảng cáo, banner cá cược, tracker, crypto-miner và `intent://` nhảy app rác **trước khi tốn 1 byte mạng**; Cosmetic Hiding 1 thẻ `<style>` tĩnh ở `document_start`.
 - **6 bộ lọc bật/tắt độc lập:**
   1. `Quảng cáo cơ bản (Base)` — mạng quảng cáo banner, script quảng cáo toàn cầu.
   2. `Bộ lọc Việt Nam` — quảng cáo, banner, nhà cái trên các trang đọc truyện Việt.
@@ -134,12 +140,16 @@
   6. `Bảo vệ vùng truyện (Safe Allowlist)` — bảo vệ tuyệt đối ảnh chương truyện, CDN ảnh truyện (`mangaplus`, `mangadex`, `webtoons`…) không bị chặn nhầm.
 - **Công cụ nâng cao:** **Element Picker** (chọn trực tiếp khối quảng cáo trên trang để ẩn vĩnh viễn), **Whitelist theo từng website**, bộ đếm thời gian thực `🛡` và **Nhật ký lọc (Filtering Log)**.
 
-### 2.6. Trình Đọc Android Chuẩn Fumetto & Tự Động Cập Nhật Từ GitHub
-- **Thanh Toolbar 1 hàng cố định tách lớp tuyệt đối với WebView:** Đặt trên `ConstraintLayout` tách biệt phía trên WebView — **không bao giờ che ô tìm kiếm Google hay tiêu đề trang truyện**. Hỗ trợ Toàn màn hình (`⛶`), Khóa xoay, Lọc đêm bảo vệ mắt, 3 chủ đề (`Dark` / `AMOLED` / `Light`).
-- **4 tab đáy thao tác một tay:** `Khám phá` (16 nền tảng truyện + thẻ mở nhanh `1.1.1.1 WARP / Private DNS`) · `Thư viện` (Đọc tiếp + Yêu thích cục bộ) · `Nền tảng AI` · `Cài đặt`.
+### 2.6. Kiến Trúc 4 Tab Chuẩn Fumetto (PC + Android), Pro Extras & Tự Động Cập Nhật GitHub
+- **Tách bạch 4 Tab chuẩn Fumetto (0 trùng lặp cấu hình AI):**
+  1. **🏠 Trang chủ (Khám phá):** Omnibox tìm kiếm/URL, Carousel *Đọc tiếp gần đây*, bộ lọc thể loại (`Manga / Manhwa / Manhua / Webtoon / Tiểu thuyết / Raw`), 16 nguồn nổi bật, lối tắt tự ghim & `1.1.1.1 WARP / DNS`.
+  2. **📚 Tủ sách (Bookshelf):** **Lưu trữ** tự gom theo bộ truyện (gắn nhãn `Đang đọc / Yêu thích / Đọc sau / Đã xong`, lọc **Offline Snapshot**, sắp xếp A–Z/Mới nhất) và **Lịch sử** phân nhóm `Hôm nay / Hôm qua / 7 ngày qua / Cũ hơn`.
+  3. **🤖 Nền tảng AI (AI Hub):** Tập trung 100% cấu hình Đa API Key (`Auto` / `Manual`), 18 hãng AI, System Prompt, Tiết kiệm Token, Từ điển & Hồ sơ NV.
+  4. **⚙ Hồ sơ & Cài đặt (11 mục chuẩn Fumetto):** `1. Bộ dịch` · `2. Kiểu chữ` · `3. Ngôn ngữ & Giọng đọc` · `4. Trang web luôn dịch` · `5. Chặn quảng cáo` · `6. Trang không chặn` · `7. Cách dùng` · `8. Dung lượng & Đồng bộ 1 tệp Sync JSON (PC ↔ Android)` · `9. Quyền riêng tư` · `10. Thống kê tổng quát mọi thứ` · `11. Giới thiệu + GitHub Auto-Update + Bảng đo FPS/Latency`.
+- **Thanh Toolbar Android 1 hàng cố định tách lớp tuyệt đối với `WebView` tăng tốc phần cứng (`LAYER_TYPE_HARDWARE`):** Không bao giờ che ô tìm kiếm Google; hỗ trợ Toàn màn hình (`⛶`), Khóa xoay, Lọc đêm, **cuộn 75% trang bằng phím âm lượng**, **thanh kéo tiến độ nhảy nhanh ảnh `#N`**, và **Lưu chap đọc Offline**.
 - **Hệ thống tự động báo cập nhật phiên bản (`GitHubUpdateManager.kt`):**
-  - Tự kiểm tra phiên bản mới từ GitHub Releases khi khởi động (giãn nhịp 6 giờ/lần) và kiểm tra thủ công bất cứ lúc nào trong **Cài đặt**.
-  - Hiển thị số phiên bản đang cài (`v2.1.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên trang **Khám phá**.
+  - Tự kiểm tra phiên bản mới từ GitHub Releases khi khởi động (giãn nhịp 6 giờ/lần) và kiểm tra thủ công bất cứ lúc nào trong **Hồ sơ → 11. Giới thiệu**.
+  - Hiển thị số phiên bản đang cài (`v2.2.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên **Trang chủ**.
   - Hộp thoại Material 3 hiển thị rõ `vHiệnTại → vMớiNhất`, dung lượng file `.apk`, nội dung Changelog, nút **Bỏ qua bản này** và nút **Tải & Cài đặt ngay** qua `DownloadManager` + `FileProvider`.
 
 ---
@@ -346,11 +356,12 @@ silent-prism/
 node scripts/sync-version.mjs
 node scripts/sync-to-android.mjs
 
-# 2. Chạy đầy đủ 5 bộ kiểm thử tự động (71+ test cases)
+# 2. Chạy đầy đủ 6 bộ kiểm thử tự động (78+ test cases)
 npm --prefix wipe-gemini-free-extension test
 node tests/android-shim.test.mjs
 node tests/master-upgrade.test.mjs
 node tests/v3-universal-upgrade.test.mjs
+node tests/fumetto-performance-4tab.test.mjs
 node tests/release-and-updater.test.mjs
 ```
 
@@ -362,6 +373,7 @@ node tests/release-and-updater.test.mjs
 4. GitHub Actions tự chạy toàn bộ kiểm thử, đóng gói `chrome-extension-latest.zip` + `android-app-latest.apk` và xuất bản GitHub Release tag `v<VERSION>` (`make_latest: true`). Toàn bộ ứng dụng Android đang cài bản cũ sẽ tự động nhận thông báo cập nhật ngay!
 
 ### Tài liệu bổ sung theo từng nền tảng
+- Đặc tả Hiệu năng 60–120FPS & 4 Tab Fumetto: [docs/architecture/FUMETTO_PERFORMANCE_UX_SPEC.md](./docs/architecture/FUMETTO_PERFORMANCE_UX_SPEC.md)
 - Chi tiết Chrome Extension: [wipe-gemini-free-extension/README.md](./wipe-gemini-free-extension/README.md)
 - Chi tiết build & ký số Android APK: [android-app/README-ANDROID.md](./android-app/README-ANDROID.md)
 - Đặc tả UI Fumetto Android: [android-app/FUMETTO_UI_SPEC.md](./android-app/FUMETTO_UI_SPEC.md)

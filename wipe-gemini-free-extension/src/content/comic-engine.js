@@ -13,7 +13,13 @@ import {
   pickReadableTextColor
 } from "../shared/typesetting.js";
 import { RollingContextBuffer } from "../shared/batching.js";
-import { SequentialSlidingWindowQueue } from "../shared/queue.js";
+import { DualLaneZeroDelayScheduler } from "../shared/queue.js";
+import {
+  OffscreenImageWorkerBridge,
+  CanvasVirtualizer,
+  RenderFrameScheduler,
+  FpsLatencyHud
+} from "../shared/performanceEngine.js";
 import { computeDynamicConcurrency } from "../shared/apiKeyPool.js";
 import { getPaintedImageRect } from "../shared/geometry.js";
 import { sanitizeBubbleText } from "../shared/textSanitizer.js";
@@ -173,14 +179,20 @@ export class ComicVisionEngine {
     this._contextBuffer = new RollingContextBuffer(10);
     this._tracker = new ChapterProgressTracker();
     this._camera = new SmoothCameraController({ enabled: true, focusRatio: 0.4, deadzonePx: 60 });
-    this._chapterQueue = new SequentialSlidingWindowQueue({
+    this._chapterQueue = new DualLaneZeroDelayScheduler({
       concurrency: 3,
       staggerMs: 100,
       jobTimeoutMs: 45000,
       lookAheadCount: 3,
+      urgentWindow: 3,
       onLookAhead: (task) => this._prewarmRecord(task.id),
       onIdle: () => this._onChapterQueueIdle()
     });
+    this._frameScheduler = new RenderFrameScheduler({ activeScrollDeferMs: 120 });
+    this._virtualizer = new CanvasVirtualizer({ bandMultiplier: 3, rootMargin: "250% 0px 250% 0px" });
+    this._workerBridge = new OffscreenImageWorkerBridge();
+    this._fpsHud = new FpsLatencyHud();
+    this._unsubScrollSettled = null;
     this._mutationObserver = null;
     this._mutationTimer = null;
     this._resizeObserver = null;
@@ -275,41 +287,144 @@ export class ComicVisionEngine {
     runtimeBridge.startKeepAlive();
     this._startStallWatchdog();
 
-    this._resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const rec = this._records.get(entry.target);
+    this._resizeObserver = this._frameScheduler.createThrottledResizeObserver((targets) => {
+      for (const target of targets) {
+        const rec = this._records.get(target);
         if (rec) {
           this._positionOverlay(rec);
-          if (rec.blocks?.length) this._renderAllBlocks(rec);
+          if (rec.blocks?.length && !this._virtualizer.isVirtualized(rec.id)) {
+            this._frameScheduler.scheduleMutate(`draw_${rec.id}`, () => this._renderAllBlocks(rec));
+          }
         } else {
           for (const r of this._records.values()) {
-            if (r.container === entry.target) {
+            if (r.container === target) {
               this._positionOverlay(r);
-              if (r.blocks?.length) this._renderAllBlocks(r);
+              if (r.blocks?.length && !this._virtualizer.isVirtualized(r.id)) {
+                this._frameScheduler.scheduleMutate(`draw_${r.id}`, () => this._renderAllBlocks(r));
+              }
             }
           }
         }
       }
-    });
+    }, 150);
 
-    this._mutationObserver = new MutationObserver(() => {
-      clearTimeout(this._mutationTimer);
-      this._mutationTimer = setTimeout(() => {
+    this._mutationObserver = this._frameScheduler.createFilteredMutationObserver(
+      document.body,
+      () => {
         if (this._enabled) this.scanPage();
-      }, 260);
-    });
-    this._mutationObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["src", "data-src", "data-original", "data-lazy-src", "data-url", "srcset", "data-srcset"]
-    });
+      },
+      250
+    );
 
     if (typeof window !== "undefined") {
       window.addEventListener("resize", this._onResize, { passive: true });
+      this._frameScheduler.attachPassiveScrollTracker(window);
+      this._unsubScrollSettled = this._frameScheduler.onScrollSettled(() => {
+        this._handleScrollSettled();
+      });
+    }
+
+    if (settings.showFpsHud) {
+      this._fpsHud.mount();
     }
 
     await this.scanPage();
+  }
+
+  _handleScrollSettled() {
+    if (!this._enabled || typeof window === "undefined") return;
+    const vh = window.innerHeight || 800;
+    const sy = window.scrollY || 0;
+
+    // 1. Evaluate ±3 viewport CanvasVirtualizer to reclaim far GPU memory
+    this._virtualizer.evaluateViewport(sy, vh);
+
+    // 2. Lane 0 Viewport-First Priority: immediately boost currently viewed image + 2 below it!
+    let anchorOrder = -1;
+    let bestDist = Infinity;
+    for (const rec of this._recordOrder) {
+      if (!rec.el?.isConnected) continue;
+      const r = rec.el.getBoundingClientRect();
+      if (r.bottom >= 0 && r.top <= vh) {
+        const dist = Math.abs(r.top);
+        if (dist < bestDist) {
+          bestDist = dist;
+          anchorOrder = rec.order;
+        }
+      }
+    }
+    if (anchorOrder >= 0) {
+      this._chapterQueue.prioritizeViewport(anchorOrder, 2);
+    }
+
+    if (this._fpsHud) {
+      const vStats = this._virtualizer.getStats();
+      this._fpsHud.setMetrics({
+        avgLatencyMs: this._stats?.avgLatencyMs || 0,
+        extra: `Canvas ${vStats.activeCanvasCount}/${vStats.totalRegistered}`
+      });
+    }
+  }
+
+  jumpToPageIndex(zeroBasedIndex) {
+    const idx = Math.max(0, Math.min(this._recordOrder.length - 1, Number(zeroBasedIndex) || 0));
+    const rec = this._recordOrder[idx];
+    if (!rec?.el?.isConnected) return false;
+    rec.el.scrollIntoView({ behavior: "smooth", block: "start" });
+    this._chapterQueue.prioritizeViewport(rec.order, 2);
+    return true;
+  }
+
+  exportChapterSnapshot() {
+    const pages = [];
+    for (const rec of this._recordOrder) {
+      if (!rec.blocks?.length) continue;
+      pages.push({
+        order: rec.order,
+        pageNumber: rec.pageNumber,
+        imageUrl: rec.imageUrl || "",
+        width: rec.width || 0,
+        height: rec.height || 0,
+        blocks: rec.blocks.map((b) => ({
+          box_2d: b.box_2d,
+          translated: b.translated,
+          original: b.original || "",
+          kind: b.kind || "s",
+          lang: b.lang || "",
+          fg: b.fg || ""
+        }))
+      });
+    }
+    return {
+      url: typeof location !== "undefined" ? location.href : "",
+      title: typeof document !== "undefined" ? document.title : "",
+      seriesId: this._seriesId,
+      savedAt: Date.now(),
+      pageCount: pages.length,
+      pages
+    };
+  }
+
+  restoreChapterSnapshot(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.pages) || snapshot.pages.length === 0) return 0;
+    let restored = 0;
+    for (const page of snapshot.pages) {
+      const rec =
+        this._recordOrder.find((r) => page.imageUrl && r.imageUrl === page.imageUrl) ||
+        this._recordOrder[page.order];
+      if (!rec || !Array.isArray(page.blocks)) continue;
+      rec.blocks = page.blocks.slice();
+      this._tracker.setState(rec.id, "done");
+      this._renderAllBlocks(rec);
+      restored++;
+    }
+    if (restored > 0) this._recomputeStats();
+    return restored;
+  }
+
+  setFpsHudVisible(show) {
+    if (show) this._fpsHud.mount();
+    else this._fpsHud.destroy();
   }
 
   stop({ removeOverlays = true } = {}) {
@@ -324,6 +439,12 @@ export class ComicVisionEngine {
     this._mutationObserver = null;
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
+    this._unsubScrollSettled?.();
+    this._unsubScrollSettled = null;
+    this._frameScheduler.destroy();
+    this._virtualizer.clear();
+    this._workerBridge.dispose();
+    this._fpsHud.destroy();
     if (typeof window !== "undefined") {
       window.removeEventListener("resize", this._onResize);
     }
@@ -1548,6 +1669,7 @@ export class ComicVisionEngine {
     const errBanner = shadow.querySelector(".err-banner");
     const errBannerText = shadow.querySelector(".err-banner-text");
     const errBannerBtn = shadow.querySelector(".err-banner-btn");
+    host.dataset.wipeComicUi = "true";
     container.appendChild(host);
 
     const pageNumber = this._recordOrder.length + 1;
@@ -1636,6 +1758,19 @@ export class ComicVisionEngine {
     this._positionOverlay(rec);
     this._resizeObserver?.observe(el);
     this._resizeObserver?.observe(container);
+    this._virtualizer.register({
+      id: rec.id,
+      el: rec.el,
+      canvas: rec.canvas,
+      getItems: () => rec.blocks || [],
+      onRestore: () => {
+        this._frameScheduler.scheduleMutate(`restore_${rec.id}`, () => {
+          if (this._enabled && rec.blocks?.length) {
+            this._renderAllBlocks(rec);
+          }
+        });
+      }
+    });
     return rec;
   }
 
@@ -1843,7 +1978,20 @@ export class ComicVisionEngine {
         const settings = await this._getSettings();
         const imageUrl = resolveImageSource(rec.el) || rec.imageUrl;
         const imgData = await acquireUntaintedImage(rec.el, imageUrl);
-        const compressed = buildCompressedSlices(imgData.source, imgData.width, imgData.height, settings);
+        // Prefer off-thread OffscreenCanvas Web Worker (0-copy transferable ImageBitmap) -> zero scroll lag!
+        let compressed = null;
+        if (this._workerBridge?.isWorkerAvailable) {
+          const workerRes = await this._workerBridge.encodeAndSliceImage(imgData.source, {
+            maxWidth: settings.maxImageWidth || 860,
+            quality: settings.imageQuality || 0.72
+          });
+          if (workerRes?.slices?.length) {
+            compressed = workerRes;
+          }
+        }
+        if (!compressed) {
+          compressed = buildCompressedSlices(imgData.source, imgData.width, imgData.height, settings);
+        }
         return { imageUrl, imgData, compressed };
       } catch {
         rec.preparedPromise = null;

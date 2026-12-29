@@ -615,20 +615,20 @@ writeSvg(
     <text x="264" y="64" text-anchor="middle" fill="#F8FAFC" font-family="${FONT}" font-size="10.5" font-weight="700">${VER}</text>
 
     <rect x="14" y="96" width="292" height="40" rx="12" fill="#422006" stroke="#F59E0B"/>
-    <text x="28" y="120" fill="#FDE047" font-family="${FONT}" font-size="11.5" font-weight="800">🚀 Có bản mới v2.2.0 • Chạm cập nhật</text>
+    <text x="28" y="120" fill="#FDE047" font-family="${FONT}" font-size="11.5" font-weight="800">🚀 Có bản mới v2.3.0 • Chạm cập nhật</text>
 
     <!-- Material 3 Update Dialog Overlay -->
     <rect x="18" y="152" width="284" height="316" rx="18" fill="#131926" stroke="#F59E0B" stroke-width="1.8"/>
     <text x="36" y="182" fill="#F8FAFC" font-family="${FONT}" font-size="15" font-weight="900">🎉 Đã có phiên bản mới!</text>
     <rect x="36" y="196" width="164" height="26" rx="13" fill="#065F46"/>
-    <text x="118" y="213" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="12" font-weight="800">${VER}  →  v2.2.0</text>
+    <text x="118" y="213" text-anchor="middle" fill="#FFFFFF" font-family="${FONT}" font-size="12" font-weight="800">${VER}  →  v2.3.0</text>
     <text x="210" y="213" fill="#94A3B8" font-family="${FONT}" font-size="11">7.4 MB</text>
 
     <rect x="36" y="232" width="248" height="122" rx="10" fill="#0F172A" stroke="#334155"/>
     <text x="48" y="254" fill="#FDE047" font-family="${FONT}" font-size="11.5" font-weight="800">📋 Có gì mới ở bản này:</text>
-    <text x="48" y="276" fill="#E2E8F0" font-family="${FONT}" font-size="11">• Universal 18+ AI Key Pool song song</text>
-    <text x="48" y="296" fill="#E2E8F0" font-family="${FONT}" font-size="11">• Chặn quảng cáo 6 nhóm AdGuard</text>
-    <text x="48" y="316" fill="#E2E8F0" font-family="${FONT}" font-size="11">• Audio đọc chuẩn EXP, Lv., đa ngôn ngữ</text>
+    <text x="48" y="276" fill="#E2E8F0" font-family="${FONT}" font-size="11">• Lướt 60–120fps + CanvasVirtualizer</text>
+    <text x="48" y="296" fill="#E2E8F0" font-family="${FONT}" font-size="11">• 4 Tab Fumetto + 11 mục Hồ sơ riêng</text>
+    <text x="48" y="316" fill="#E2E8F0" font-family="${FONT}" font-size="11">• Đa API Key Auto/Manual + AdBlock O(1)</text>
     <text x="48" y="336" fill="#E2E8F0" font-family="${FONT}" font-size="11">• Tải APK bằng DownloadManager</text>
 
     <rect x="36" y="368" width="248" height="40" rx="11" fill="#10B981"/>

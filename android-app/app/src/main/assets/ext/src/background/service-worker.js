@@ -276,6 +276,14 @@ function syncRuntimeFromSettings(settings) {
   universalPool.setPerKeyConcurrency(settings.perKeyConcurrency ?? 2);
   universalPool.setPoolMode(settings.poolMode || "parallel_all");
   universalPool.setPrimaryProvider(settings.activeProvider || "gemini");
+  universalPool.setManualConfig({
+    pinnedKeyId: settings.manualPinnedKeyId || "",
+    providerId: settings.manualProviderId || settings.activeProvider || "gemini",
+    model: settings.manualModel || "",
+    fallbackOnError: settings.manualFallbackOnError !== false,
+    priorityOrder: Array.isArray(settings.manualPriorityOrder) ? settings.manualPriorityOrder : [],
+    maxConcurrency: settings.manualMaxConcurrency ?? 3
+  });
   universalPool.setRecords(settings.universalKeys || []);
   syncDynamicConcurrency();
   syncAdblockRulesFromSettings(settings).catch(() => {});

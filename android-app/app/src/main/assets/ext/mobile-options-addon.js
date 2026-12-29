@@ -1,10 +1,9 @@
 /**
- * Mobile Options Add-On (Android WebView Settings Tab):
- *  - Adds Android Storage Access Framework (SAF) JSON Export hook
- *  - Adds "Phiên bản & Cập nhật từ GitHub Releases" card showing:
- *      Đang cài: vX.Y.Z • Mới nhất trên GitHub: vX.Y.Z (Đã mới nhất ✓ / Cần cập nhật 🚀)
- *      + Manual Check button (opens Native Material 3 Update Dialog + DownloadManager/FileProvider)
- *      + Recent Releases History list
+ * Mobile Options Add-On (Android WebView Settings & AI Hub Tabs):
+ *  - Hooks "Mở Nền tảng AI →" inside Profile Tab 4 to jump natively to Android Tab 3 (AiHubFragment)
+ *  - Hooks 1-File PC ↔ Android Sync JSON Export via Android Storage Access Framework (SAF)
+ *    including Android Bookshelf (Saved + History) & honoring `includeApiKeys` security flag
+ *  - Embeds live GitHub SemVer Update Checker + Recent Release History inside Profile Item #11 (Giới thiệu)
  *  - Opens external links cleanly in Android system browser
  */
 (function () {
@@ -13,7 +12,21 @@
   function initMobileOptionsAddon() {
     const bridge = window.AndroidBridge;
 
-    // 1. Intercept JSON export click to save via Android SAF
+    // 0. Jump smoothly from Profile AI Summary card to native Android Tab 3 (Nền tảng AI)
+    const jumpAiBtn = document.getElementById("btn-jump-ai-hub");
+    if (jumpAiBtn && bridge && typeof bridge.openAiHubTab === "function") {
+      jumpAiBtn.addEventListener(
+        "click",
+        (e) => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          bridge.openAiHubTab();
+        },
+        true
+      );
+    }
+
+    // 1. Intercept 1-File Unified Sync JSON export to save via Android SAF
     const exportBtn = document.getElementById("btn-export-json");
     if (exportBtn && bridge && typeof bridge.exportJson === "function") {
       exportBtn.addEventListener(
@@ -24,13 +37,38 @@
           try {
             const res = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
             const includeKeys = Boolean(document.getElementById("chk-export-keys")?.checked);
-            const payload = structuredClone(res?.settings || {});
+            const safeSettings = structuredClone(res?.settings || {});
             if (!includeKeys) {
-              delete payload.apiKeys;
-              delete payload.universalKeys;
+              safeSettings.apiKeys = [];
+              safeSettings.universalKeys = (safeSettings.universalKeys || []).map((k) => ({
+                ...k,
+                apiKey: "",
+                maskedKey: ""
+              }));
+              if (safeSettings.providerConfigs) {
+                for (const pid of Object.keys(safeSettings.providerConfigs)) {
+                  safeSettings.providerConfigs[pid] = { ...safeSettings.providerConfigs[pid], apiKeys: [] };
+                }
+              }
             }
-            const fileName = `wipe-gemini-config-${new Date().toISOString().slice(0, 10)}.json`;
-            bridge.exportJson(fileName, JSON.stringify(payload, null, 2));
+            let bookshelf = { bookmarks: [], history: [] };
+            try {
+              if (typeof bridge.getBookshelfJson === "function") {
+                bookshelf = JSON.parse(bridge.getBookshelfJson() || "{}");
+              }
+            } catch (_) {}
+
+            const bundle = {
+              schemaVersion: 2,
+              app: "WipeGeminiFree",
+              appVersion: bridge?.getAppVersion?.() || "2.2.0",
+              exportedAt: new Date().toISOString(),
+              includesApiKeys: includeKeys,
+              settings: safeSettings,
+              bookshelf
+            };
+            const fileName = `wipe-gemini-sync-${new Date().toISOString().slice(0, 10)}.json`;
+            bridge.exportJson(fileName, JSON.stringify(bundle, null, 2));
           } catch (err) {
             bridge.onToast?.(`Lỗi xuất JSON: ${err?.message || err}`);
           }
@@ -39,26 +77,46 @@
       );
     }
 
-    // 2. Append GitHub App Version & Update Card inside Settings -> Cache & Sao lưu
-    const dataSec = document.getElementById("sec-data");
-    if (dataSec && !document.getElementById("mobile-github-update-card")) {
-      const currentVer = bridge?.getAppVersion?.() || "2.1.0";
+    // 1b. Sync imported Bookshelf JSON back into native Android DataStoreManager
+    const importFileInput = document.getElementById("import-file");
+    if (importFileInput && bridge && typeof bridge.importBookshelfJson === "function") {
+      importFileInput.addEventListener("change", async (e) => {
+        const file = e.target?.files?.[0];
+        if (!file) return;
+        try {
+          const parsed = JSON.parse(await file.text());
+          if (parsed?.bookshelf) {
+            bridge.importBookshelfJson(JSON.stringify(parsed.bookshelf));
+          }
+        } catch (_) {}
+      });
+    }
+
+    // 2. Append GitHub App Version & Update Card inside Profile Item #11 (Giới thiệu)
+    const aboutBody =
+      document.querySelector('[data-profile-item="11"] .profile-item-body') ||
+      document.getElementById("sec-profile") ||
+      document.getElementById("sec-data");
+
+    if (aboutBody && !document.getElementById("mobile-github-update-card")) {
+      const currentVer = bridge?.getAppVersion?.() || "2.2.0";
       const card = document.createElement("div");
       card.id = "mobile-github-update-card";
       card.className = "card mobile-update-card";
+      card.style.marginTop = "12px";
       card.innerHTML = `
-        <h3>🚀 Phiên bản &amp; Cập nhật từ GitHub</h3>
+        <h3>🚀 Cập nhật APK trực tiếp từ GitHub Releases</h3>
         <div class="mobile-update-meta">
           <span>Đang cài: <strong>v${currentVer}</strong></span>
           <span id="mobile-latest-ver-pill" class="mobile-version-pill">Mới nhất: Đang kiểm tra…</span>
         </div>
         <button id="btn-check-apk-update" class="btn primary" type="button">
-          🔄 Kiểm tra cập nhật ngay
+          🔄 Kiểm tra bản cập nhật ngay
         </button>
         <div id="mobile-update-status" class="mobile-update-status" hidden></div>
         <div id="mobile-release-history" class="profile-meta" style="margin-top:10px;line-height:1.55"></div>
       `;
-      dataSec.prepend(card);
+      aboutBody.prepend(card);
 
       const btn = card.querySelector("#btn-check-apk-update");
       const statusEl = card.querySelector("#mobile-update-status");
@@ -99,7 +157,6 @@
         }
       }
 
-      // Render cached result immediately if MainActivity already checked on startup
       try {
         const cachedRaw = bridge?.getCachedUpdateStatus?.();
         if (cachedRaw && cachedRaw !== "{}") {
@@ -121,7 +178,7 @@
 
       window.__androidOnUpdateCheckResult = function (payloadJson) {
         btn.disabled = false;
-        btn.textContent = "🔄 Kiểm tra cập nhật ngay";
+        btn.textContent = "🔄 Kiểm tra bản cập nhật ngay";
         try {
           renderUpdatePayload(JSON.parse(payloadJson || "{}"));
         } catch (_) {
@@ -131,7 +188,7 @@
       };
     }
 
-    // 3. Always open external links (e.g. Google AI Studio, GitHub Releases) in system browser
+    // 3. Always open external links in system browser
     document.addEventListener(
       "click",
       (e) => {

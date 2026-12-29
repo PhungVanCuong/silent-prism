@@ -6,9 +6,11 @@ import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.view.GestureDetector
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -156,6 +158,12 @@ class ReaderActivity : AppCompatActivity() {
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+
+        // Zero-Lag 60–120fps Hardware Acceleration & High Renderer Priority
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
 
         wv.settings.apply {
             javaScriptEnabled = true
@@ -309,12 +317,34 @@ class ReaderActivity : AppCompatActivity() {
                         binding.etReaderOmnibox.setText(currentUrl)
                         updateOmniboxDisplay()
                     }
-                    dataStore.addHistory(currentUrl, currentTitle)
+                    if (!dataStore.isPrivacyNoHistory()) {
+                        dataStore.addHistory(currentUrl, currentTitle)
+                    }
                 }
                 injectShimOnly()
                 injectAdBlockCosmeticCss(url)
+                // Honor explicit Auto-Translate Sites list (empty by default -> Strict Opt-In 100%!)
+                if (!comicEnabled && dataStore.isAutoTranslateSite(url)) {
+                    toggleComicTranslation()
+                }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && dataStore.isVolumeKeyScrollEnabled()) {
+            val wv = binding.webviewReader
+            val delta = (wv.height * 0.75f).roundToInt().coerceAtLeast(240)
+            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                wv.evaluateJavascript("window.scrollBy({top:$delta,behavior:'smooth'});", null)
+                return true
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                wv.evaluateJavascript("window.scrollBy({top:-$delta,behavior:'smooth'});", null)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun setupTopBarAndOmnibox() {
@@ -389,7 +419,9 @@ class ReaderActivity : AppCompatActivity() {
             "🎯 Chọn chặn phần tử quảng cáo trên trang",
             "🤖 Đổi nhanh Nền tảng Chat AI (${dataStore.getActiveProviderId().uppercase()})",
             if (immersiveMode) "⛶ Thoát Toàn màn hình" else "⛶ Chế độ Toàn màn hình đọc truyện",
-            "⚙ Cài đặt & Kho API Key"
+            "⏩ Nhảy nhanh tới ảnh #N (${if (totalImages > 0) "$totalImages ảnh" else "khi đang dịch"})",
+            "💾 Lưu chap hiện tại đọc Offline (Tủ sách)",
+            "⚙ Hồ sơ & Cài đặt"
         )
         MaterialAlertDialogBuilder(this)
             .setTitle(DataStoreManager.extractDomain(currentUrl).ifBlank { "Menu Trình Duyệt" })
@@ -402,7 +434,7 @@ class ReaderActivity : AppCompatActivity() {
                             val added = dataStore.toggleBookmark(currentUrl, currentTitle)
                             Toast.makeText(
                                 this,
-                                if (added) "Đã thêm vào Yêu thích ★" else "Đã bỏ khỏi Yêu thích",
+                                if (added) "Đã thêm vào Tủ sách ★" else "Đã bỏ khỏi Tủ sách",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
@@ -422,7 +454,9 @@ class ReaderActivity : AppCompatActivity() {
                     5 -> launchAndroidElementPicker()
                     6 -> showQuickAiProviderDialog()
                     7 -> setImmersiveMode(!immersiveMode)
-                    8 -> {
+                    8 -> showChapterPageScrubberDialog()
+                    9 -> saveCurrentChapterOffline()
+                    10 -> {
                         val intent = Intent(this, MainActivity::class.java).apply {
                             putExtra(MainActivity.EXTRA_START_TAB, "settings")
                             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -433,6 +467,62 @@ class ReaderActivity : AppCompatActivity() {
             }
             .setNegativeButton("Đóng", null)
             .show()
+    }
+
+    private fun showChapterPageScrubberDialog() {
+        val count = totalImages.coerceAtLeast(1)
+        if (!comicEnabled || totalImages <= 0) {
+            Toast.makeText(this, "Hãy bật 'Dịch truyện' trước để nhảy nhanh theo số ảnh.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val tv = android.widget.TextView(this).apply {
+            text = "Nhảy tới ảnh #1 / $count"
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@ReaderActivity, R.color.text_primary))
+        }
+        val seek = android.widget.SeekBar(this).apply {
+            max = (count - 1).coerceAtLeast(0)
+            progress = 0
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    tv.text = "Nhảy tới ảnh #${p + 1} / $count"
+                }
+
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+            })
+        }
+        box.addView(tv)
+        box.addView(seek)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("⏩ Thanh tiến độ chương")
+            .setView(box)
+            .setPositiveButton("Nhảy tới") { _, _ ->
+                val idx = seek.progress
+                val js = "chrome.runtime && window.__wipeJumpToPage ? window.__wipeJumpToPage($idx) : (document.querySelectorAll('img,canvas')[$idx]?.scrollIntoView({behavior:'smooth'}));"
+                binding.webviewReader.evaluateJavascript(js, null)
+                dispatchToContentScript(JSONObject().put("type", "COMIC_JUMP_TO_PAGE").put("index", idx))
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun dispatchToContentScript(payload: JSONObject) {
+        val js = "window.__wipeAndroidController && window.__wipeAndroidController.dispatchToPage($payload);"
+        binding.webviewReader.evaluateJavascript(js, null)
+    }
+
+    private fun saveCurrentChapterOffline() {
+        if (currentUrl.isNotBlank() && !dataStore.isBookmarked(currentUrl)) {
+            dataStore.toggleBookmark(currentUrl, currentTitle)
+        }
+        dispatchToContentScript(JSONObject().put("type", "COMIC_EXPORT_SNAPSHOT"))
+        Toast.makeText(this, "💾 Đã lưu chương vào Tủ sách để đọc lại tức thì!", Toast.LENGTH_SHORT).show()
     }
 
     private fun launchAndroidElementPicker() {

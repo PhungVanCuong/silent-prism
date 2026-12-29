@@ -9,7 +9,15 @@ data class LibraryEntry(
     val url: String,
     val title: String,
     val domain: String,
-    val timestamp: Long
+    val timestamp: Long,
+    val tag: String = "reading",
+    val pinned: Boolean = false,
+    val translatedImages: Int = 0
+)
+
+data class CustomShortcut(
+    val name: String,
+    val url: String
 )
 
 class DataStoreManager(context: Context) {
@@ -226,6 +234,105 @@ class DataStoreManager(context: Context) {
         appPrefs.edit().putString(KEY_THEME_MODE, clean).apply()
     }
 
+    fun isPrivacyNoHistory(): Boolean {
+        val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return false
+        return try {
+            JSONObject(raw).optBoolean("privacyNoHistory", false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isVolumeKeyScrollEnabled(): Boolean {
+        val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return false
+        return try {
+            JSONObject(raw).optBoolean("volumeKeyScroll", false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isAutoTranslateSite(pageUrl: String?): Boolean {
+        val host = extractDomain(pageUrl ?: "").lowercase().removePrefix("www.")
+        if (host.isEmpty()) return false
+        val sites = readSettingsStringArray("autoTranslateSites")
+        return sites.any { s ->
+            val clean = s.trim().lowercase().removePrefix("www.")
+            clean.isNotEmpty() && (host == clean || host.endsWith(".$clean"))
+        }
+    }
+
+    fun getCustomShortcuts(): List<CustomShortcut> {
+        val raw = appPrefs.getString(KEY_SHORTCUTS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<CustomShortcut>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val u = o.optString("url").trim()
+                if (u.isEmpty()) continue
+                out.add(CustomShortcut(o.optString("name", extractDomain(u)), u))
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addCustomShortcut(name: String, url: String) {
+        val cleanUrl = if (url.startsWith("http://", true) || url.startsWith("https://", true)) url else "https://$url"
+        val cleanName = name.trim().ifEmpty { extractDomain(cleanUrl) }
+        val next = getCustomShortcuts().filterNot { it.url == cleanUrl }.toMutableList()
+        next.add(0, CustomShortcut(cleanName, cleanUrl))
+        val arr = JSONArray()
+        for (s in next.take(16)) arr.put(JSONObject().put("name", s.name).put("url", s.url))
+        appPrefs.edit().putString(KEY_SHORTCUTS, arr.toString()).apply()
+    }
+
+    fun removeCustomShortcut(url: String) {
+        val next = getCustomShortcuts().filterNot { it.url == url }
+        val arr = JSONArray()
+        for (s in next) arr.put(JSONObject().put("name", s.name).put("url", s.url))
+        appPrefs.edit().putString(KEY_SHORTCUTS, arr.toString()).apply()
+    }
+
+    fun getBookshelfJson(): String {
+        val root = JSONObject()
+        root.put("bookmarks", entryListToJsonArray(getBookmarks()))
+        root.put("history", entryListToJsonArray(getHistory()))
+        return root.toString()
+    }
+
+    fun importBookshelfJson(rawJson: String) {
+        try {
+            val root = JSONObject(rawJson)
+            root.optJSONArray("bookmarks")?.let { arr ->
+                val list = parseEntryArray(arr)
+                if (list.isNotEmpty()) saveEntryList(KEY_BOOKMARKS, list)
+            }
+            root.optJSONArray("history")?.let { arr ->
+                val list = parseEntryArray(arr)
+                if (list.isNotEmpty()) saveEntryList(KEY_HISTORY, list.take(MAX_HISTORY))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun updateBookmarkMeta(url: String, tag: String? = null, pinned: Boolean? = null, title: String? = null) {
+        val list = getBookmarks().map { e ->
+            if (e.url == url) {
+                e.copy(
+                    tag = tag ?: e.tag,
+                    pinned = pinned ?: e.pinned,
+                    title = title?.trim()?.ifEmpty { e.title } ?: e.title
+                )
+            } else {
+                e
+            }
+        }
+        saveEntryList(KEY_BOOKMARKS, list)
+    }
+
     private fun readSettingsStringArray(field: String): List<String> {
         val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return emptyList()
         return try {
@@ -328,28 +435,34 @@ class DataStoreManager(context: Context) {
     private fun readEntryList(key: String): List<LibraryEntry> {
         val raw = appPrefs.getString(key, null) ?: return emptyList()
         return try {
-            val arr = JSONArray(raw)
-            val out = ArrayList<LibraryEntry>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val url = o.optString("url")
-                if (url.isBlank()) continue
-                out.add(
-                    LibraryEntry(
-                        url = url,
-                        title = o.optString("title", extractDomain(url)),
-                        domain = o.optString("domain", extractDomain(url)),
-                        timestamp = o.optLong("timestamp", 0L)
-                    )
-                )
-            }
-            out
+            parseEntryArray(JSONArray(raw))
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    private fun saveEntryList(key: String, list: List<LibraryEntry>) {
+    private fun parseEntryArray(arr: JSONArray): List<LibraryEntry> {
+        val out = ArrayList<LibraryEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optString("url")
+            if (url.isBlank()) continue
+            out.add(
+                LibraryEntry(
+                    url = url,
+                    title = o.optString("title", extractDomain(url)),
+                    domain = o.optString("domain", extractDomain(url)),
+                    timestamp = o.optLong("timestamp", 0L),
+                    tag = o.optString("tag", "reading").ifBlank { "reading" },
+                    pinned = o.optBoolean("pinned", false),
+                    translatedImages = o.optInt("translatedImages", 0)
+                )
+            )
+        }
+        return out
+    }
+
+    private fun entryListToJsonArray(list: List<LibraryEntry>): JSONArray {
         val arr = JSONArray()
         for (e in list) {
             arr.put(
@@ -358,9 +471,16 @@ class DataStoreManager(context: Context) {
                     .put("title", e.title)
                     .put("domain", e.domain)
                     .put("timestamp", e.timestamp)
+                    .put("tag", e.tag)
+                    .put("pinned", e.pinned)
+                    .put("translatedImages", e.translatedImages)
             )
         }
-        appPrefs.edit().putString(key, arr.toString()).apply()
+        return arr
+    }
+
+    private fun saveEntryList(key: String, list: List<LibraryEntry>) {
+        appPrefs.edit().putString(key, entryListToJsonArray(list).toString()).apply()
     }
 
     companion object {
@@ -369,8 +489,9 @@ class DataStoreManager(context: Context) {
         private const val PREFS_APP = "wipe_gemini_app_prefs"
         private const val KEY_HISTORY = "reading_history"
         private const val KEY_BOOKMARKS = "bookmarks"
+        private const val KEY_SHORTCUTS = "custom_shortcuts"
         private const val KEY_THEME_MODE = "app_theme_mode"
-        private const val MAX_HISTORY = 80
+        private const val MAX_HISTORY = 120
 
         fun extractDomain(url: String): String {
             return try {
