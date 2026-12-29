@@ -5322,8 +5322,8 @@ exports.ComicVisionEngine = ComicVisionEngine;
 
 },
 "src/shared/constants.js": function(exports, __require) {
-const APP_VERSION = "2.2.0";
-const APP_VERSION_CODE = 220;
+const APP_VERSION = "2.3.0";
+const APP_VERSION_CODE = 230;
 const GITHUB_REPO = "PhungVanCuong/silent-prism";
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -5612,6 +5612,13 @@ const DEFAULT_SETTINGS = {
   manualMaxConcurrency: 3,
   manualPriorityOrder: [],
   enableHybridTwoStep: true,
+  activeAiPreset: "free_turbo",
+  temperature: 0.25,
+  contextWindowSize: 10,
+  maxOutputTokens: 2048,
+  safetyMode: "relaxed", // "standard" | "relaxed"
+  pronounRule: "auto",
+  manhwaBatchSize: 4, // 1 | 2 | 3 | 4
   customSystemPrompt: "",
   universalKeys: [], // Unified multi-AI key pool records across all 18+ providers
   activeProvider: "gemini",

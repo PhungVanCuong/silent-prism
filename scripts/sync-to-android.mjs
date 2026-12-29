@@ -2,7 +2,7 @@
 /**
  * Single-Source-of-Truth sync script:
  * Copies the entire Chrome Extension core (`src/`, `assets/`, `icons/`, `manifest.json`)
- * from `./wipe-gemini-free-extension` into `./android-app/app/src/main/assets/ext/`
+ * from `./wipe-AI-free-extension` into `./android-app/app/src/main/assets/ext/`
  * WITHOUT modifying the PC Chrome Extension.
  *
  * Also builds a self-contained classic IIFE `content-bundle.js` from `src/content/content-main.js`
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const EXT_DIR = path.join(ROOT, "wipe-gemini-free-extension");
+const EXT_DIR = path.join(ROOT, "wipe-AI-free-extension");
 const ANDROID_EXT_DIR = path.join(ROOT, "android-app", "app", "src", "main", "assets", "ext");
 
 const ANDROID_OWNED_FILES = new Set([
@@ -646,6 +646,7 @@ async function main() {
     "src/shared/ui-contrast-reset.css",
     "src/shared/antiOverlapEngine.js",
     "src/shared/adblockRules.js",
+    "src/shared/aiModelsCatalog.js",
     "src/shared/aiProvidersRegistry.js",
     "src/shared/aiUsageTracker.js",
     "src/shared/aiProviderEngine.js",

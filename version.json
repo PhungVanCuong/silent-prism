@@ -1,15 +1,15 @@
 {
-  "version": "2.2.0",
-  "versionCode": 220,
+  "version": "2.3.0",
+  "versionCode": 230,
   "releaseDate": "2026-12-29",
   "repo": "PhungVanCuong/silent-prism",
   "author": "Phùng Văn Cường",
   "email": "cuongphung1810@gmail.com",
   "highlights": [
-    "Khử triệt để giật lag 60–120fps: Web Worker OffscreenCanvas + CanvasVirtualizer (±3 màn hình thu hồi VRAM) + RenderFrameScheduler (100% passive scroll) + Dual-Lane Zero-Delay Scheduler (Làn 0 ưu tiên tức thì khung nhìn)",
-    "Tái cấu trúc 4 Tab chuẩn Fumetto tách bạch hoàn toàn cho cả Extension PC & Android APK: Trang chủ (Khám phá & Đọc tiếp) • Tủ sách (Lưu trữ gom bộ + Lịch sử theo ngày + Offline) • Nền tảng AI • Hồ sơ & Cài đặt (11 mục chuyên biệt — 0 trùng lặp AI)",
-    "Chế độ điều phối Đa API Key rõ ràng: Tự động hợp lực (Auto Pool) vs Thủ công (Manual Control: ghim Hãng/Model/Key + luồng song song 1–12)",
-    "Chặn quảng cáo O(1) Reversed-Domain Trie (< 0.05ms/URL) cho cả Extension PC & Android Native + công tắc 1 chạm & Trang không chặn",
-    "Pro Extras: Đồng bộ 1 tệp JSON PC ↔ Android, lưu chap đọc Offline, cuộn trang 75% bằng phím âm lượng Android, thanh kéo nhảy nhanh ảnh #N & bảng đo FPS/Latency HUD"
+    "Đổi tên thư mục dự án Extension sang wipe-AI-free-extension & thống nhất thương hiệu Wipe AI Free (Multi-AI) đồng bộ 100% đường dẫn PC + Android + CI/CD",
+    "Tái thiết kế Tab 'Nền tảng AI' 4 tầng siêu gọn bao quát 1 màn hình: Sticky Auto/Manual Strip • 1-Line Quick Inspector • Dải 5 Đề xuất 1 chạm & Lưới 18 hãng AI thẻ 2 dòng chống tràn viền 100% • 4 mục nâng cao mặc định đóng gọn",
+    "Ngăn chi tiết từng hãng (Side Drawer PC 580px / Bottom Sheet Android): đầy đủ kho Model 18 nền tảng kèm nhãn ⭐ Đề xuất, 🆓 Free, 💳 Trả phí, 👁 Vision, 📝 2-Step, nạp mẫu Ollama/LM Studio/OneAPI & nút tải model live từ API",
+    "Hệ thống 5 Smart 1-Click AI Presets (Free Siêu Tốc • Siêu Tiết Kiệm Token • Cổ Trang/Manhua • Chất Lượng Cao • Local/Proxy) + Chip chọn nhanh nén ảnh, gộp lát 1–4, Temperature, Ngữ cảnh, xưng hô & từ điển mẫu",
+    "Bảo toàn 100% hiệu năng 60–120fps (Web Worker OffscreenCanvas + CanvasVirtualizer), chặn QC O(1) AdGuard 6 nhóm, 4 Tab Fumetto, Audio Chị Google 1x–3x & GitHub Auto-Update"
   ]
 }

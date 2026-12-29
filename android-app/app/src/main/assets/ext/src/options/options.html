@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Wipe Gemini Free — 4-Tab Fumetto Studio &amp; Universal AI Hub</title>
+    <title>Wipe AI Free — 4-Tab Fumetto Studio &amp; Universal AI Hub</title>
     <link rel="stylesheet" href="../shared/ui-contrast-reset.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
@@ -11,10 +11,10 @@
     <div class="layout">
       <aside class="sidebar">
         <div class="brand">
-          <img src="../../icons/icon48.png" alt="Wipe Gemini" />
+          <img src="../../icons/icon48.png" alt="Wipe AI Free" />
           <div>
-            <h1>Wipe Gemini</h1>
-            <span>v2.2.0 • FREE 0 XU · 18 AI Pool</span>
+            <h1>Wipe AI Free</h1>
+            <span>v2.3.0 • FREE 0 XU · 18 AI Pool</span>
           </div>
         </div>
         <nav class="nav" role="tablist" aria-label="4 khu vực chuẩn Fumetto">
@@ -156,222 +156,337 @@
         </section>
 
         <!-- ================================================================== -->
-        <!-- TAB 3: NỀN TẢNG AI — TOÀN BỘ TÙY CHỈNH AI & ĐA API KEY (AUTO/MANUAL)-->
+        <!-- TAB 3: NỀN TẢNG AI — BỐ CỤC 4 TẦNG SIÊU GỌN (1 MÀN HÌNH)          -->
         <!-- ================================================================== -->
         <section id="sec-keys" class="section active" data-tab-role="ai-hub">
-          <h2>🤖 Nền Tảng AI — Toàn Bộ Cấu Hình AI &amp; Đa API Key (Auto / Manual)</h2>
-          <p class="desc">
-            Mọi cấu hình AI, danh sách API Key của 18 nền tảng, chế độ xoay vòng <strong>Tự động (Auto) / Thủ công (Manual)</strong>, văn phong, System Prompt, Từ điển &amp; Hồ sơ nhân vật đều tập trung duy nhất tại đây.
-          </p>
-
-          <!-- CARD 0: AUTO vs MANUAL KEY ORCHESTRATION MODE -->
-          <div class="card orchestration-card">
-            <div class="card-head-row" style="margin-bottom:10px">
-              <div>
-                <h3 style="margin:0">⚡ Chế Độ Điều Phối Đa API Key (Auto Pool vs Manual Control)</h3>
-                <div class="profile-meta">Chọn chạy hợp lực tự động mọi hãng AI hoặc khóa thủ công chính xác 1 Hãng + Model + Key.</div>
-              </div>
+          <!-- TẦNG 1: STICKY AI CONTROL STRIP (52–56px) -->
+          <div class="ai-sticky-strip" id="ai-sticky-strip">
+            <div class="seg-pill" role="tablist" aria-label="Chế độ điều phối AI">
+              <button id="btn-mode-auto" class="seg-btn active" data-pool-mode="parallel_all" type="button">⚡ Auto</button>
+              <button id="btn-mode-manual" class="seg-btn" data-pool-mode="manual" type="button">🎯 Thủ công</button>
+              <select id="opt-pool-mode" hidden aria-hidden="true">
+                <option value="parallel_all">Auto Pool</option>
+                <option value="manual">Manual Control</option>
+                <option value="primary_with_fallback">Primary + Fallback</option>
+              </select>
             </div>
 
-            <div class="grid-2" style="margin-bottom:12px">
-              <div class="field">
-                <label for="opt-pool-mode"><strong>Chế độ điều phối</strong></label>
-                <select id="opt-pool-mode">
-                  <option value="parallel_all">⚡ Tự động thay phiên &amp; Hợp lực (Auto Pool — Nhanh nhất · Mặc định)</option>
-                  <option value="manual">🎯 Tự chỉnh thủ công (Manual Control — Ghim Hãng / Model / Key)</option>
-                  <option value="primary_with_fallback">🔄 Ưu tiên 1 hãng chính — tự nhảy hãng khác 0ms khi lỗi</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="opt-per-key-concurrency">Số luồng song song trên mỗi Key: <strong id="val-per-key-concurrency">2</strong> luồng/Key</label>
-                <input id="opt-per-key-concurrency" type="range" min="1" max="3" step="1" />
-                <div id="val-total-concurrency" class="profile-meta" style="margin-top:4px">Tổng tốc độ song song hiện tại: 2 luồng</div>
-              </div>
+            <div class="micro-kpi-row" id="ai-micro-kpis">
+              <button id="kpi-chip-keys" class="micro-kpi" type="button" title="Xem thống kê chi tiết">🟢 0 Key • 0 Hãng</button>
+              <button id="kpi-chip-threads" class="micro-kpi" type="button" title="Số luồng song song">⚡ 2 luồng</button>
+              <button id="kpi-chip-images" class="micro-kpi" type="button" title="Số ảnh dịch hôm nay">🖼 0 ảnh</button>
             </div>
 
-            <!-- Dedicated Manual Control Panel (visible when poolMode === "manual") -->
-            <div id="manual-control-panel" class="manual-panel" hidden>
-              <div class="grid-3">
-                <div class="field">
-                  <label for="opt-manual-provider">Hãng AI ghim thủ công</label>
-                  <select id="opt-manual-provider"></select>
-                </div>
-                <div class="field">
-                  <label for="opt-manual-key">Key ưu tiên số 1</label>
-                  <select id="opt-manual-key"></select>
-                </div>
-                <div class="field">
-                  <label for="opt-manual-model">Model ghim cứng (để trống = theo Key)</label>
-                  <input id="opt-manual-model" placeholder="VD: gemini-3.5-flash-lite, gpt-4.1-mini…" />
-                </div>
-              </div>
-              <div class="grid-2" style="margin-top:10px">
-                <div class="field">
-                  <label for="opt-manual-concurrency">Số luồng song song thủ công: <strong id="val-manual-concurrency">3</strong> luồng (1–12)</label>
-                  <input id="opt-manual-concurrency" type="range" min="1" max="12" step="1" value="3" />
-                </div>
-                <div class="field checkbox-field">
-                  <label class="chk">
-                    <input id="opt-manual-fallback" type="checkbox" checked />
-                    <span>Chỉ đổi sang Key kế tiếp theo thứ tự ưu tiên khi Key đang chọn báo lỗi</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <div class="grid-3" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border)">
-              <div class="field checkbox-field">
-                <label class="chk">
-                  <input id="opt-model-fallback" type="checkbox" />
-                  <span><strong>Ma trận Key × Model 0ms:</strong> Tự đổi Model dự phòng khi chạm RPM</span>
-                </label>
-              </div>
-              <div class="field checkbox-field">
-                <label class="chk">
-                  <input id="opt-cross-provider-fallback" type="checkbox" />
-                  <span><strong>Cross-Provider 0ms:</strong> Tự nhảy sang hãng khác khi lỗi/429</span>
-                </label>
-              </div>
-              <div class="field checkbox-field">
-                <label class="chk">
-                  <input id="opt-hybrid-twostep" type="checkbox" checked />
-                  <span><strong>Dịch 2 bước Hybrid:</strong> OCR Vision → DeepSeek / Perplexity</span>
-                </label>
-              </div>
-            </div>
+            <button id="btn-focus-add-key" class="btn primary compact-btn" type="button">+ Thêm Key</button>
           </div>
 
-          <!-- CARD 1: UNIVERSAL KEY INSPECTOR & QUICK BULK ADD -->
-          <div class="card inspector-card">
-            <div class="card-head-row" style="margin-bottom:10px">
-              <div>
-                <h3 style="margin:0">🔍 Kiểm Tra &amp; Thêm Nhanh Mọi API Key (18 Hãng AI + Key Proxy)</h3>
-                <div id="uni-detect-badge" class="profile-meta">Dán 1 Key để kiểm tra hạn mức/số dư trực tiếp, hoặc dán nhiều Key (mỗi dòng 1 Key) để thêm hàng loạt vào Pool.</div>
+          <!-- TẦNG 2: 1-LINE QUICK INSPECTOR (~44px, inline expand khi cần) -->
+          <div class="ai-quick-bar card">
+            <div class="quick-input-row">
+              <div class="quick-input-wrap">
+                <textarea id="uni-key-input" class="quick-key-input" rows="1" placeholder="Dán API Key bất kỳ (Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek, Proxy)…"></textarea>
+                <span id="uni-inline-chip" class="inline-detect-chip" hidden>Gemini • FREE</span>
               </div>
-              <div class="btn-row">
-                <a id="uni-quick-key-link" class="btn ghost" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy Key miễn phí ↗</a>
-                <a id="uni-quick-usage-link" class="btn ghost" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Kiểm tra hạn mức ↗</a>
+              <button id="btn-uni-probe" class="btn ghost compact-btn" type="button">🔍 Check</button>
+              <button id="btn-uni-add" class="btn primary compact-btn" type="button">➕ Lưu</button>
+            </div>
+
+            <div class="quick-sub-row">
+              <span id="uni-detect-badge" class="quick-hint-text">Tự nhận diện tiền tố • Dán nhiều dòng để thêm hàng loạt</span>
+              <div class="quick-sub-actions">
+                <button id="btn-toggle-proxy-bar" class="btn-link-sm" type="button">⚙ Proxy / Tùy chỉnh</button>
+                <a id="uni-quick-key-link" class="btn-link-sm" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy Key ↗</a>
+                <a id="uni-quick-usage-link" class="btn-link-sm" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Hạn mức ↗</a>
               </div>
             </div>
 
-            <div class="field">
-              <label for="uni-key-input"><strong>Dán 1 hoặc nhiều API Key (AQ., AIza, gsk_, sk-or-v1-, sk-ant-, xai-, pplx-, ghp_, sk-… và Key Proxy)</strong></label>
-              <textarea id="uni-key-input" rows="3" placeholder="Dán 1 Key để kiểm tra hoặc nhiều Key (mỗi dòng 1 Key) để thêm cùng lúc vào Pool…"></textarea>
+            <!-- Inline Expand A: Proxy / Custom Base URL + Model (chỉ hiện khi cần) -->
+            <div id="quick-proxy-expand" class="quick-expand-row" hidden>
+              <select id="uni-provider-select" aria-label="Hãng AI"></select>
+              <input id="uni-model-input" placeholder="Model ID (để trống = ⭐ Đề xuất)" />
+              <input id="uni-base-url" placeholder="Base URL (Proxy / Ollama / LM Studio)" />
+              <select id="uni-api-format" aria-label="Chuẩn API">
+                <option value="openai">Chuẩn OpenAI</option>
+                <option value="gemini">Chuẩn Gemini</option>
+                <option value="anthropic">Chuẩn Claude</option>
+              </select>
             </div>
 
-            <div class="grid-3" style="margin-top:10px">
-              <div class="field">
-                <label for="uni-provider-select">Hãng AI (mặc định tự nhận diện)</label>
-                <select id="uni-provider-select"></select>
+            <!-- Inline Expand B: 2-line Probe Result (chỉ hiện khi bấm Check) -->
+            <div id="uni-probe-result" class="probe-compact-card" hidden>
+              <div class="probe-compact-top">
+                <span id="probe-badge" class="mini-pill free">🟢 OK</span>
+                <strong id="probe-title" class="ellipsis-text">Kết quả kiểm tra trực tiếp</strong>
+                <span id="probe-summary" class="ellipsis-text probe-compact-sub"></span>
+                <button id="btn-probe-close" class="icon-close-sm" type="button" aria-label="Đóng">×</button>
               </div>
-              <div class="field">
-                <label for="uni-model-input">Model (để trống = tự chọn Vision nhanh nhất)</label>
-                <input id="uni-model-input" placeholder="VD: gemini-3.5-flash-lite, llama-4-scout…" />
-              </div>
-              <div class="field">
-                <label for="uni-base-url">Base URL (tùy chọn cho Key Proxy / Ollama)</label>
-                <input id="uni-base-url" placeholder="Để trống nếu dùng API gốc của hãng" />
-              </div>
-            </div>
-
-            <div class="btn-row" style="margin-top:12px">
-              <button id="btn-uni-probe" class="btn ghost" type="button">⚡ Kiểm tra trực tiếp Key này</button>
-              <button id="btn-uni-add" class="btn primary" type="button">➕ Thêm vào Pool chạy song song</button>
-              <span id="uni-add-status" class="profile-meta" style="align-self:center"></span>
-            </div>
-
-            <div id="uni-probe-result" class="probe-result-card" hidden>
-              <div class="card-head-row">
-                <strong id="probe-title">Kết quả kiểm tra trực tiếp</strong>
-                <span id="probe-badge" class="tier-badge free">🟢 Sẵn sàng</span>
-              </div>
-              <div id="probe-summary" class="profile-meta" style="margin-top:6px"></div>
-              <div class="grid-2" style="margin-top:10px">
-                <div class="field">
-                  <label for="probe-model-select">Danh sách Model khả dụng trên Key này</label>
-                  <select id="probe-model-select"></select>
-                </div>
-                <div class="field" style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">
-                  <button id="btn-probe-add" class="btn primary" type="button">➕ Thêm Key &amp; Model này vào Pool</button>
-                  <a id="probe-key-link" class="btn ghost" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Trang Key ↗</a>
-                  <a id="probe-usage-link" class="btn ghost" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Hạn mức ↗</a>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- CARD 2: UNIFIED PARALLEL MULTI-AI KEY POOL -->
-          <div class="card">
-            <div class="card-head-row" style="margin-bottom:10px">
-              <div>
-                <h3 style="margin:0">🔑 Danh Sách Toàn Bộ Key Trong Universal Pool</h3>
-                <div id="pool-summary-line" class="profile-meta">Đang đọc trạng thái Universal Multi-AI Pool…</div>
-              </div>
-              <div class="btn-row">
-                <button id="btn-refresh-pool" class="btn ghost" type="button">↻ Cập nhật</button>
-                <button id="btn-test-all-keys" class="btn primary" type="button">🧪 Test tất cả Key</button>
+              <div class="probe-compact-bot">
+                <select id="probe-model-select" aria-label="Chọn Model từ API"></select>
+                <button id="btn-probe-add" class="btn primary compact-btn" type="button">➕ Đưa vào Pool</button>
+                <a id="probe-key-link" class="btn ghost compact-btn" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Key ↗</a>
+                <a id="probe-usage-link" class="btn ghost compact-btn" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Hạn mức ↗</a>
               </div>
             </div>
             <div id="shared-project-banner" class="shared-warn-banner" hidden></div>
-            <div id="uni-keys-list" class="keys-list" style="margin-top:10px"></div>
+            <div id="uni-add-status" class="quick-status-line" hidden></div>
           </div>
 
-          <!-- CARD 3: AI BEHAVIOR, PROMPT, TOKEN SAVER, GLOSSARY & CHARACTER PROFILES -->
-          <div class="card">
-            <h3>🧠 Tùy Chỉnh Hành Vi AI, Tiết Kiệm Token &amp; Hồ Sơ Nhân Vật</h3>
-            <div class="grid-2" style="margin-bottom:10px">
-              <div class="field">
-                <label for="opt-comic-style">Văn phong dịch truyện mặc định</label>
-                <select id="opt-comic-style"></select>
+          <!-- TẦNG 3: DẢI ĐỀ XUẤT 1 CHẠM + LỌC 1 DÒNG + LƯỚI 18 HÃNG AI SIÊU GỌN -->
+          <div class="ai-tier3-wrap">
+            <!-- 3.1 Quick AI Presets Strip (cuộn ngang 1 dòng 38px) -->
+            <div class="presets-strip-row">
+              <span class="strip-label">Đề xuất 1 chạm:</span>
+              <div id="ai-presets-strip" class="h-scroll-strip" role="group" aria-label="Đề xuất cấu hình AI"></div>
+            </div>
+
+            <!-- 3.2 Horizontal 1-Line Filter Bar + Compact Search -->
+            <div class="ai-filter-bar">
+              <div id="provider-filter-row" class="h-scroll-strip">
+                <button class="filter-pill compact-chip active" data-filter="all" type="button">Tất cả (18)</button>
+                <button class="filter-pill compact-chip" data-filter="pooled" type="button">🟢 Đã gắn Key</button>
+                <button class="filter-pill compact-chip" data-filter="free" type="button">🆓 Miễn phí</button>
+                <button class="filter-pill compact-chip" data-filter="paid" type="button">💳 Trả phí</button>
+                <button class="filter-pill compact-chip" data-filter="vision" type="button">👁 Vision</button>
+                <button class="filter-pill compact-chip" data-filter="twostep" type="button">📝 2-Step</button>
               </div>
-              <div class="field checkbox-field">
-                <label class="chk">
-                  <input id="opt-smart-token-saver" type="checkbox" />
-                  <span><strong>⚡ Siêu tiết kiệm Token:</strong> Bỏ trường <code>"o"</code> khi chỉ nghe tiếng Việt (~45% token)</span>
-                </label>
-              </div>
-              <div class="field checkbox-field">
-                <label class="chk">
-                  <input id="opt-turbo-manhwa" type="checkbox" />
-                  <span><strong>Turbo Fast-Scan Manhwa:</strong> Gộp 3–4 lát/lần gọi (nhanh 3–4×)</span>
-                </label>
-              </div>
+              <input id="ai-provider-search" class="compact-search" placeholder="🔍 Tìm hãng / model…" />
             </div>
-            <div class="field" style="margin-bottom:12px">
-              <label for="opt-custom-system-prompt">System Prompt bổ sung nâng cao (tùy chọn)</label>
-              <textarea id="opt-custom-system-prompt" rows="2" placeholder="VD: Dịch tự nhiên theo phong cách truyện xuất bản, giữ nguyên tên chiêu thức tiếng Nhật…"></textarea>
-            </div>
-            <div style="border-top:1px dashed var(--border);padding-top:12px;margin-bottom:12px">
-              <h4 style="margin:0 0 8px">📖 Từ điển thuật ngữ (Glossary)</h4>
-              <div id="glossary-list"></div>
-              <button id="btn-add-glossary" class="btn ghost sm" type="button">+ Thêm thuật ngữ</button>
-            </div>
-            <div style="border-top:1px dashed var(--border);padding-top:12px">
-              <h4 style="margin:0 0 8px">👤 Hồ sơ bộ truyện &amp; Khóa xưng hô (NV)</h4>
-              <div id="profiles-list"></div>
-            </div>
+
+            <!-- 3.3 Compact Provider Grid (2 cols Mobile, 3-4 cols PC, height 68-76px, ZERO text overflow!) -->
+            <div id="providers-grid" class="compact-providers-grid"></div>
+            <div id="ai-hub-active-summary" class="compact-grid-footer">Đang tải 18 nền tảng AI…</div>
           </div>
 
-          <!-- CARD 4: 18 AI PROVIDERS CATALOG & PER-AI USAGE STATS -->
-          <div class="card">
-            <div class="card-head-row" style="margin-bottom:10px">
-              <div>
-                <h3 style="margin:0">📊 Danh Mục 18 Nền Tảng AI &amp; Thống Kê Riêng Từng Con AI</h3>
-                <div id="ai-hub-active-summary" class="profile-meta">Đang tải 18 nền tảng AI…</div>
+          <!-- TẦNG 4: 4 MỤC MỞ RỘNG GỌN GÀNG (MẶC ĐỊNH ĐÓNG, CAO 46px) -->
+          <div class="ai-accordions">
+            <!-- Accordion 1: Tốc độ, Tiết kiệm Token & Điều phối -->
+            <details class="card ai-acc" id="acc-speed-token">
+              <summary class="ai-acc-summary">
+                <span class="ai-acc-title">⚡ Tốc Độ, Tiết Kiệm Token &amp; Điều Phối Đa Hãng</span>
+                <span id="acc-speed-meta" class="ai-acc-meta">Gộp 4 ảnh • Tiết kiệm Token: Bật • 2 luồng/Key</span>
+              </summary>
+              <div class="ai-acc-body">
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Mức nén ảnh (đề xuất sẵn):</span>
+                  <div id="chips-img-compress" class="chip-row-wrap"></div>
+                </div>
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Gộp lát Manhwa mỗi request:</span>
+                  <div id="chips-manhwa-batch" class="chip-row-wrap"></div>
+                </div>
+                <div class="grid-2" style="margin-top:10px">
+                  <div class="field">
+                    <label for="opt-per-key-concurrency">Luồng song song mỗi Key: <strong id="val-per-key-concurrency">2</strong> (Đề xuất: 2)</label>
+                    <input id="opt-per-key-concurrency" type="range" min="1" max="3" step="1" />
+                    <div id="val-total-concurrency" class="profile-meta">Tổng tốc độ song song: 2 luồng</div>
+                  </div>
+                  <div class="field">
+                    <label for="opt-hybrid-ocr-provider">Nền tảng Vision OCR phụ trợ (cho DeepSeek / Perplexity)</label>
+                    <select id="opt-hybrid-ocr-provider"></select>
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-top:8px">
+                  <label class="chk"><input id="opt-smart-token-saver" type="checkbox" /><span><strong>Siêu tiết kiệm Token:</strong> Bỏ trường <code>"o"</code> khi chỉ nghe tiếng Việt (~45% token)</span></label>
+                  <label class="chk"><input id="opt-turbo-manhwa" type="checkbox" /><span><strong>Turbo Fast-Scan Manhwa:</strong> Skip nhanh ảnh trơn 0 token &amp; gộp lát</span></label>
+                  <label class="chk"><input id="opt-model-fallback" type="checkbox" /><span><strong>Ma trận Key × Model 0ms:</strong> Tự đổi Model dự phòng khi chạm RPM 429</span></label>
+                  <label class="chk"><input id="opt-cross-provider-fallback" type="checkbox" /><span><strong>Cross-Provider 0ms:</strong> Tự nhảy hãng AI khác khi lỗi / cạn hạn mức</span></label>
+                  <label class="chk"><input id="opt-hybrid-twostep" type="checkbox" checked /><span><strong>Dịch 2 bước Hybrid:</strong> OCR Vision → DeepSeek / Perplexity</span></label>
+                </div>
               </div>
-              <div class="btn-row">
-                <button id="btn-reset-today-usage" class="btn ghost" type="button">🔄 Đặt lại thống kê hôm nay</button>
+            </details>
+
+            <!-- Accordion 2: Tham số AI nâng cao & Thủ công Manual -->
+            <details class="card ai-acc" id="acc-advanced-params">
+              <summary class="ai-acc-summary">
+                <span class="ai-acc-title">🎛 Tham Số AI Nâng Cao &amp; Chế Độ Thủ Công</span>
+                <span id="acc-params-meta" class="ai-acc-meta">Temp 0.25 • Ngữ cảnh 10 câu • 2048 tok</span>
+              </summary>
+              <div class="ai-acc-body">
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Độ sáng tạo (Temperature): <strong id="val-temperature">0.25</strong></span>
+                  <div class="chip-slider-row">
+                    <div id="chips-temperature" class="chip-row-wrap"></div>
+                    <input id="opt-temperature" type="range" min="0" max="1" step="0.05" value="0.25" style="max-width:160px" />
+                  </div>
+                </div>
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Bộ nhớ ngữ cảnh (Rolling Context):</span>
+                  <div id="chips-context-window" class="chip-row-wrap"></div>
+                </div>
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Giới hạn Output Tokens (maxOutputTokens):</span>
+                  <div id="chips-output-tokens" class="chip-row-wrap"></div>
+                </div>
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Bộ lọc an toàn Gemini (Safety Threshold):</span>
+                  <div id="chips-safety-mode" class="chip-row-wrap"></div>
+                </div>
+
+                <!-- Manual Mode Pinning & Failover Priority Order -->
+                <div id="manual-control-panel" class="manual-panel" style="margin-top:10px">
+                  <div class="grid-3">
+                    <div class="field">
+                      <label for="opt-manual-provider">Hãng AI ghim thủ công</label>
+                      <select id="opt-manual-provider"></select>
+                    </div>
+                    <div class="field">
+                      <label for="opt-manual-key">Key ưu tiên số 1</label>
+                      <select id="opt-manual-key"></select>
+                    </div>
+                    <div class="field">
+                      <label for="opt-manual-model">Model ghim cứng (tùy chọn)</label>
+                      <input id="opt-manual-model" placeholder="Để trống = theo Key" />
+                    </div>
+                  </div>
+                  <div class="grid-2" style="margin-top:8px">
+                    <div class="field">
+                      <label for="opt-manual-concurrency">Luồng song song thủ công: <strong id="val-manual-concurrency">3</strong> (1–12)</label>
+                      <input id="opt-manual-concurrency" type="range" min="1" max="12" step="1" value="3" />
+                    </div>
+                    <label class="chk"><input id="opt-manual-fallback" type="checkbox" checked /><span>Chỉ đổi sang Key kế tiếp khi Key đang chọn báo lỗi</span></label>
+                  </div>
+                  <div style="margin-top:10px">
+                    <span class="acc-group-lbl">Thứ tự ưu tiên Hãng AI (Failover / Thủ công):</span>
+                    <div id="provider-priority-list" class="priority-order-list"></div>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Accordion 3: Văn phong, Prompt & Từ điển thuật ngữ -->
+            <details class="card ai-acc" id="acc-style-prompt">
+              <summary class="ai-acc-summary">
+                <span class="ai-acc-title">🧠 Văn Phong Dịch, Mẫu Prompt &amp; Từ Điển Thuật Ngữ</span>
+                <span id="acc-style-meta" class="ai-acc-meta">Tự động • 0 thuật ngữ</span>
+              </summary>
+              <div class="ai-acc-body">
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Văn phong dịch đề xuất (1 chạm):</span>
+                  <div id="chips-comic-style" class="chip-row-wrap"></div>
+                  <select id="opt-comic-style" hidden aria-hidden="true"></select>
+                </div>
+                <div class="acc-chip-group">
+                  <span class="acc-group-lbl">Mẫu quy tắc xưng hô nhanh:</span>
+                  <div id="chips-pronoun-rule" class="chip-row-wrap"></div>
+                </div>
+                <div class="field" style="margin-top:8px">
+                  <div class="card-head-row" style="margin-bottom:4px">
+                    <label for="opt-custom-system-prompt" style="margin:0">System Prompt bổ sung nâng cao</label>
+                    <button id="btn-reset-prompt" class="btn ghost compact-btn" type="button">↺ Mẫu chuẩn</button>
+                  </div>
+                  <textarea id="opt-custom-system-prompt" rows="2" placeholder="VD: Dịch tự nhiên theo phong cách truyện xuất bản…"></textarea>
+                </div>
+                <div style="border-top:1px dashed var(--border);padding-top:10px;margin-top:10px">
+                  <div class="card-head-row" style="margin-bottom:8px">
+                    <strong style="font-size:13px">📖 Từ điển thuật ngữ (Glossary)</strong>
+                    <div class="btn-row">
+                      <button id="btn-load-sample-glossary" class="btn ghost compact-btn" type="button">⚡ Nạp mẫu Game/Cổ trang</button>
+                      <button id="btn-add-glossary" class="btn ghost compact-btn" type="button">+ Thêm dòng</button>
+                    </div>
+                  </div>
+                  <div id="glossary-list"></div>
+                </div>
+                <div style="border-top:1px dashed var(--border);padding-top:10px;margin-top:10px">
+                  <strong style="font-size:13px;display:block;margin-bottom:6px">👤 Hồ sơ bộ truyện &amp; Khóa xưng hô (NV)</strong>
+                  <div id="profiles-list"></div>
+                </div>
+              </div>
+            </details>
+
+            <!-- Accordion 4: Bảng thống kê chi tiết từng con AI & từng Key -->
+            <details class="card ai-acc" id="acc-ai-stats">
+              <summary class="ai-acc-summary">
+                <span class="ai-acc-title">📊 Bảng Thống Kê Chi Tiết Từng Con AI &amp; Từng Key</span>
+                <span id="acc-stats-meta" class="ai-acc-meta">Hôm nay: 0 ảnh • 0 tok • $0.00</span>
+              </summary>
+              <div class="ai-acc-body">
+                <div class="card-head-row" style="margin-bottom:10px">
+                  <span id="pool-summary-line" class="profile-meta">Đang đọc trạng thái Universal Multi-AI Pool…</span>
+                  <div class="btn-row">
+                    <button id="btn-refresh-pool" class="btn ghost compact-btn" type="button">↻ Cập nhật</button>
+                    <button id="btn-test-all-keys" class="btn primary compact-btn" type="button">🧪 Test tất cả</button>
+                    <button id="btn-reset-today-usage" class="btn ghost compact-btn" type="button">🔄 Reset hôm nay</button>
+                    <button id="btn-export-stats-csv" class="btn ghost compact-btn" type="button">📥 Xuất CSV</button>
+                  </div>
+                </div>
+                <div class="stats-table-wrap">
+                  <table class="ai-stats-table">
+                    <thead>
+                      <tr>
+                        <th>Hãng AI</th>
+                        <th>Gói</th>
+                        <th>Ảnh (Nay/Tổng)</th>
+                        <th>Lượt (OK/429)</th>
+                        <th>Tokens (In/Out)</th>
+                        <th>Hạn mức gần nhất</th>
+                        <th>Chi phí</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ai-stats-tbody"></tbody>
+                  </table>
+                </div>
+                <div style="margin-top:12px">
+                  <strong style="font-size:12.5px;display:block;margin-bottom:6px">🔑 Toàn bộ Key trong Universal Pool</strong>
+                  <div id="uni-keys-list" class="keys-list"></div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- FOCUSED PROVIDER DETAIL DRAWER (PC Side Drawer 580px / Android Bottom Sheet) -->
+          <div id="provider-drawer-backdrop" class="drawer-backdrop" hidden>
+            <div id="provider-drawer" class="provider-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-provider-title">
+              <div class="drawer-drag-handle"></div>
+              <div class="drawer-head">
+                <div class="drawer-title-group">
+                  <h3 id="drawer-provider-title" class="ellipsis-text">Google Gemini</h3>
+                  <span id="drawer-tier-badge" class="mini-pill free">🆓 MIỄN PHÍ</span>
+                </div>
+                <div class="drawer-head-actions">
+                  <a id="drawer-key-link" class="btn ghost compact-btn" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">🔑 Lấy Key ↗</a>
+                  <a id="drawer-usage-link" class="btn ghost compact-btn" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">📊 Hạn mức ↗</a>
+                  <button id="btn-drawer-close" class="icon-close-sm" type="button" aria-label="Đóng ngăn">×</button>
+                </div>
+              </div>
+
+              <div class="drawer-body">
+                <!-- Smart Model Selector with 1-Click Recommended Chips -->
+                <div class="drawer-section">
+                  <div class="card-head-row" style="margin-bottom:6px">
+                    <strong style="font-size:13px">🤖 Chọn Model (Có đề xuất sẵn)</strong>
+                    <button id="btn-drawer-fetch-models" class="btn ghost compact-btn" type="button">↻ Tải từ API</button>
+                  </div>
+                  <div id="drawer-quick-models" class="chip-row-wrap" style="margin-bottom:8px"></div>
+                  <select id="drawer-model-select" aria-label="Danh sách đầy đủ Model của hãng"></select>
+                  <div id="drawer-model-advice" class="drawer-model-advice">👁 Vision trực tiếp • ⚡ Rất nhanh • 🆓 Miễn phí</div>
+
+                  <!-- Optional Custom Model ID & Base URL + Local/Proxy Templates -->
+                  <div id="drawer-proxy-templates" class="chip-row-wrap" style="margin-top:8px" hidden></div>
+                  <div class="grid-2" style="margin-top:8px">
+                    <input id="drawer-custom-model" placeholder="Nhập tay Model ID tùy chỉnh (tùy chọn)" />
+                    <input id="drawer-base-url" placeholder="Base URL tùy chỉnh (Proxy / Local)" />
+                  </div>
+                </div>
+
+                <!-- Thin 44px Key Rows for this Provider -->
+                <div class="drawer-section">
+                  <div class="card-head-row" style="margin-bottom:8px">
+                    <strong style="font-size:13px">🔑 Danh sách API Key của hãng này</strong>
+                    <button id="btn-drawer-test-all" class="btn ghost compact-btn" type="button">⚡ Test tất cả Key</button>
+                  </div>
+                  <div id="drawer-keys-list" class="drawer-keys-list"></div>
+                  <div class="drawer-add-key-box">
+                    <textarea id="drawer-add-key-input" rows="2" placeholder="Dán 1 hoặc nhiều API Key (mỗi dòng 1 Key)…"></textarea>
+                    <button id="btn-drawer-add-keys" class="btn primary compact-btn" type="button">+ Thêm Key</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="drawer-foot">
+                <span id="drawer-mini-stats" class="ellipsis-text profile-meta">Hôm nay: 0 ảnh • 0 tok • $0.00</span>
+                <button id="btn-drawer-save" class="btn primary compact-btn" type="button">💾 Lưu &amp; Áp dụng</button>
               </div>
             </div>
-
-            <div class="provider-filter-row" id="provider-filter-row">
-              <button class="filter-pill active" data-filter="all" type="button">Tất cả (18)</button>
-              <button class="filter-pill" data-filter="free" type="button">🆓 Miễn phí / Free Tier</button>
-              <button class="filter-pill" data-filter="paid" type="button">💳 Trả phí</button>
-              <button class="filter-pill" data-filter="pooled" type="button">🟢 Đang chạy trong Pool</button>
-            </div>
-
-            <div id="providers-grid" class="providers-grid"></div>
           </div>
         </section>
 

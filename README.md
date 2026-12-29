@@ -1,8 +1,8 @@
 <div align="center">
 
-![Wipe Gemini Free — Chrome Extension & Android APK](./docs/images/banner-hero.svg)
+![Wipe AI Free — Chrome Extension & Android APK](./docs/images/banner-hero.svg)
 
-# Wipe Gemini Free — Dịch Truyện Tranh AI Siêu Tốc (PC Extension + Android APK)
+# Wipe AI Free — Dịch Truyện Tranh Đa AI Siêu Tốc (PC Extension + Android APK)
 
 **100% Miễn phí (BYOK) • Không cần tài khoản • Chạy song song 18 nền tảng AI • Khử đè chữ 100% • Chặn quảng cáo chuẩn AdGuard • Audio Chị Google 1x–3x**
 
@@ -70,7 +70,7 @@
 
 ## 1. Tổng Quan & Triết Lý Thiết Kế
 
-**Wipe Gemini Free** là bộ công cụ chuyên biệt **100% cho đọc & dịch truyện tranh** (Manga Nhật, Manhwa Hàn, Manhua Trung, Webtoon cuộn dọc, Comic Âu Mỹ) trên cả **PC (Chrome Extension MV3)** và **điện thoại Android (`.APK`)** từ cùng một lõi mã nguồn duy nhất (Single Source of Truth).
+**Wipe AI Free** là bộ công cụ chuyên biệt **100% cho đọc & dịch truyện tranh** (Manga Nhật, Manhwa Hàn, Manhua Trung, Webtoon cuộn dọc, Comic Âu Mỹ) trên cả **PC (Chrome Extension MV3)** và **điện thoại Android (`.APK`)** từ cùng một lõi mã nguồn duy nhất (`./wipe-AI-free-extension`, Single Source of Truth).
 
 - **100% Miễn phí · BYOK (Bring Your Own Key):** Không thu phí, không nạp xu, không paywall, không bắt đăng nhập tài khoản.
 - **Lưu trữ cục bộ & Riêng tư tuyệt đối:** Toàn bộ API Key, lịch sử đọc, tủ truyện và hồ sơ nhân vật nằm hoàn toàn trên thiết bị của bạn — không đi qua máy chủ trung gian. Xem chi tiết tại [SECURITY.md](./SECURITY.md).
@@ -114,10 +114,12 @@
   - **Bóng viền gai đen ruột trắng & khung hệ thống RPG:** Giữ nguyên viền gai, xóa sạch lòng trắng hoặc phủ gọn đúng tông nền hộp.
 - **4 chế độ hiển thị chuyển tức thì `0 API call`:** `Auto` · `Wipe` · `Cổ điển` · `Gọn` — kèm **Live Preview 8 mẫu bóng thoại** ngay trong trang Cài đặt.
 
-### 2.3. Kho Đa Nền Tảng AI Hợp Nhất (`UniversalKeyPoolManager` — Auto Pool vs Manual Control)
-- **Bộ chọn chế độ điều phối rõ ràng:**
-  - **`⚡ Tự động thay phiên & Hợp lực (Auto Pool)`** *(Mặc định)*: Dán hàng loạt nhiều API Key từ 18 hãng AI + Key Proxy vào 1 Pool duy nhất — tự nhận diện tiền tố (`AQ.`, `AIza`, `gsk_`, `sk-or-v1-`, `sk-ant-`, `xai-`, `pplx-`, `ghp_`, `fw_`, `sk-`…), chạy **song song luân phiên** và đổi Key/Model `0ms` khi chạm RPM 429.
-  - **`🎯 Tự chỉnh thủ công (Manual Control)`**: Ghim cứng chính xác 1 Hãng AI + 1 Model + 1 Key ưu tiên, tùy chỉnh số luồng `1–12` và bật/tắt tùy chọn *"Chỉ đổi sang Key kế tiếp khi Key đang chọn báo lỗi"*.
+### 2.3. Tab "Nền Tảng AI" 4 Tầng Siêu Gọn • Kho 18 Hãng & 5 Đề Xuất 1 Chạm (`UniversalKeyPoolManager`)
+- **Bố cục 4 tầng bao quát 1 màn hình (chống tràn chữ tuyệt đối PC & Android 360px):**
+  1. **Tầng 1 (Sticky Strip 52px):** Chuyển 1 chạm **`⚡ Auto`** (hợp lực song song mọi Key & Failover 0ms) ↔ **`🎯 Thủ công`** (ghim Hãng/Model/Key + luồng `1–12`), Micro KPI (`🟢 Key • Hãng`, `⚡ Luồng`, `🖼 Ảnh`) và nút `+ Thêm Key`.
+  2. **Tầng 2 (Quick Inspector 1 dòng):** Tự nhận diện tiền tố (`AQ.`, `AIza`, `gsk_`, `sk-or-v1-`, `sk-ant-`, `xai-`, `pplx-`, `ghp_`, `fw_`, `sk-`…), dán nhiều dòng thêm hàng loạt, mở rộng nội tuyến Proxy & kết quả Check.
+  3. **Tầng 3 (5 Đề Xuất 1 Chạm + Lưới 18 Hãng AI thẻ 2 dòng + Drawer):** Chạm 1 lần để nạp cấu hình sẵn (`⭐ Free Siêu Tốc`, `🪙 Siêu Tiết Kiệm Token`, `⚔ Cổ Trang/Manhua`, `💎 Chất Lượng Cao`, `🏠 Local/Proxy`); chạm thẻ hãng bất kỳ để mở **Ngăn Chi Tiết (Side Drawer PC / Bottom Sheet Android)** chọn Model có nhãn `⭐ Đề xuất`, tải live model từ API và quản lý từng Key.
+  4. **Tầng 4 (4 Accordion mặc định đóng gọn):** Nén ảnh & Gộp lát 1–4 • Tham số AI (Temperature, Rolling Context, `maxOutputTokens`, Safety) • Văn phong, Prompt & Từ điển mẫu • Bảng thống kê từng hãng & xuất `.CSV`.
 - **Chẩn đoán lỗi chuẩn 9 mã (`errorDiagnostics.js`):** Phân biệt rõ `QUOTA_DAILY_EXHAUSTED` (hết lượt ngày — dừng báo ngay, không treo chờ vô ích), `TOKEN_LIMIT_EXCEEDED`, `RATE_LIMIT_RPM`, `AUTH_KEY_INVALID`, `BAD_REQUEST_400` (tự động thử lại bằng Minimal Safe Payload), `SAFETY_BLOCKED`, `REQUEST_SEND_FAILED`.
 - **Phát hiện Shared-Project Keys:** Cảnh báo sớm khi nhiều Gemini Key cùng tạo trong 1 Google Cloud Project bị dùng chung hạn mức.
 - **Thống kê & Kiểm tra hạn mức trực tiếp:** Đếm ảnh đã dịch, token đầu vào/ra, chi phí ước tính theo từng hãng AI + kiểm tra trực tiếp số dư trên OpenRouter, DeepSeek, Proxy OneAPI/NewAPI.
@@ -149,7 +151,7 @@
 - **Thanh Toolbar Android 1 hàng cố định tách lớp tuyệt đối với `WebView` tăng tốc phần cứng (`LAYER_TYPE_HARDWARE`):** Không bao giờ che ô tìm kiếm Google; hỗ trợ Toàn màn hình (`⛶`), Khóa xoay, Lọc đêm, **cuộn 75% trang bằng phím âm lượng**, **thanh kéo tiến độ nhảy nhanh ảnh `#N`**, và **Lưu chap đọc Offline**.
 - **Hệ thống tự động báo cập nhật phiên bản (`GitHubUpdateManager.kt`):**
   - Tự kiểm tra phiên bản mới từ GitHub Releases khi khởi động (giãn nhịp 6 giờ/lần) và kiểm tra thủ công bất cứ lúc nào trong **Hồ sơ → 11. Giới thiệu**.
-  - Hiển thị số phiên bản đang cài (`v2.2.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên **Trang chủ**.
+  - Hiển thị số phiên bản đang cài (`v2.3.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên **Trang chủ**.
   - Hộp thoại Material 3 hiển thị rõ `vHiệnTại → vMớiNhất`, dung lượng file `.apk`, nội dung Changelog, nút **Bỏ qua bản này** và nút **Tải & Cài đặt ngay** qua `DownloadManager` + `FileProvider`.
 
 ---
@@ -191,11 +193,11 @@
 
 </div>
 
-1. Tải gói mới nhất: [`chrome-extension-latest.zip`](https://github.com/PhungVanCuong/silent-prism/releases/latest/download/chrome-extension-latest.zip) và giải nén ra một thư mục cố định (ví dụ `D:\wipe-gemini-extension`).
+1. Tải gói mới nhất: [`chrome-extension-latest.zip`](https://github.com/PhungVanCuong/silent-prism/releases/latest/download/chrome-extension-latest.zip) và giải nén ra một thư mục cố định (hoặc dùng thẳng thư mục `./wipe-AI-free-extension` nếu clone repo).
 2. Trên Chrome / Edge / Brave / Cốc Cốc, truy cập `chrome://extensions` (hoặc `edge://extensions`).
 3. Bật công tắc **Developer mode (Chế độ cho nhà phát triển)** ở góc trên bên phải.
-4. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục vừa giải nén (chứa tệp `manifest.json`).
-5. Bấm biểu tượng mảnh ghép trên thanh trình duyệt → **Ghim (Pin)** **Wipe Gemini Free** để bật dịch truyện nhanh chỉ với 1 click.
+4. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục `wipe-AI-free-extension` (hoặc thư mục vừa giải nén chứa `manifest.json`).
+5. Bấm biểu tượng mảnh ghép trên thanh trình duyệt → **Ghim (Pin)** **Wipe AI Free** để bật dịch truyện nhanh chỉ với 1 click.
 
 > **Khi cập nhật bản Extension mới:** Tải lại `chrome-extension-latest.zip`, giải nén đè vào đúng thư mục cũ rồi bấm nút **Reload (↻)** trong `chrome://extensions` — toàn bộ API Key và cấu hình vẫn được giữ nguyên.
 
@@ -326,7 +328,7 @@ silent-prism/
 ├── SECURITY.md                          # Chính sách bảo mật Local-First BYOK
 ├── LICENSE                              # Giấy phép MIT
 ├── docs/images/                         # 7 sơ đồ minh họa SVG chất lượng cao cho README
-├── wipe-gemini-free-extension/          # Mã nguồn Chrome Extension Manifest V3 (PC + lõi chung)
+├── wipe-AI-free-extension/          # Mã nguồn Chrome Extension Manifest V3 (PC + lõi chung)
 │   ├── manifest.json                    # Đồng bộ version tự động từ version.json
 │   ├── src/background/                  # Service Worker, SSE Streaming, Multi-AI, AdBlock DNR
 │   ├── src/content/                     # Comic Engine, AntiOverlap, Canvas Wiper, Dock, AdBlock
@@ -356,12 +358,13 @@ silent-prism/
 node scripts/sync-version.mjs
 node scripts/sync-to-android.mjs
 
-# 2. Chạy đầy đủ 6 bộ kiểm thử tự động (78+ test cases)
-npm --prefix wipe-gemini-free-extension test
+# 2. Chạy đầy đủ 7 bộ kiểm thử tự động (83+ test cases)
+npm --prefix wipe-AI-free-extension test
 node tests/android-shim.test.mjs
 node tests/master-upgrade.test.mjs
 node tests/v3-universal-upgrade.test.mjs
 node tests/fumetto-performance-4tab.test.mjs
+node tests/ai-hub-compact-rename.test.mjs
 node tests/release-and-updater.test.mjs
 ```
 
@@ -374,7 +377,7 @@ node tests/release-and-updater.test.mjs
 
 ### Tài liệu bổ sung theo từng nền tảng
 - Đặc tả Hiệu năng 60–120FPS & 4 Tab Fumetto: [docs/architecture/FUMETTO_PERFORMANCE_UX_SPEC.md](./docs/architecture/FUMETTO_PERFORMANCE_UX_SPEC.md)
-- Chi tiết Chrome Extension: [wipe-gemini-free-extension/README.md](./wipe-gemini-free-extension/README.md)
+- Chi tiết Chrome Extension: [wipe-AI-free-extension/README.md](./wipe-AI-free-extension/README.md)
 - Chi tiết build & ký số Android APK: [android-app/README-ANDROID.md](./android-app/README-ANDROID.md)
 - Đặc tả UI Fumetto Android: [android-app/FUMETTO_UI_SPEC.md](./android-app/FUMETTO_UI_SPEC.md)
 

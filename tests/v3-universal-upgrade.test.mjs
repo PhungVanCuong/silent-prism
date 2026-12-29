@@ -19,36 +19,36 @@ import {
   sanitizeBubbleText,
   prepareTextForSpeech,
   segmentMultilingualSpeech
-} from "../wipe-gemini-free-extension/src/shared/textSanitizer.js";
-import { normalizeStreamBubble } from "../wipe-gemini-free-extension/src/shared/stream-parser.js";
-import { normalizeVisionBlocks } from "../wipe-gemini-free-extension/src/shared/json-parser.js";
-import { buildUtteranceSegments } from "../wipe-gemini-free-extension/src/shared/tts-engine.js";
+} from "../wipe-AI-free-extension/src/shared/textSanitizer.js";
+import { normalizeStreamBubble } from "../wipe-AI-free-extension/src/shared/stream-parser.js";
+import { normalizeVisionBlocks } from "../wipe-AI-free-extension/src/shared/json-parser.js";
+import { buildUtteranceSegments } from "../wipe-AI-free-extension/src/shared/tts-engine.js";
 import {
   AI_PROVIDERS,
   autoDetectKeyProvider
-} from "../wipe-gemini-free-extension/src/shared/aiProvidersRegistry.js";
+} from "../wipe-AI-free-extension/src/shared/aiProvidersRegistry.js";
 import {
   UniversalKeyPoolManager,
   migrateLegacySettingsToUniversalKeys
-} from "../wipe-gemini-free-extension/src/shared/universalKeyPool.js";
-import { probeUniversalApiKey } from "../wipe-gemini-free-extension/src/shared/aiProviderEngine.js";
-import { buildComicStreamPrompt } from "../wipe-gemini-free-extension/src/shared/gemini-client.js";
+} from "../wipe-AI-free-extension/src/shared/universalKeyPool.js";
+import { probeUniversalApiKey } from "../wipe-AI-free-extension/src/shared/aiProviderEngine.js";
+import { buildComicStreamPrompt } from "../wipe-AI-free-extension/src/shared/gemini-client.js";
 import {
   filterStrayBubbleEdgeFragments,
   deduplicateAndMergeBubbles
-} from "../wipe-gemini-free-extension/src/shared/antiOverlapEngine.js";
+} from "../wipe-AI-free-extension/src/shared/antiOverlapEngine.js";
 import {
   buildBubbleWipePatch,
   measureOriginalInkLineHeightPx
-} from "../wipe-gemini-free-extension/src/shared/inpainting.js";
-import { computeOriginalScaleFontSize } from "../wipe-gemini-free-extension/src/shared/typesetting.js";
+} from "../wipe-AI-free-extension/src/shared/inpainting.js";
+import { computeOriginalScaleFontSize } from "../wipe-AI-free-extension/src/shared/typesetting.js";
 import {
   ADBLOCK_CATEGORY_META,
   stripTrackingParams,
   parseUserAdblockRules,
   shouldBlockNetworkUrl
-} from "../wipe-gemini-free-extension/src/shared/adblockRules.js";
-import { contrastRatio } from "../wipe-gemini-free-extension/src/shared/colorContrastEngine.js";
+} from "../wipe-AI-free-extension/src/shared/adblockRules.js";
+import { contrastRatio } from "../wipe-AI-free-extension/src/shared/colorContrastEngine.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -323,7 +323,7 @@ await test("Test 6 (AdGuard 6-Category AdBlocker): 6 toggles, strips utm/fbclid/
 // ============================================================================
 await test("Test 7 (UI Contrast Audit >= 7.0:1): Floating Dock Audio buttons & ui-contrast-reset.css exceed WCAG AAA", () => {
   const dockSrc = fs.readFileSync(
-    path.join(ROOT, "wipe-gemini-free-extension", "src", "content", "floating-dock.js"),
+    path.join(ROOT, "wipe-AI-free-extension", "src", "content", "floating-dock.js"),
     "utf8"
   );
   assert.ok(dockSrc.includes("color-scheme: dark !important"), "Shadow DOM must lock color-scheme: dark");
@@ -342,9 +342,9 @@ await test("Test 7 (UI Contrast Audit >= 7.0:1): Floating Dock Audio buttons & u
   }
 
   // Verify ui-contrast-reset.css exists and is linked in both popup.html and options.html
-  assert.ok(fs.existsSync(path.join(ROOT, "wipe-gemini-free-extension", "src", "shared", "ui-contrast-reset.css")));
-  const popupHtml = fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "src", "popup", "popup.html"), "utf8");
-  const optionsHtml = fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "src", "options", "options.html"), "utf8");
+  assert.ok(fs.existsSync(path.join(ROOT, "wipe-AI-free-extension", "src", "shared", "ui-contrast-reset.css")));
+  const popupHtml = fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "src", "popup", "popup.html"), "utf8");
+  const optionsHtml = fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "src", "options", "options.html"), "utf8");
   assert.ok(popupHtml.includes("ui-contrast-reset.css"));
   assert.ok(optionsHtml.includes("ui-contrast-reset.css"));
 });
@@ -353,7 +353,7 @@ await test("Test 7 (UI Contrast Audit >= 7.0:1): Floating Dock Audio buttons & u
 // TEST 8: Unified Options UI Hygiene (ZERO Legacy Dual Gemini Card & ZERO Leaked Keys)
 // ============================================================================
 await test("Test 8 (Unified Options UI & Secret Scan): legacy Gemini card removed, zero leaked keys across repo", () => {
-  const optionsHtml = fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "src", "options", "options.html"), "utf8");
+  const optionsHtml = fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "src", "options", "options.html"), "utf8");
   assert.ok(!optionsHtml.includes("Quản lý Đa Gemini API Key"), "Old duplicate Gemini-only key section MUST be removed!");
   assert.ok(optionsHtml.includes('id="uni-key-input"'), "Unified Universal Key Inspector input must exist");
   assert.ok(optionsHtml.includes('id="btn-uni-probe"'), "Live Key Probe button must exist");
@@ -372,7 +372,7 @@ await test("Test 8 (Unified Options UI & Secret Scan): legacy Gemini card remove
       }
     }
   };
-  checkDir(path.join(ROOT, "wipe-gemini-free-extension", "src"));
+  checkDir(path.join(ROOT, "wipe-AI-free-extension", "src"));
   checkDir(path.join(ROOT, "android-app", "app", "src", "main", "java"));
 });
 

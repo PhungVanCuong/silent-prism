@@ -137,7 +137,7 @@ Lấy cảm hứng từ nút tròn góc phải dưới của Wipe AI nhưng nân
 ## 4. Kiến trúc thư mục & Luồng dữ liệu (MV3)
 
 ```text
-wipe-gemini-free-extension/
+wipe-AI-free-extension/
 ├── manifest.json                    # Manifest V3 (storage, activeTab, scripting, contextMenus, unlimitedStorage)
 ├── ANALYSIS.md                      # Tài liệu phân tích này (viết trước khi code)
 ├── README.md                        # Hướng dẫn tiếng Việt đầy đủ (lấy key, cài đặt, phím tắt)

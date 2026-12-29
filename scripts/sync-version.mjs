@@ -4,9 +4,9 @@
  *
  * Reads `./version.json` + exact `<OWNER>/<REPO>` from `git remote get-url origin`
  * and keeps ALL targets 100% synchronized:
- *   1. `wipe-gemini-free-extension/manifest.json` ("version")
- *   2. `wipe-gemini-free-extension/package.json`  ("version")
- *   3. `wipe-gemini-free-extension/src/shared/constants.js` (APP_VERSION, APP_VERSION_CODE, GITHUB_REPO)
+ *   1. `wipe-AI-free-extension/manifest.json` ("version")
+ *   2. `wipe-AI-free-extension/package.json`  ("version")
+ *   3. `wipe-AI-free-extension/src/shared/constants.js` (APP_VERSION, APP_VERSION_CODE, GITHUB_REPO)
  *   4. `android-app/app/build.gradle.kts`         (versionCode, versionName, BuildConfig.GITHUB_REPO)
  */
 import fs from "node:fs";
@@ -51,13 +51,13 @@ export function syncVersionAcrossProject() {
   }
 
   // 1. Extension manifest.json
-  const manifestPath = path.join(ROOT, "wipe-gemini-free-extension", "manifest.json");
+  const manifestPath = path.join(ROOT, "wipe-AI-free-extension", "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   manifest.version = version;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
   // 2. Extension package.json
-  const pkgPath = path.join(ROOT, "wipe-gemini-free-extension", "package.json");
+  const pkgPath = path.join(ROOT, "wipe-AI-free-extension", "package.json");
   if (fs.existsSync(pkgPath)) {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
     pkg.version = version;
@@ -65,7 +65,7 @@ export function syncVersionAcrossProject() {
   }
 
   // 3. Extension constants.js (APP_VERSION, APP_VERSION_CODE, GITHUB_REPO)
-  const constPath = path.join(ROOT, "wipe-gemini-free-extension", "src", "shared", "constants.js");
+  const constPath = path.join(ROOT, "wipe-AI-free-extension", "src", "shared", "constants.js");
   let constSrc = fs.readFileSync(constPath, "utf8");
   const versionBlock = `export const APP_VERSION = "${version}";\nexport const APP_VERSION_CODE = ${versionCode};\nexport const GITHUB_REPO = "${repoSlug}";`;
   if (/export const APP_VERSION = /.test(constSrc)) {

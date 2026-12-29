@@ -1,4 +1,4 @@
-# Wipe Gemini Free — Chrome Extension (Manifest V3)
+# Wipe AI Free — Chrome Extension (Manifest V3)
 
 > Tài liệu đầy đủ cho cả **Chrome Extension PC** và **Ứng dụng Android `.APK`** (kèm sơ đồ hướng dẫn trực quan) xem tại [README.md gốc](../README.md).
 
@@ -12,13 +12,13 @@ Chrome Extension **Manifest V3** hoàn toàn miễn phí (**100% Free · BYOK ·
 - **Trang phát hành đầy đủ:** [GitHub Releases](https://github.com/PhungVanCuong/silent-prism/releases/latest)
 
 **Cách cài đặt:**
-1. Giải nén `chrome-extension-latest.zip` (hoặc dùng trực tiếp thư mục `wipe-gemini-free-extension/` nếu bạn clone mã nguồn).
+1. Giải nén `chrome-extension-latest.zip` (hoặc dùng trực tiếp thư mục `wipe-AI-free-extension/` nếu bạn clone mã nguồn).
 2. Mở `chrome://extensions` → bật **Developer mode** → bấm **Load unpacked** → chọn thư mục chứa `manifest.json`.
-3. Ghim biểu tượng **Wipe Gemini Free** lên thanh công cụ trình duyệt.
+3. Ghim biểu tượng **Wipe AI Free** lên thanh công cụ trình duyệt.
 
 ---
 
-## 2. Tính năng cốt lõi (Phiên bản `v2.2.0`)
+## 2. Tính năng cốt lõi (Phiên bản `v2.3.0`)
 
 1. **Zero-Footprint tuyệt đối trên web thường (Strict Opt-In):**
    - Đã loại bỏ hoàn toàn chế độ dịch văn bản bôi đen/web thường. Không chèn DOM, Shadow DOM hay sự kiện chuột lên bất kỳ trang web nào khi bạn chưa bấm **Dịch Ảnh Truyện**.
@@ -47,7 +47,7 @@ Chrome Extension **Manifest V3** hoàn toàn miễn phí (**100% Free · BYOK ·
 ## 4. Chạy kiểm thử tự động
 
 ```bash
-cd wipe-gemini-free-extension
+cd wipe-AI-free-extension
 npm test
 ```
 

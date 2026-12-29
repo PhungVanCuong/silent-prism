@@ -21,34 +21,34 @@ import {
   reconcileBubbles,
   resolveBoxCollisions,
   computeSafeExpandedWidth
-} from "../wipe-gemini-free-extension/src/shared/antiOverlapEngine.js";
+} from "../wipe-AI-free-extension/src/shared/antiOverlapEngine.js";
 import {
   ALL_ADBLOCK_DOMAINS,
   COSMETIC_ADBLOCK_CSS,
   shouldBlockNetworkUrl,
   shouldBlockPopupUrl
-} from "../wipe-gemini-free-extension/src/shared/adblockRules.js";
+} from "../wipe-AI-free-extension/src/shared/adblockRules.js";
 import {
   AI_PROVIDERS,
   PRICING_TIERS,
   filterProvidersByTier
-} from "../wipe-gemini-free-extension/src/shared/aiProvidersRegistry.js";
+} from "../wipe-AI-free-extension/src/shared/aiProvidersRegistry.js";
 import {
   AiUsageTracker,
   checkOpenRouterQuota,
   checkDeepSeekBalance,
   parseRateLimitHeaders,
   estimateCostUsd
-} from "../wipe-gemini-free-extension/src/shared/aiUsageTracker.js";
+} from "../wipe-AI-free-extension/src/shared/aiUsageTracker.js";
 import {
   callOpenAICompatibleStream,
   callAnthropicClaudeStream,
   runHybridTwoStepComic,
   executeAcrossProviders
-} from "../wipe-gemini-free-extension/src/shared/aiProviderEngine.js";
-import { GeminiSseStreamDecoder } from "../wipe-gemini-free-extension/src/shared/stream-parser.js";
-import { ERROR_CODES } from "../wipe-gemini-free-extension/src/shared/errorDiagnostics.js";
-import { ComicVisionEngine } from "../wipe-gemini-free-extension/src/content/comic-engine.js";
+} from "../wipe-AI-free-extension/src/shared/aiProviderEngine.js";
+import { GeminiSseStreamDecoder } from "../wipe-AI-free-extension/src/shared/stream-parser.js";
+import { ERROR_CODES } from "../wipe-AI-free-extension/src/shared/errorDiagnostics.js";
+import { ComicVisionEngine } from "../wipe-AI-free-extension/src/content/comic-engine.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -212,7 +212,7 @@ await test("Test 3 (Atomic Redraw & Single Canvas Guard): 5 consecutive renders 
 
   // Verify Single Canvas Guard attribute exists in comic-engine.js
   const engineSrc = fs.readFileSync(
-    path.join(ROOT, "wipe-gemini-free-extension", "src", "content", "comic-engine.js"),
+    path.join(ROOT, "wipe-AI-free-extension", "src", "content", "comic-engine.js"),
     "utf8"
   );
   assert.ok(engineSrc.includes('data-comic-overlay="true"'), "Overlay canvas must be marked data-comic-overlay=true");
@@ -500,14 +500,14 @@ await test("Test 9 (Hybrid 2-Step & Cross-Provider Failover): DeepSeek 2-step + 
 // ============================================================================
 await test("Test 10 (MV3 DNR, Android Shim, Kotlin/XML & CI): all configs valid, zero TODOs, zero leaked keys", () => {
   const manifest = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "manifest.json"), "utf8")
+    fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "manifest.json"), "utf8")
   );
   assert.ok(manifest.permissions.includes("declarativeNetRequest"));
   assert.equal(manifest.declarative_net_request?.rule_resources?.[0]?.path, "rules/adblock_rules.json");
   assert.equal(manifest.content_scripts, undefined, "Strict Opt-In: no static content_scripts in manifest");
 
   const dnrRules = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "rules", "adblock_rules.json"), "utf8")
+    fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "rules", "adblock_rules.json"), "utf8")
   );
   assert.ok(Array.isArray(dnrRules) && dnrRules.length >= 80);
 

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Wipe Gemini Free — Dịch Truyện Tranh Siêu Tốc & Audio Chị Google",
-  "short_name": "Wipe Gemini",
-  "version": "2.2.0",
-  "description": "Chuyên dịch truyện tranh (Manga, Manhwa, Manhua, Webtoon, Comic) siêu tốc tuần tự từ trên xuống dưới bằng Gemini API miễn phí + Audio Chị Google song ngữ 1x–3x + Camera lia mượt. 100% Zero-Footprint trên web thường.",
+  "name": "Wipe AI Free — Dịch Truyện Tranh Đa AI Siêu Tốc",
+  "short_name": "Wipe AI Free",
+  "version": "2.3.0",
+  "description": "Chuyên dịch truyện tranh (Manga, Manhwa, Manhua, Webtoon, Comic) siêu tốc 60–120fps bằng 18+ nền tảng AI miễn phí & trả phí (Gemini, Groq, OpenRouter, ChatGPT, Claude, DeepSeek, Proxy...) + Chặn quảng cáo O(1) AdGuard + Audio Chị Google 1x–3x. 100% Zero-Footprint trên web thường.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -11,7 +11,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Wipe Gemini Free — Dịch Truyện Tranh",
+    "default_title": "Wipe AI Free — Dịch Truyện Tranh Đa AI",
     "default_popup": "src/popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

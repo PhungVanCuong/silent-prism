@@ -1,5 +1,5 @@
-export const APP_VERSION = "2.2.0";
-export const APP_VERSION_CODE = 220;
+export const APP_VERSION = "2.3.0";
+export const APP_VERSION_CODE = 230;
 export const GITHUB_REPO = "PhungVanCuong/silent-prism";
 
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -288,6 +288,13 @@ export const DEFAULT_SETTINGS = {
   manualMaxConcurrency: 3,
   manualPriorityOrder: [],
   enableHybridTwoStep: true,
+  activeAiPreset: "free_turbo",
+  temperature: 0.25,
+  contextWindowSize: 10,
+  maxOutputTokens: 2048,
+  safetyMode: "relaxed", // "standard" | "relaxed"
+  pronounRule: "auto",
+  manhwaBatchSize: 4, // 1 | 2 | 3 | 4
   customSystemPrompt: "",
   universalKeys: [], // Unified multi-AI key pool records across all 18+ providers
   activeProvider: "gemini",

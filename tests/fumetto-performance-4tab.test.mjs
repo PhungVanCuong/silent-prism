@@ -13,14 +13,14 @@ import {
   RenderFrameScheduler,
   isExtensionOwnMutation,
   runChunkedWork
-} from "../wipe-gemini-free-extension/src/shared/performanceEngine.js";
-import { DualLaneZeroDelayScheduler } from "../wipe-gemini-free-extension/src/shared/queue.js";
-import { UniversalKeyPoolManager } from "../wipe-gemini-free-extension/src/shared/universalKeyPool.js";
+} from "../wipe-AI-free-extension/src/shared/performanceEngine.js";
+import { DualLaneZeroDelayScheduler } from "../wipe-AI-free-extension/src/shared/queue.js";
+import { UniversalKeyPoolManager } from "../wipe-AI-free-extension/src/shared/universalKeyPool.js";
 import {
   FastDomainTrie,
   shouldBlockNetworkUrl,
   shouldBlockPopupUrl
-} from "../wipe-gemini-free-extension/src/shared/adblockRules.js";
+} from "../wipe-AI-free-extension/src/shared/adblockRules.js";
 import {
   groupBookmarksBySeries,
   filterAndSortSeries,
@@ -28,7 +28,7 @@ import {
   GlobalAnalyticsTracker,
   buildUnifiedBackupPayload,
   parseUnifiedBackupPayload
-} from "../wipe-gemini-free-extension/src/shared/bookshelfAndAnalytics.js";
+} from "../wipe-AI-free-extension/src/shared/bookshelfAndAnalytics.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -48,7 +48,7 @@ console.log("\n=== Fumetto 60-120fps Performance & 4-Tab Architecture Suite ===\
 // ============================================================================
 await test("Test 1 (Worker, CanvasVirtualizer & Passive Scroll): reclaims distant >3x GPU buffers, preserves items[], restores on return & binds {passive:true}", async () => {
   // Verify standalone OffscreenCanvas Web Worker exists & parses cleanly
-  const workerPath = path.join(ROOT, "wipe-gemini-free-extension", "src", "shared", "imageProcessor.worker.js");
+  const workerPath = path.join(ROOT, "wipe-AI-free-extension", "src", "shared", "imageProcessor.worker.js");
   assert.ok(fs.existsSync(workerPath), "imageProcessor.worker.js must exist");
   execFileSync(process.execPath, ["--check", workerPath], { stdio: "pipe" });
   const workerSrc = fs.readFileSync(workerPath, "utf8");
@@ -333,7 +333,7 @@ await test("Test 4 (Fast AdBlock O(1) Trie & Allowlist): 1,000 ad URLs lookup < 
 // ============================================================================
 await test("Test 5 (4-Tab IA & 11 Profile Items): strict separation of AI Hub vs 11-item Profile + Bookshelf grouping", () => {
   const optionsHtml = fs.readFileSync(
-    path.join(ROOT, "wipe-gemini-free-extension", "src", "options", "options.html"),
+    path.join(ROOT, "wipe-AI-free-extension", "src", "options", "options.html"),
     "utf8"
   );
 

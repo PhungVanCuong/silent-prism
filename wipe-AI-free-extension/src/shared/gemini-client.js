@@ -307,6 +307,8 @@ export function buildComicStreamPrompt({
   sourceLang = "auto",
   targetLang = "vi",
   comicStyle = "auto",
+  customSystemPrompt = "",
+  pronounRule = "auto",
   includeSfx = true,
   highRecall = false,
   compactOutput = false,
@@ -342,9 +344,17 @@ export function buildComicStreamPrompt({
     ? "- b:[ymin,xmin,ymax,xmax] nguyên 0..1000 ôm trọn 100% dòng chữ từ đỉnh đến đáy (cấm tách mảnh ... lẻ hoặc lệch ra mặt NV); t:bản dịch gọn; k:\"s\"(bóng thoại)|\"th\"(suy nghĩ)|\"n\"(dẫn chuyện/hộp game/màn hình)|\"f\"(SFX trực tiếp trên tranh); d:0(nền trong chữ sáng kể cả bóng gai ruột trắng)|1(nền đen tuyền); s:1..4 cỡ chữ gốc; fg(tùy chọn):#hex màu nhấn."
     : "- b:[ymin,xmin,ymax,xmax] nguyên 0..1000 ôm trọn 100% dòng chữ từ đỉnh đến đáy (cấm tách mảnh ... lẻ hoặc lệch ra mặt NV); t:bản dịch; o:chữ gốc; l:ISO(\"ja\",\"ko\",\"zh-CN\",\"en\"); k:\"s\"|\"th\"|\"n\"|\"f\"; d:0(ruột sáng kể cả bóng gai ruột trắng)|1(ruột đen); s:1..4 cỡ chữ gốc; fg(tùy chọn):#hex màu nhấn.";
 
+  const pronounHint =
+    pronounRule && pronounRule !== "auto"
+      ? `Quy tắc xưng hô ưu tiên: ${pronounRule.replace(/_/g, " / ")}.`
+      : "";
+  const extraPrompt = String(customSystemPrompt || "").trim();
+
   return [
     `Dịch khung chữ ảnh truyện ${srcLabel}→${tgtLabel} từ trên xuống (không mô tả tranh). ${recallLine}`,
     `Phong cách: ${styleHint} ${voiceRule} ${sfxRule}`,
+    pronounHint,
+    extraPrompt,
     formatSeriesProfileSection(seriesProfile),
     formatGlossarySection(glossary),
     contextText ? `Mạch thoại gần nhất:\n${contextText}` : "",
@@ -649,8 +659,8 @@ export async function streamComicImageWithPool(keyPool, params) {
           apiKey,
           model: meta.model || activeModel,
           includeSfx: params.includeSfx !== false,
-          temperature: 0.2,
-          maxOutputTokens: 2048,
+          temperature: Number.isFinite(params.temperature) ? params.temperature : 0.25,
+          maxOutputTokens: Number.isFinite(params.maxOutputTokens) ? params.maxOutputTokens : 2048,
           signal: params.signal,
           timeoutMs: params.timeoutMs ?? 45000,
           chunkIdleTimeoutMs: params.chunkIdleTimeoutMs ?? 18000,
@@ -720,8 +730,8 @@ export async function translateComicImageWithPool(keyPool, params) {
           apiKey,
           model: meta.model || activeModel,
           responseMimeType: "application/json",
-          temperature: 0.2,
-          maxOutputTokens: 2048,
+          temperature: Number.isFinite(params.temperature) ? params.temperature : 0.25,
+          maxOutputTokens: Number.isFinite(params.maxOutputTokens) ? params.maxOutputTokens : 2048,
           signal: params.signal,
           timeoutMs: 45000,
           fetchImpl,

@@ -1,4 +1,4 @@
-# Hướng Dẫn Cài Đặt, Cập Nhật & Build App Android (Wipe Gemini Free `.APK`)
+# Hướng Dẫn Cài Đặt, Cập Nhật & Build App Android (Wipe AI Free `.APK`)
 
 > Xem tài liệu tổng quan kèm sơ đồ hướng dẫn hình ảnh tại [README.md gốc](../README.md).
 
@@ -18,7 +18,7 @@
 ## 2. Tự Động Thông Báo & Tải Cập Nhật Ngay Trong App (`GitHubUpdateManager.kt`)
 
 - Khi mở ứng dụng, App tự kiểm tra phiên bản mới từ GitHub Releases (`https://api.github.com/repos/PhungVanCuong/silent-prism/releases/latest`, giãn nhịp 6 giờ/lần để tiết kiệm pin/mạng).
-- Nếu phát hiện phiên bản SemVer cao hơn bản đang cài (ví dụ `v2.1.0 → v2.2.0`):
+- Nếu phát hiện phiên bản SemVer cao hơn bản đang cài (ví dụ `v2.2.0 → v2.3.0`):
   - Hiển thị thẻ **`🚀 Có bản mới`** ngay trên trang **Khám phá** và chấm đỏ trên tab **Cài đặt**.
   - Mở hộp thoại Material 3 hiển thị rõ phiên bản hiện tại → phiên bản mới, ngày phát hành, dung lượng `.apk`, ghi chú thay đổi (Changelog), nút **Bỏ qua bản này** và nút **Tải & Cài đặt ngay**.
   - Tải `.apk` qua Android `DownloadManager` và kích hoạt trình cài đặt gói thông qua `FileProvider` (tự động fallback mở trình duyệt nếu thiết bị hạn chế quyền cài gói).

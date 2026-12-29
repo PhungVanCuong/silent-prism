@@ -12,7 +12,7 @@ import {
   compareSemVer,
   selectBestApkAsset,
   evaluateGithubReleaseUpdate
-} from "../wipe-gemini-free-extension/src/shared/semver.js";
+} from "../wipe-AI-free-extension/src/shared/semver.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -149,17 +149,17 @@ await test("Test 2 (Version Sync, Dual CI & Android Updater): version.json match
   assert.equal(versionJson.email, "cuongphung1810@gmail.com");
 
   const manifest = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "manifest.json"), "utf8")
+    fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "manifest.json"), "utf8")
   );
   assert.equal(manifest.version, versionJson.version, "manifest.json version must match version.json");
 
   const extPkg = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "wipe-gemini-free-extension", "package.json"), "utf8")
+    fs.readFileSync(path.join(ROOT, "wipe-AI-free-extension", "package.json"), "utf8")
   );
   assert.equal(extPkg.version, versionJson.version, "extension package.json version must match version.json");
 
   const constantsJs = fs.readFileSync(
-    path.join(ROOT, "wipe-gemini-free-extension", "src", "shared", "constants.js"),
+    path.join(ROOT, "wipe-AI-free-extension", "src", "shared", "constants.js"),
     "utf8"
   );
   assert.ok(

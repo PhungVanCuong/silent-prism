@@ -1,6 +1,23 @@
 # Lịch Sử Phiên Bản (Changelog)
 
-Tất cả các thay đổi quan trọng của **Wipe Gemini Free** (Chrome Extension PC & Ứng dụng Android `.APK`) được ghi nhận tại đây theo chuẩn [Semantic Versioning](https://semver.org/).
+Tất cả các thay đổi quan trọng của **Wipe AI Free** (Chrome Extension PC & Ứng dụng Android `.APK`) được ghi nhận tại đây theo chuẩn [Semantic Versioning](https://semver.org/).
+
+---
+
+## [2.3.0] — 2026-12-29
+
+### Đổi Tên `wipe-AI-free-extension` • Tab "Nền Tảng AI" 4 Tầng Siêu Gọn & Kho Model + Đề Xuất 1 Chạm
+- **Đổi tên thư mục & thương hiệu đa AI (`wipe-AI-free-extension`):**
+  - Chuyển lịch sử git sạch từ `wipe-gemini-free-extension/` sang **`wipe-AI-free-extension/`**, cập nhật `manifest.json` thành **Wipe AI Free — Dịch Truyện Tranh Đa AI Siêu Tốc**, đồng bộ 100% đường dẫn trong mọi script, test, CI/CD và tài liệu (`0` vết đường dẫn cũ).
+- **Tái thiết kế Tab "Nền tảng AI" 4 tầng siêu gọn bao quát 1 màn hình (Zero Text Overflow trên PC & Android 360px):**
+  - **Tầng 1 (Sticky Strip 52–56px):** Gạt `⚡ Auto` / `🎯 Thủ công`, Micro KPI (`🟢 Key • Hãng`, `⚡ Luồng`, `🖼 Ảnh hôm nay`) và nút `+ Thêm Key`.
+  - **Tầng 2 (1-Line Quick Inspector):** Ô dán Key thông minh tự nhận diện tiền tố + giãn dòng khi dán hàng loạt, mở rộng nội tuyến Proxy & kết quả Check 2 dòng.
+  - **Tầng 3 (5 Đề Xuất 1 Chạm + Lọc 1 Dòng + Lưới 18 Hãng Thẻ 2 Dòng):** Sửa triệt để lỗi chữ/badge dài tràn khỏi viền thẻ (`overflow: hidden`, `min-width: 0`, `text-overflow: ellipsis`, nhãn siêu gọn `FREE`/`MIX`/`PAID`, 2 cột trên Android & 3–4 cột trên PC). Chạm thẻ mở **Ngăn Chi Tiết (Side Drawer 580px PC / Bottom Sheet Android)**.
+  - **Tầng 4 (4 Accordion mặc định đóng gọn 46px):** Tốc độ & Token • Tham số nâng cao & Manual • Văn phong, Prompt & Từ điển mẫu • Bảng thống kê từng con AI & xuất `.CSV`.
+- **Kho Model Đầy Đủ 18 Nền Tảng (`src/shared/aiModelsCatalog.js`):**
+  - Đầy đủ danh mục Model từng hãng kèm nhãn `⭐ Đề xuất`, `🆓 Free`, `💳 Trả phí`, `👁 Vision`, `📝 2-Step`, tốc độ, khuyến nghị sử dụng, 2 link trực tiếp (*Lấy Key* + *Hạn mức*), nạp mẫu 1 chạm `Ollama` / `LM Studio` / `OneAPI`, và nút `↻ Tải từ API`.
+- **5 Smart 1-Click AI Presets & Chip Thông Số Có Đề Xuất Sẵn:**
+  - `⭐ Free Siêu Tốc`, `🪙 Siêu Tiết Kiệm Token`, `⚔ Cổ Trang / Manhua`, `💎 Chất Lượng Cao`, `🏠 Local / Proxy` — áp dụng tức thì mà bảo toàn 100% API Key.
 
 ---
 

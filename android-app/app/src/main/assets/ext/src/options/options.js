@@ -16,8 +16,26 @@ import {
   AI_PROVIDERS,
   getProviderById,
   autoDetectKeyProvider,
-  filterProvidersByTier
+  filterProvidersByTier,
+  getModelInfo
 } from "../shared/aiProvidersRegistry.js";
+import {
+  MODEL_GROUPS,
+  SMART_AI_PRESETS,
+  LOCAL_PROXY_TEMPLATES,
+  IMAGE_COMPRESSION_PRESETS,
+  MANHWA_BATCH_PRESETS,
+  TEMPERATURE_PRESETS,
+  CONTEXT_WINDOW_PRESETS,
+  OUTPUT_TOKEN_PRESETS,
+  SAFETY_THRESHOLD_PRESETS,
+  PRONOUN_PRESETS,
+  DEFAULT_SYSTEM_PROMPT_SAMPLE,
+  SAMPLE_GLOSSARY_PACK,
+  getRecommendedModelForProvider,
+  getQuickRecommendedModels,
+  applySmartAiPreset
+} from "../shared/aiModelsCatalog.js";
 import { normalizeUniversalKeyRecord } from "../shared/universalKeyPool.js";
 import { formatCompactNumber } from "../shared/aiUsageTracker.js";
 import { ADBLOCK_CATEGORY_META, DEFAULT_ADBLOCK_CATEGORIES, normalizeHost } from "../shared/adblockRules.js";
@@ -52,6 +70,9 @@ let bookshelfState = { bookmarks: [], history: [] };
 let offlineSnapshots = [];
 let globalAnalytics = null;
 let providerFilter = "all";
+let providerSearchQuery = "";
+let activeDrawerProviderId = null;
+let drawerFetchedModels = [];
 let homeGenreFilter = "all";
 let bsActiveTab = "saved";
 let bsTagFilter = "all";
@@ -111,19 +132,26 @@ function renderInspectorProviderSelect() {
 }
 
 function updateLiveAutoDetectHint() {
-  const raw = $("uni-key-input")?.value || "";
+  const inputEl = $("uni-key-input");
+  const raw = inputEl?.value || "";
   const baseUrl = $("uni-base-url")?.value?.trim() || "";
   const explicitProv = $("uni-provider-select")?.value || "auto";
   const keys = parseBulkApiKeys(raw);
 
+  // Auto-expand 1-line quick input smoothly to 3 rows when pasting multi-line Bulk Keys!
+  if (inputEl) {
+    inputEl.rows = raw.includes("\n") || keys.length > 1 ? 3 : 1;
+  }
+
   const badgeEl = $("uni-detect-badge");
+  const inlineChip = $("uni-inline-chip");
   const keyLink = $("uni-quick-key-link");
   const usageLink = $("uni-quick-usage-link");
 
   if (keys.length === 0 && !baseUrl) {
+    if (inlineChip) inlineChip.hidden = true;
     if (badgeEl) {
-      badgeEl.textContent =
-        "Dán 1 Key để kiểm tra hạn mức/số dư trực tiếp, hoặc dán nhiều Key (mỗi dòng 1 Key) để thêm hàng loạt vào Pool.";
+      badgeEl.textContent = "Tự nhận diện tiền tố • Dán nhiều dòng để thêm hàng loạt";
     }
     if (explicitProv !== "auto") {
       const p = getProviderById(explicitProv);
@@ -138,17 +166,23 @@ function updateLiveAutoDetectHint() {
   const effectiveId = explicitProv !== "auto" ? explicitProv : det.providerId;
   const prov = getProviderById(effectiveId);
 
+  if (inlineChip) {
+    inlineChip.hidden = false;
+    inlineChip.textContent = `${prov.shortName} • ${prov.shortBadge || "FREE"}`;
+    inlineChip.style.background =
+      prov.pricingTier === "free" ? "#065f46" : prov.pricingTier === "paid" ? "#b45309" : "#1d4ed8";
+  }
   if (keyLink) {
     keyLink.href = prov.keyUrl;
-    keyLink.textContent = `🔑 Lấy Key ${prov.shortName} ↗`;
+    keyLink.textContent = `🔑 Key ${prov.shortName} ↗`;
   }
   if (usageLink) {
     usageLink.href = prov.usageUrl;
-    usageLink.textContent = `📊 Hạn mức ${prov.shortName} ↗`;
+    usageLink.textContent = `📊 Hạn mức ↗`;
   }
   if (badgeEl) {
-    const multiNote = keys.length > 1 ? ` · Đã phát hiện ${keys.length} Key dán hàng loạt!` : "";
-    badgeEl.textContent = `🎯 Nhận diện: ${prov.name} (${prov.pricingBadge}) — ${det.reason}${multiNote}`;
+    const multiNote = keys.length > 1 ? ` · ${keys.length} Key dán hàng loạt` : "";
+    badgeEl.textContent = `🎯 ${prov.name} (${prov.shortBadge}) — ${det.reason}${multiNote}`;
   }
 }
 
@@ -167,8 +201,11 @@ async function runLiveKeyProbe() {
 
   const btn = $("btn-uni-probe");
   btn.disabled = true;
-  btn.textContent = "⏳ Đang kiểm tra trực tiếp…";
-  $("uni-add-status").textContent = "";
+  btn.textContent = "⏳…";
+  if ($("uni-add-status")) {
+    $("uni-add-status").textContent = "";
+    $("uni-add-status").hidden = true;
+  }
 
   try {
     const res = await sendMessageSafe({
@@ -183,13 +220,13 @@ async function runLiveKeyProbe() {
 
     const card = $("uni-probe-result");
     card.hidden = false;
-    $("probe-title").textContent = `${res.providerName || "AI Provider"} · ${res.pricingBadge || ""} · ${
-      res.supportsVision ? "👁 Vision trực tiếp" : "📝 Dịch 2 bước (Text)"
-    } · ${res.latencyMs || 0}ms`;
+    $("probe-title").textContent = `${res.providerName || "AI"} · ${res.latencyMs || 0}ms · ${
+      res.supportsVision ? "👁 Vision" : "📝 2-Step"
+    }`;
     const badge = $("probe-badge");
-    badge.className = `tier-badge ${res.ok ? "free" : res.rateLimited ? "freemium" : "paid"}`;
-    badge.textContent = res.statusBadge || (res.ok ? "🟢 Hoạt động tốt" : "🔴 Lỗi Key");
-    $("probe-summary").textContent = `${res.summary || res.error || ""} (${res.detectionReason || ""})`;
+    badge.className = `mini-pill ${res.ok ? "free" : res.rateLimited ? "freemium" : "paid"}`;
+    badge.textContent = res.ok ? "🟢 OK" : res.rateLimited ? "🟡 RPM" : "🔴 Lỗi";
+    $("probe-summary").textContent = res.summary || res.error || res.detectionReason || "";
 
     const models = Array.isArray(res.models) && res.models.length > 0
       ? res.models
@@ -206,7 +243,7 @@ async function runLiveKeyProbe() {
     renderProvidersHub();
   } finally {
     btn.disabled = false;
-    btn.textContent = "⚡ Kiểm tra trực tiếp Key này";
+    btn.textContent = "🔍 Check";
   }
 }
 
@@ -243,7 +280,8 @@ async function addKeysFromInspector({ overrideProbe = null } = {}) {
         providerId: prov.id,
         apiKey: key,
         baseUrl: effBase,
-        model: customModel || prov.defaultModel,
+        model: customModel || getRecommendedModelForProvider(prov.id)?.id || prov.defaultModel,
+        adapter: $("uni-api-format")?.value && prov.id === "custom" ? $("uni-api-format").value : prov.adapter,
         enabled: true,
         quotaInfo: overrideProbe?.quotaInfo || null
       },
@@ -266,10 +304,13 @@ async function addKeysFromInspector({ overrideProbe = null } = {}) {
     $("uni-key-input").value = "";
     $("uni-probe-result").hidden = true;
     const skipped = keysToProcess.length - added;
-    $("uni-add-status").textContent =
-      added > 0
-        ? `✓ Đã thêm ${added} Key vào Universal Pool chạy song song${skipped > 0 ? ` (bỏ qua ${skipped} trùng)` : ""}!`
-        : "Các Key này đã có sẵn trong Pool.";
+    if ($("uni-add-status")) {
+      $("uni-add-status").hidden = false;
+      $("uni-add-status").textContent =
+        added > 0
+          ? `✓ Đã thêm ${added} Key vào Universal Pool chạy song song${skipped > 0 ? ` (bỏ qua ${skipped} trùng)` : ""}!`
+          : "Các Key này đã có sẵn trong Pool.";
+    }
     renderUniversalPoolList();
     renderProvidersHub();
     updateLiveAutoDetectHint();
@@ -480,93 +521,642 @@ async function refreshPoolStatus() {
 }
 
 // ============================================================================
-// 18+ AI PROVIDERS CATALOG & USAGE DASHBOARD
+// 4-TIER COMPACT AI HUB: STICKY STRIP, 1-CLICK PRESETS, COMPACT GRID, DRAWER & 4 ACCORDIONS
 // ============================================================================
+function renderStickyStripAndAccordionsMeta() {
+  if (!settings) return;
+  const isManual = settings.poolMode === "manual";
+  $("btn-mode-auto")?.classList.toggle("active", !isManual);
+  $("btn-mode-manual")?.classList.toggle("active", isManual);
+
+  const uniKeys = settings.universalKeys || [];
+  const enabledKeys = uniKeys.filter((k) => k && k.enabled !== false);
+  const provCount = new Set(enabledKeys.map((k) => k.providerId)).size;
+  const perKey = Math.max(1, Math.min(3, Number(settings.perKeyConcurrency) || 2));
+  const totalThreads = isManual
+    ? Math.max(1, Math.min(12, Number(settings.manualMaxConcurrency) || 3))
+    : Math.min(14, Math.max(2, Math.max(1, enabledKeys.length) * perKey));
+
+  let todayImages = 0;
+  let todayTokens = 0;
+  let todayCost = 0;
+  if (aiUsageState?.providers) {
+    for (const pRec of Object.values(aiUsageState.providers)) {
+      todayImages += Number(pRec?.today?.imagesTranslated || 0);
+      todayTokens += Number(pRec?.today?.totalTokens || 0);
+      todayCost += Number(pRec?.today?.estimatedCostUsd || 0);
+    }
+  }
+
+  if ($("kpi-chip-keys")) $("kpi-chip-keys").textContent = `🟢 ${enabledKeys.length} Key • ${provCount} Hãng`;
+  if ($("kpi-chip-threads")) $("kpi-chip-threads").textContent = `⚡ ${totalThreads} luồng`;
+  if ($("kpi-chip-images")) $("kpi-chip-images").textContent = `🖼 ${todayImages} ảnh`;
+
+  // Accordion summary badges
+  if ($("acc-speed-meta")) {
+    const batchN = settings.enableTurboManhwaBatch === false ? 1 : Number(settings.manhwaBatchSize) || 4;
+    $("acc-speed-meta").textContent =
+      `Gộp ${batchN} ảnh • Tiết kiệm Token: ${settings.smartTokenSaver !== false ? "Bật" : "Tắt"} • ${perKey} luồng/Key`;
+  }
+  if ($("acc-params-meta")) {
+    $("acc-params-meta").textContent =
+      `Temp ${Number(settings.temperature ?? 0.25).toFixed(2)} • Ngữ cảnh ${settings.contextWindowSize ?? 10} câu • ${settings.maxOutputTokens ?? 2048} tok`;
+  }
+  if ($("acc-style-meta")) {
+    const styleObj = COMIC_STYLE_PRESETS.find((c) => c.id === (settings.comicStyle || "auto")) || COMIC_STYLE_PRESETS[0];
+    $("acc-style-meta").textContent = `${styleObj.label.split("(")[0].trim()} • ${(settings.glossary || []).length} thuật ngữ`;
+  }
+  if ($("acc-stats-meta")) {
+    $("acc-stats-meta").textContent = `Hôm nay: ${todayImages} ảnh • ${formatCompactNumber(todayTokens)} tok • $${todayCost.toFixed(2)}`;
+  }
+}
+
+function renderSmartAiPresetsStrip() {
+  const strip = $("ai-presets-strip");
+  if (!strip || !settings) return;
+  strip.textContent = "";
+  for (const preset of SMART_AI_PRESETS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `preset-chip${settings.activeAiPreset === preset.id ? " active" : ""}`;
+    btn.dataset.presetId = preset.id;
+    btn.title = preset.desc;
+    btn.textContent = preset.label;
+    btn.addEventListener("click", async () => {
+      const applied = applySmartAiPreset(preset.id, settings);
+      if (!applied) return;
+      await saveSettings(applied.patch);
+      populateForm();
+      showToast(`Đã áp dụng đề xuất "${preset.label}" ✓`);
+    });
+    strip.appendChild(btn);
+  }
+}
+
+function renderAiAccordionChips() {
+  if (!settings) return;
+
+  // 1. Image compression chips
+  const compWrap = $("chips-img-compress");
+  if (compWrap) {
+    compWrap.textContent = "";
+    const curW = Number(settings.maxImageWidth) || 860;
+    for (const c of IMAGE_COMPRESSION_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curW === c.maxImageWidth ? " active" : ""}`;
+      b.textContent = c.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ maxImageWidth: c.maxImageWidth, jpegQuality: c.jpegQuality });
+        populateForm();
+        showToast(`Mức nén ảnh: ${c.label}`);
+      });
+      compWrap.appendChild(b);
+    }
+  }
+
+  // 2. Manhwa batch chips
+  const batchWrap = $("chips-manhwa-batch");
+  if (batchWrap) {
+    batchWrap.textContent = "";
+    const curB = settings.enableTurboManhwaBatch === false ? 1 : Number(settings.manhwaBatchSize) || 4;
+    for (const m of MANHWA_BATCH_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curB === m.value ? " active" : ""}`;
+      b.textContent = m.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ manhwaBatchSize: m.value, enableTurboManhwaBatch: m.value > 1 });
+        populateForm();
+      });
+      batchWrap.appendChild(b);
+    }
+  }
+
+  // 3. Hybrid OCR helper dropdown
+  populateSelect(
+    $("opt-hybrid-ocr-provider"),
+    AI_PROVIDERS.filter((p) => p.supportsVision),
+    settings.hybridVisionHelperProvider || "gemini",
+    (p) => `${p.name} (${p.shortBadge})`,
+    (p) => p.id
+  );
+
+  // 4. Temperature chips + slider
+  const tempWrap = $("chips-temperature");
+  const curTemp = Number(settings.temperature ?? 0.25);
+  if ($("opt-temperature")) $("opt-temperature").value = String(curTemp);
+  if ($("val-temperature")) $("val-temperature").textContent = curTemp.toFixed(2);
+  if (tempWrap) {
+    tempWrap.textContent = "";
+    for (const t of TEMPERATURE_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${Math.abs(curTemp - t.value) < 0.03 ? " active" : ""}`;
+      b.textContent = t.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ temperature: t.value });
+        renderAiAccordionChips();
+        renderStickyStripAndAccordionsMeta();
+      });
+      tempWrap.appendChild(b);
+    }
+  }
+
+  // 5. Rolling context window chips
+  const ctxWrap = $("chips-context-window");
+  if (ctxWrap) {
+    ctxWrap.textContent = "";
+    const curCtx = Number(settings.contextWindowSize ?? 10);
+    for (const c of CONTEXT_WINDOW_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curCtx === c.value ? " active" : ""}`;
+      b.textContent = c.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ contextWindowSize: c.value });
+        renderAiAccordionChips();
+        renderStickyStripAndAccordionsMeta();
+      });
+      ctxWrap.appendChild(b);
+    }
+  }
+
+  // 6. Output tokens chips
+  const tokWrap = $("chips-output-tokens");
+  if (tokWrap) {
+    tokWrap.textContent = "";
+    const curTok = Number(settings.maxOutputTokens ?? 2048);
+    for (const o of OUTPUT_TOKEN_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curTok === o.value ? " active" : ""}`;
+      b.textContent = o.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ maxOutputTokens: o.value });
+        renderAiAccordionChips();
+        renderStickyStripAndAccordionsMeta();
+      });
+      tokWrap.appendChild(b);
+    }
+  }
+
+  // 7. Safety threshold chips
+  const safWrap = $("chips-safety-mode");
+  if (safWrap) {
+    safWrap.textContent = "";
+    const curSaf = settings.safetyMode || "relaxed";
+    for (const s of SAFETY_THRESHOLD_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curSaf === s.id ? " active" : ""}`;
+      b.textContent = s.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ safetyMode: s.id });
+        renderAiAccordionChips();
+      });
+      safWrap.appendChild(b);
+    }
+  }
+
+  // 8. Comic Style chips (6 presets)
+  const styleWrap = $("chips-comic-style");
+  if (styleWrap) {
+    styleWrap.textContent = "";
+    const curStyle = settings.comicStyle || "auto";
+    for (const st of COMIC_STYLE_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curStyle === st.id ? " active" : ""}`;
+      b.textContent = st.id === "auto" ? "⭐ Tự động" : st.label.split("(")[0].trim();
+      b.addEventListener("click", async () => {
+        await saveSettings({ comicStyle: st.id });
+        if ($("opt-comic-style")) $("opt-comic-style").value = st.id;
+        renderAiAccordionChips();
+        renderStickyStripAndAccordionsMeta();
+      });
+      styleWrap.appendChild(b);
+    }
+  }
+
+  // 9. Pronoun Rule chips
+  const proWrap = $("chips-pronoun-rule");
+  if (proWrap) {
+    proWrap.textContent = "";
+    const curPro = settings.pronounRule || "auto";
+    for (const pr of PRONOUN_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${curPro === pr.id ? " active" : ""}`;
+      b.textContent = pr.label;
+      b.addEventListener("click", async () => {
+        await saveSettings({ pronounRule: pr.id });
+        renderAiAccordionChips();
+      });
+      proWrap.appendChild(b);
+    }
+  }
+
+  // 10. Provider Priority Reorder List (↑ / ↓)
+  const prioWrap = $("provider-priority-list");
+  if (prioWrap) {
+    prioWrap.textContent = "";
+    const order = (settings.providerFallbackOrder || []).slice(0, 8);
+    order.forEach((pid, idx) => {
+      const p = getProviderById(pid);
+      const item = document.createElement("div");
+      item.className = "priority-item";
+      const lbl = document.createElement("span");
+      lbl.textContent = `${idx + 1}. ${p.shortName}`;
+      const up = document.createElement("button");
+      up.type = "button";
+      up.textContent = "↑";
+      up.disabled = idx === 0;
+      up.addEventListener("click", async () => {
+        const next = [...(settings.providerFallbackOrder || [])];
+        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+        await saveSettings({ providerFallbackOrder: next });
+        renderAiAccordionChips();
+      });
+      const down = document.createElement("button");
+      down.type = "button";
+      down.textContent = "↓";
+      down.disabled = idx === order.length - 1;
+      down.addEventListener("click", async () => {
+        const next = [...(settings.providerFallbackOrder || [])];
+        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+        await saveSettings({ providerFallbackOrder: next });
+        renderAiAccordionChips();
+      });
+      item.append(lbl, up, down);
+      prioWrap.appendChild(item);
+    });
+  }
+}
+
+function renderAiStatsTable() {
+  const tbody = $("ai-stats-tbody");
+  if (!tbody || !settings) return;
+  tbody.textContent = "";
+  for (const p of AI_PROVIDERS) {
+    const pStats = aiUsageState?.providers?.[p.id];
+    const td = pStats?.today || { imagesTranslated: 0, requestsTotal: 0, requestsSuccess: 0, requestsError429: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
+    const all = pStats?.allTime || { imagesTranslated: 0 };
+    const keyCount = (settings.universalKeys || []).filter((k) => k.providerId === p.id && k.enabled !== false).length;
+    if (keyCount === 0 && td.requestsTotal === 0 && all.imagesTranslated === 0) continue;
+
+    const tr = document.createElement("tr");
+    const cells = [
+      `${p.shortName} (${keyCount} Key)`,
+      p.shortBadge || "FREE",
+      `${td.imagesTranslated} / ${all.imagesTranslated}`,
+      `${td.requestsSuccess || td.requestsTotal} / ${td.requestsError429 || 0}`,
+      `${formatCompactNumber(td.inputTokens || 0)} / ${formatCompactNumber(td.outputTokens || 0)}`,
+      pStats?.lastQuotaSnapshot?.summary || (p.pricingTier === "free" ? "Free Tier" : "Theo Credit"),
+      p.pricingTier === "free" || td.estimatedCostUsd === 0 ? "$0.00" : `$${td.estimatedCostUsd.toFixed(4)}`
+    ];
+    for (const txt of cells) {
+      const cell = document.createElement("td");
+      cell.textContent = txt;
+      tr.appendChild(cell);
+    }
+    tbody.appendChild(tr);
+  }
+  if (tbody.children.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 7;
+    td.textContent = "Chưa có Key đang hoạt động hoặc dữ liệu dịch trong phiên này.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
 function renderProvidersHub() {
   const grid = $("providers-grid");
   if (!grid || !settings) return;
+  renderStickyStripAndAccordionsMeta();
+  renderSmartAiPresetsStrip();
+  renderAiStatsTable();
+
   const uniKeys = settings.universalKeys || [];
-  const activeId = settings.activeProvider || "gemini";
-  const activeProv = getProviderById(activeId);
+  const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
 
-  const countByProv = new Map();
+  const keysByProv = new Map();
   for (const k of uniKeys) {
-    if (k.enabled === false) continue;
-    countByProv.set(k.providerId, (countByProv.get(k.providerId) || 0) + 1);
+    if (!keysByProv.has(k.providerId)) keysByProv.set(k.providerId, []);
+    keysByProv.get(k.providerId).push(k);
   }
-  const pooledProviders = countByProv.size;
 
+  const enabledKeys = uniKeys.filter((k) => k.enabled !== false);
+  const pooledProviders = new Set(enabledKeys.map((k) => k.providerId)).size;
   if ($("ai-hub-active-summary")) {
     $("ai-hub-active-summary").textContent =
-      `Chế độ: ${settings.poolMode === "primary_with_fallback" ? `Ưu tiên ${activeProv.shortName}` : "Hợp lực song song mọi hãng"} · Đang chạy: ${uniKeys.filter((k) => k.enabled !== false).length} Key từ ${pooledProviders}/${AI_PROVIDERS.length} hãng AI`;
+      `${enabledKeys.length} Key đang bật từ ${pooledProviders}/${AI_PROVIDERS.length} nền tảng • Chạm thẻ hãng bất kỳ để chọn Model & quản lý Key`;
   }
 
-  const list = filterProvidersByTier(providerFilter, settings.providerConfigs || {}, uniKeys);
+  const list = filterProvidersByTier(providerFilter, settings.providerConfigs || {}, uniKeys, providerSearchQuery);
   grid.textContent = "";
+
   for (const p of list) {
-    const keyCount = countByProv.get(p.id) || 0;
+    const pKeys = keysByProv.get(p.id) || [];
+    const activePKeys = pKeys.filter((k) => k.enabled !== false);
+    const hasKeys = pKeys.length > 0;
+    const anyHealthy = activePKeys.some((k) => (statusById.get(k.id)?.status || "healthy") === "healthy");
+    const anyCooldown = activePKeys.some((k) => statusById.get(k.id)?.status === "cooldown");
+
     const pStats = aiUsageState?.providers?.[p.id];
-    const td = pStats?.today || { imagesTranslated: 0, requestsTotal: 0, totalTokens: 0, estimatedCostUsd: 0 };
-    const all = pStats?.allTime || { imagesTranslated: 0, totalTokens: 0, estimatedCostUsd: 0 };
-    const costLabel =
-      p.pricingTier === "free" || td.estimatedCostUsd === 0
-        ? "$0.00 (Free)"
-        : `$${td.estimatedCostUsd.toFixed(4)}`;
+    const tdImgs = pStats?.today?.imagesTranslated || 0;
+    const curModel = activePKeys[0]?.model || pKeys[0]?.model || p.defaultModel;
 
     const card = document.createElement("div");
-    card.className = `provider-card${keyCount > 0 ? " selected" : ""}`;
+    card.className = `cp-card${activePKeys.length > 0 ? " has-keys" : ""}`;
+    card.dataset.providerId = p.id;
 
-    const head = document.createElement("div");
-    head.className = "provider-card-head";
+    // ROW 1: Dot + Truncated Name + Short Pill (FREE/MIX/PAID) + Mini Switch (ZERO OVERFLOW!)
+    const row1 = document.createElement("div");
+    row1.className = "cp-row-1";
+
+    const dot = document.createElement("span");
+    dot.className = `cp-dot ${
+      activePKeys.length > 0 ? (anyHealthy ? "ok" : anyCooldown ? "warn" : "err") : ""
+    }`;
+
     const nameEl = document.createElement("span");
-    nameEl.className = "provider-name";
-    nameEl.textContent = `${p.id === activeId ? "★ " : ""}${p.name}`;
-    const badge = document.createElement("span");
-    badge.className = `tier-badge ${p.pricingTier}`;
-    badge.textContent = p.pricingBadge;
-    head.append(nameEl, badge);
+    nameEl.className = "cp-name";
+    nameEl.textContent = p.name;
+    nameEl.title = p.name;
 
-    const keyLine = document.createElement("div");
-    keyLine.className = "provider-usage-line";
-    keyLine.textContent =
-      keyCount > 0
-        ? `🟢 ${keyCount} Key đang chạy song song • ${p.hybridTwoStep ? "📝 Dịch 2 bước" : "👁 Vision trực tiếp"}`
-        : `⚪ Chưa thêm Key • ${p.hybridTwoStep ? "📝 Dịch 2 bước" : "👁 Vision trực tiếp"}`;
+    const pill = document.createElement("span");
+    pill.className = `mini-pill ${p.pricingTier}`;
+    pill.textContent = p.shortBadge || (p.pricingTier === "free" ? "FREE" : p.pricingTier === "paid" ? "PAID" : "MIX");
 
-    const usageLine = document.createElement("div");
-    usageLine.className = "provider-usage-line";
-    usageLine.textContent =
-      `Hôm nay: ${td.imagesTranslated} ảnh • ${td.requestsTotal} req • ${formatCompactNumber(td.totalTokens)} tok • ${costLabel} | Tổng: ${all.imagesTranslated} ảnh`;
-
-    const links = document.createElement("div");
-    links.className = "provider-card-links";
-    const aKey = document.createElement("a");
-    aKey.href = p.keyUrl;
-    aKey.target = "_blank";
-    aKey.rel = "noopener noreferrer";
-    aKey.textContent = "🔑 Lấy Key ↗";
-    aKey.addEventListener("click", (e) => e.stopPropagation());
-
-    const aUsage = document.createElement("a");
-    aUsage.href = p.usageUrl;
-    aUsage.target = "_blank";
-    aUsage.rel = "noopener noreferrer";
-    aUsage.textContent = "📊 Hạn mức/Số dư ↗";
-    aUsage.addEventListener("click", (e) => e.stopPropagation());
-
-    links.append(aKey, aUsage);
-    card.append(head, keyLine, usageLine, links);
-
-    card.addEventListener("click", () => {
-      if ($("uni-provider-select")) $("uni-provider-select").value = p.id;
-      if ($("uni-model-input")) $("uni-model-input").placeholder = `VD: ${p.defaultModel}`;
-      if ($("uni-base-url")) $("uni-base-url").placeholder = p.baseUrl;
-      updateLiveAutoDetectHint();
-      $("uni-key-input")?.focus();
-      showToast(`Đã chọn ${p.name} — hãy dán API Key vào ô Kiểm tra ở trên`);
+    const sw = document.createElement("label");
+    sw.className = "mini-switch";
+    sw.title = hasKeys ? "Bật/tắt hãng này trong Auto Pool" : "Chưa có Key — chạm thẻ để thêm";
+    sw.addEventListener("click", (e) => e.stopPropagation());
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = activePKeys.length > 0;
+    chk.disabled = !hasKeys;
+    chk.addEventListener("change", async () => {
+      for (const k of settings.universalKeys || []) {
+        if (k.providerId === p.id) k.enabled = chk.checked;
+      }
+      await persistUniversalKeys();
+      showToast(`${chk.checked ? "Đã bật" : "Đã tắt"} ${p.shortName} trong Pool`);
     });
+    const sl = document.createElement("span");
+    sl.className = "mini-slider";
+    sw.append(chk, sl);
+
+    row1.append(dot, nameEl, pill, sw);
+
+    // ROW 2: Crisp 1-line truncated summary
+    const row2 = document.createElement("div");
+    row2.className = "cp-row-2";
+    if (hasKeys) {
+      const shortModel = curModel.split("/").pop();
+      row2.textContent = `${pKeys.length} Key • ${shortModel} • ${tdImgs} ảnh`;
+    } else if (p.recommendedOrder <= 4) {
+      row2.textContent = "⭐ Đề xuất Free • Chạm để thêm";
+    } else {
+      row2.textContent = p.hybridTwoStep ? "📝 Dịch 2 bước • Chạm gắn Key" : "Chạm để gắn Key";
+    }
+    row2.title = row2.textContent;
+
+    card.append(row1, row2);
+    card.addEventListener("click", () => openProviderDrawer(p.id));
     grid.appendChild(card);
   }
+}
+
+// ============================================================================
+// FOCUSED PROVIDER DETAIL DRAWER (PC SIDE DRAWER / ANDROID BOTTOM SHEET)
+// ============================================================================
+function renderDrawerModelDropdown(provider, selectedModelId) {
+  const sel = $("drawer-model-select");
+  if (!sel) return;
+  sel.textContent = "";
+
+  const catalogModels = provider.models || [];
+  const merged = [...catalogModels];
+  for (const apiM of drawerFetchedModels || []) {
+    const id = apiM?.id || apiM;
+    if (id && !merged.some((m) => m.id === id)) {
+      merged.push({
+        id,
+        label: `${apiM.displayName || id} (Từ API)`,
+        group: "vision_fast",
+        free: provider.pricingTier === "free" || id.endsWith(":free"),
+        vision: provider.supportsVision,
+        speed: "API Live",
+        advice: "Model lấy trực tiếp từ tài khoản API của bạn"
+      });
+    }
+  }
+
+  for (const grp of MODEL_GROUPS) {
+    const groupItems = merged.filter((m) => (m.group || (m.recommended ? "recommended" : "vision_fast")) === grp.id);
+    if (groupItems.length === 0) continue;
+    const og = document.createElement("optgroup");
+    og.label = grp.label;
+    for (const m of groupItems) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.label || m.id;
+      if (m.id === selectedModelId) opt.selected = true;
+      og.appendChild(opt);
+    }
+    sel.appendChild(og);
+  }
+
+  if (selectedModelId && ![...sel.options].some((o) => o.value === selectedModelId)) {
+    const customOpt = document.createElement("option");
+    customOpt.value = selectedModelId;
+    customOpt.textContent = `${selectedModelId} (Tùy chỉnh)`;
+    customOpt.selected = true;
+    sel.prepend(customOpt);
+  }
+
+  updateDrawerModelAdvice(provider, sel.value || selectedModelId || provider.defaultModel);
+}
+
+function updateDrawerModelAdvice(provider, modelId) {
+  const el = $("drawer-model-advice");
+  if (!el) return;
+  const info = getModelInfo(provider.id, modelId);
+  const visTxt = info.vision ? "👁 Vision trực tiếp" : "📝 Dịch 2 bước (Text)";
+  const freeTxt = info.free ? "🆓 Miễn phí" : "💳 Trả phí";
+  el.textContent = `${visTxt} • ⚡ Tốc độ: ${info.speed || "Nhanh"} • ${freeTxt} • ${info.advice || provider.pricingDesc}`;
+}
+
+function openProviderDrawer(providerId) {
+  activeDrawerProviderId = providerId;
+  drawerFetchedModels = [];
+  const p = getProviderById(providerId);
+  const backdrop = $("provider-drawer-backdrop");
+  if (!backdrop) return;
+  backdrop.hidden = false;
+
+  $("drawer-provider-title").textContent = p.name;
+  const badge = $("drawer-tier-badge");
+  badge.className = `mini-pill ${p.pricingTier}`;
+  badge.textContent = p.pricingBadge;
+  $("drawer-key-link").href = p.keyUrl;
+  $("drawer-usage-link").href = p.usageUrl;
+
+  const pKeys = (settings.universalKeys || []).filter((k) => k.providerId === p.id);
+  const activeModel = pKeys[0]?.model || settings.providerConfigs?.[p.id]?.model || getRecommendedModelForProvider(p.id)?.id || p.defaultModel;
+  const activeBase = pKeys[0]?.baseUrl || settings.providerConfigs?.[p.id]?.baseUrl || p.baseUrl;
+
+  // 1-Click Quick Recommended Model Chips (2–3 chips)
+  const quickWrap = $("drawer-quick-models");
+  if (quickWrap) {
+    quickWrap.textContent = "";
+    for (const m of getQuickRecommendedModels(p.id)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `option-chip${m.id === activeModel ? " active" : ""}`;
+      b.textContent = m.shortLabel || m.id;
+      b.title = m.advice || m.label;
+      b.addEventListener("click", () => {
+        if ($("drawer-model-select")) $("drawer-model-select").value = m.id;
+        if ($("drawer-custom-model")) $("drawer-custom-model").value = "";
+        quickWrap.querySelectorAll(".option-chip").forEach((x) => x.classList.toggle("active", x === b));
+        updateDrawerModelAdvice(p, m.id);
+      });
+      quickWrap.appendChild(b);
+    }
+  }
+
+  renderDrawerModelDropdown(p, activeModel);
+  if ($("drawer-custom-model")) $("drawer-custom-model").value = "";
+  if ($("drawer-base-url")) $("drawer-base-url").value = activeBase;
+
+  // Local / Proxy 1-click templates for ollama & custom
+  const tplWrap = $("drawer-proxy-templates");
+  if (tplWrap) {
+    tplWrap.hidden = !(p.id === "custom" || p.id === "ollama");
+    tplWrap.textContent = "";
+    if (!tplWrap.hidden) {
+      for (const tpl of LOCAL_PROXY_TEMPLATES) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "option-chip";
+        b.textContent = `⚡ ${tpl.label}`;
+        b.addEventListener("click", () => {
+          $("drawer-base-url").value = tpl.baseUrl;
+          $("drawer-custom-model").value = tpl.model;
+          showToast(`Đã nạp mẫu ${tpl.label}`);
+        });
+        tplWrap.appendChild(b);
+      }
+    }
+  }
+
+  renderDrawerKeysList(p);
+
+  const pStats = aiUsageState?.providers?.[p.id]?.today || { imagesTranslated: 0, totalTokens: 0, estimatedCostUsd: 0 };
+  if ($("drawer-mini-stats")) {
+    $("drawer-mini-stats").textContent =
+      `Hôm nay: ${pStats.imagesTranslated} ảnh • ${formatCompactNumber(pStats.totalTokens)} tok • $${(pStats.estimatedCostUsd || 0).toFixed(3)}`;
+  }
+}
+
+function renderDrawerKeysList(provider) {
+  const wrap = $("drawer-keys-list");
+  if (!wrap) return;
+  wrap.textContent = "";
+  const statusById = new Map((universalKeyStatus || []).map((s) => [s.id, s]));
+  const allKeys = settings.universalKeys || [];
+  const indices = [];
+  allKeys.forEach((k, idx) => {
+    if (k.providerId === provider.id) indices.push(idx);
+  });
+
+  if (indices.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "profile-meta";
+    empty.textContent = `Chưa có API Key cho ${provider.name}. Bấm "🔑 Lấy Key ↗" ở góc trên rồi dán vào ô bên dưới.`;
+    wrap.appendChild(empty);
+    return;
+  }
+
+  for (const idx of indices) {
+    const entry = allKeys[idx];
+    const masked = maskApiKey(entry.apiKey || "local");
+    const live = statusById.get(entry.id);
+    const kStats = aiUsageState?.providers?.[provider.id]?.keys?.[masked]?.today || { imagesTranslated: 0 };
+
+    const row = document.createElement("div");
+    row.className = "dk-row";
+
+    const kEl = document.createElement("span");
+    kEl.className = "dk-key";
+    kEl.textContent = masked;
+
+    const meta = document.createElement("span");
+    meta.className = "dk-meta";
+    const stIcon = !entry.enabled ? "⚪" : live?.status === "invalid" ? "🔴" : live?.status === "cooldown" ? "🟡" : "🟢";
+    meta.textContent = `${stIcon} ${kStats.imagesTranslated} ảnh • ${(entry.model || provider.defaultModel).split("/").pop()}`;
+
+    const btnChk = document.createElement("button");
+    btnChk.type = "button";
+    btnChk.className = "btn ghost compact-btn";
+    btnChk.textContent = "Check";
+    btnChk.addEventListener("click", async () => {
+      btnChk.disabled = true;
+      btnChk.textContent = "⏳";
+      try {
+        const r = await sendMessageSafe({
+          type: "PROBE_UNIVERSAL_KEY",
+          apiKey: entry.apiKey,
+          providerId: provider.id,
+          baseUrl: entry.baseUrl,
+          model: entry.model || provider.defaultModel
+        });
+        if (r?.usage) aiUsageState = r.usage;
+        meta.textContent = `${r.ok ? "🟢" : "🔴"} ${r.latencyMs || 0}ms • ${r.summary || r.error || ""}`;
+      } finally {
+        btnChk.disabled = false;
+        btnChk.textContent = "Check";
+      }
+    });
+
+    const sw = document.createElement("label");
+    sw.className = "mini-switch";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = entry.enabled !== false;
+    chk.addEventListener("change", async () => {
+      settings.universalKeys[idx].enabled = chk.checked;
+      await persistUniversalKeys();
+      renderDrawerKeysList(provider);
+    });
+    const sl = document.createElement("span");
+    sl.className = "mini-slider";
+    sw.append(chk, sl);
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "btn warn compact-btn";
+    btnDel.textContent = "🗑";
+    btnDel.addEventListener("click", async () => {
+      settings.universalKeys.splice(idx, 1);
+      await persistUniversalKeys();
+      renderDrawerKeysList(provider);
+      showToast("Đã xóa Key");
+    });
+
+    row.append(kEl, meta, btnChk, sw, btnDel);
+    wrap.appendChild(row);
+  }
+}
+
+function closeProviderDrawer() {
+  activeDrawerProviderId = null;
+  if ($("provider-drawer-backdrop")) $("provider-drawer-backdrop").hidden = true;
 }
 
 // ============================================================================
@@ -1204,7 +1794,7 @@ function renderProfileDynamicWidgets() {
 
   // Item 11: About version title
   if ($("about-version-title")) {
-    $("about-version-title").textContent = `Wipe Gemini Free v${APP_VERSION}`;
+    $("about-version-title").textContent = `Wipe AI Free v${APP_VERSION}`;
   }
 }
 
@@ -1228,6 +1818,7 @@ function collectFormPartial() {
 
   return {
     universalKeys: settings.universalKeys || [],
+    activeAiPreset: settings.activeAiPreset || "free_turbo",
     poolMode: $("opt-pool-mode")?.value || "parallel_all",
     manualProviderId: $("opt-manual-provider")?.value || settings.activeProvider || "gemini",
     manualPinnedKeyId: $("opt-manual-key")?.value || "",
@@ -1235,6 +1826,13 @@ function collectFormPartial() {
     manualFallbackOnError: $("opt-manual-fallback")?.checked !== false,
     manualMaxConcurrency: Math.max(1, Math.min(12, Number($("opt-manual-concurrency")?.value) || 3)),
     enableHybridTwoStep: $("opt-hybrid-twostep")?.checked !== false,
+    hybridVisionHelperProvider: $("opt-hybrid-ocr-provider")?.value || settings.hybridVisionHelperProvider || "gemini",
+    temperature: Number($("opt-temperature")?.value ?? settings.temperature ?? 0.25),
+    contextWindowSize: Number(settings.contextWindowSize ?? 10),
+    maxOutputTokens: Number(settings.maxOutputTokens ?? 2048),
+    safetyMode: settings.safetyMode || "relaxed",
+    pronounRule: settings.pronounRule || "auto",
+    manhwaBatchSize: Number(settings.manhwaBatchSize ?? 4),
     comicStyle: $("opt-comic-style")?.value || "auto",
     customSystemPrompt: $("opt-custom-system-prompt")?.value?.trim() || "",
     enableModelFallback: $("opt-model-fallback")?.checked !== false,
@@ -1356,6 +1954,8 @@ function populateForm() {
   if ($("opt-adblock-custom")) $("opt-adblock-custom").value = (settings.adblockCustomRules || []).join("\n");
 
   renderManualControlPanel();
+  renderAiAccordionChips();
+  renderStickyStripAndAccordionsMeta();
   renderUniversalPoolList();
   renderProvidersHub();
   renderGlossary();
@@ -1495,7 +2095,53 @@ async function init() {
     showToast("Đã xóa toàn bộ lịch sử đọc");
   });
 
-  // Tab 3 AI Hub Auto/Manual listeners
+  // Tab 3 AI Hub — Tier 1 (Sticky Strip Auto/Manual + KPI Jump + Focus Add)
+  const setPoolModeQuick = async (mode) => {
+    settings.poolMode = mode;
+    if ($("opt-pool-mode")) $("opt-pool-mode").value = mode;
+    renderManualControlPanel();
+    renderStickyStripAndAccordionsMeta();
+    await persistUniversalKeys();
+    renderProfileDynamicWidgets();
+    if (mode === "manual" && $("acc-advanced-params")) {
+      $("acc-advanced-params").open = true;
+    }
+    showToast(mode === "manual" ? "Đã chuyển sang chế độ Thủ công (Manual) 🎯" : "Đã chuyển sang chế độ Tự động (Auto Pool) ⚡");
+  };
+  $("btn-mode-auto")?.addEventListener("click", () => setPoolModeQuick("parallel_all"));
+  $("btn-mode-manual")?.addEventListener("click", () => setPoolModeQuick("manual"));
+  const jumpToStatsAccordion = () => {
+    const acc = $("acc-ai-stats");
+    if (acc) {
+      acc.open = true;
+      acc.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+  $("kpi-chip-keys")?.addEventListener("click", jumpToStatsAccordion);
+  $("kpi-chip-threads")?.addEventListener("click", () => {
+    const acc = $("acc-speed-token");
+    if (acc) {
+      acc.open = true;
+      acc.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
+  $("kpi-chip-images")?.addEventListener("click", jumpToStatsAccordion);
+  $("btn-focus-add-key")?.addEventListener("click", () => {
+    const inp = $("uni-key-input");
+    if (inp) {
+      inp.scrollIntoView({ behavior: "smooth", block: "center" });
+      inp.focus();
+    }
+  });
+
+  // Tab 3 AI Hub — Tier 2 (Quick Inspector + Inline Proxy Expand + Close Probe)
+  $("btn-toggle-proxy-bar")?.addEventListener("click", () => {
+    const box = $("quick-proxy-expand");
+    if (box) box.hidden = !box.hidden;
+  });
+  $("btn-probe-close")?.addEventListener("click", () => {
+    if ($("uni-probe-result")) $("uni-probe-result").hidden = true;
+  });
   $("uni-key-input")?.addEventListener("input", updateLiveAutoDetectHint);
   $("uni-base-url")?.addEventListener("input", updateLiveAutoDetectHint);
   $("uni-provider-select")?.addEventListener("change", updateLiveAutoDetectHint);
@@ -1504,12 +2150,217 @@ async function init() {
   $("btn-uni-add")?.addEventListener("click", () => addKeysFromInspector());
   $("btn-probe-add")?.addEventListener("click", () => addKeysFromInspector({ overrideProbe: lastProbeResult }));
 
-  $("opt-pool-mode")?.addEventListener("change", async () => {
-    settings.poolMode = $("opt-pool-mode").value;
-    renderManualControlPanel();
+  // Tab 3 AI Hub — Tier 3 (Search + Focused Provider Detail Drawer)
+  $("ai-provider-search")?.addEventListener("input", (e) => {
+    providerSearchQuery = e.target.value || "";
+    renderProvidersHub();
+  });
+  $("btn-drawer-close")?.addEventListener("click", closeProviderDrawer);
+  $("provider-drawer-backdrop")?.addEventListener("click", (e) => {
+    if (e.target === $("provider-drawer-backdrop")) closeProviderDrawer();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && activeDrawerProviderId) closeProviderDrawer();
+  });
+  $("drawer-model-select")?.addEventListener("change", () => {
+    if (!activeDrawerProviderId) return;
+    const p = getProviderById(activeDrawerProviderId);
+    const modelId = $("drawer-model-select").value;
+    updateDrawerModelAdvice(p, modelId);
+    document.querySelectorAll("#drawer-quick-models .option-chip").forEach((btn) => {
+      btn.classList.toggle("active", btn.title && modelId && btn.textContent && getModelInfo(p.id, modelId).shortLabel === btn.textContent);
+    });
+  });
+  $("btn-drawer-fetch-models")?.addEventListener("click", async () => {
+    if (!activeDrawerProviderId) return;
+    const p = getProviderById(activeDrawerProviderId);
+    const pKeys = (settings.universalKeys || []).filter((k) => k.providerId === p.id);
+    const apiKey = pKeys[0]?.apiKey || "";
+    const baseUrl = $("drawer-base-url")?.value?.trim() || p.baseUrl;
+    const btn = $("btn-drawer-fetch-models");
+    btn.disabled = true;
+    btn.textContent = "⏳ Đang tải…";
+    try {
+      const r = await sendMessageSafe({
+        type: "LIST_PROVIDER_MODELS",
+        providerId: p.id,
+        apiKey,
+        baseUrl
+      });
+      if (r?.ok && Array.isArray(r.models) && r.models.length > 0) {
+        drawerFetchedModels = r.models;
+        renderDrawerModelDropdown(p, $("drawer-model-select")?.value || p.defaultModel);
+        showToast(`Đã nạp ${r.models.length} model từ API ${p.shortName} ✓`);
+      } else {
+        showToast(r?.error || `Đang dùng danh mục chuẩn có sẵn của ${p.shortName}`);
+      }
+    } catch (err) {
+      showToast(`Không tải được từ API: ${err?.message || err}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "↻ Tải từ API";
+    }
+  });
+  $("btn-drawer-add-keys")?.addEventListener("click", async () => {
+    if (!activeDrawerProviderId) return;
+    const p = getProviderById(activeDrawerProviderId);
+    const raw = $("drawer-add-key-input")?.value || "";
+    const parsed = parseBulkApiKeys(raw);
+    if (parsed.length === 0 && p.id !== "ollama") {
+      return showToast("Hãy dán ít nhất 1 API Key vào ô bên cạnh");
+    }
+    const keysToAdd = parsed.length > 0 ? parsed : ["ollama-local"];
+    const chosenModel =
+      $("drawer-custom-model")?.value?.trim() ||
+      $("drawer-model-select")?.value ||
+      getRecommendedModelForProvider(p.id)?.id ||
+      p.defaultModel;
+    const chosenBaseUrl = $("drawer-base-url")?.value?.trim() || p.baseUrl;
+    const existing = settings.universalKeys || [];
+    let added = 0;
+    for (const key of keysToAdd) {
+      const dup = existing.some((k) => k.providerId === p.id && k.apiKey === key);
+      if (dup) continue;
+      existing.push(
+        normalizeUniversalKeyRecord(
+          {
+            providerId: p.id,
+            providerName: p.name,
+            apiKey: key,
+            model: chosenModel,
+            baseUrl: chosenBaseUrl,
+            enabled: true
+          },
+          existing.length
+        )
+      );
+      added++;
+    }
+    settings.universalKeys = existing;
+    if ($("drawer-add-key-input")) $("drawer-add-key-input").value = "";
     await persistUniversalKeys();
+    renderDrawerKeysList(p);
+    showToast(added > 0 ? `Đã thêm ${added} Key ${p.shortName} (${chosenModel}) ✓` : "Key đã tồn tại trong Pool");
+  });
+  $("btn-drawer-test-all")?.addEventListener("click", async () => {
+    if (!activeDrawerProviderId) return;
+    const p = getProviderById(activeDrawerProviderId);
+    const pKeys = (settings.universalKeys || []).filter((k) => k.providerId === p.id);
+    if (pKeys.length === 0) return showToast(`Chưa có Key nào của ${p.shortName}`);
+    const btn = $("btn-drawer-test-all");
+    btn.disabled = true;
+    btn.textContent = `⏳ Test ${pKeys.length}…`;
+    try {
+      const r = await sendMessageSafe({ type: "TEST_ALL_UNIVERSAL_KEYS", universalKeys: pKeys });
+      if (r?.ok) {
+        if (r.universalKeyStatus) universalKeyStatus = r.universalKeyStatus;
+        if (r.usage) aiUsageState = r.usage;
+        renderDrawerKeysList(p);
+        renderProvidersHub();
+        const okCount = (r.results || []).filter((x) => x.ok).length;
+        showToast(`${p.shortName}: ${okCount}/${pKeys.length} Key hoạt động tốt ✓`);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "⚡ Test tất cả Key";
+    }
+  });
+  $("btn-drawer-save")?.addEventListener("click", async () => {
+    if (!activeDrawerProviderId) return;
+    const p = getProviderById(activeDrawerProviderId);
+    const chosenModel =
+      $("drawer-custom-model")?.value?.trim() ||
+      $("drawer-model-select")?.value ||
+      getRecommendedModelForProvider(p.id)?.id ||
+      p.defaultModel;
+    const chosenBaseUrl = $("drawer-base-url")?.value?.trim() || p.baseUrl;
+    for (const k of settings.universalKeys || []) {
+      if (k.providerId === p.id) {
+        k.model = chosenModel;
+        k.baseUrl = chosenBaseUrl;
+      }
+    }
+    const nextProvCfg = {
+      ...(settings.providerConfigs || {}),
+      [p.id]: {
+        ...(settings.providerConfigs?.[p.id] || {}),
+        model: chosenModel,
+        baseUrl: chosenBaseUrl
+      }
+    };
+    await saveSettings({ universalKeys: settings.universalKeys, providerConfigs: nextProvCfg });
+    renderProvidersHub();
+    renderUniversalPoolList();
     renderProfileDynamicWidgets();
-    showToast(settings.poolMode === "manual" ? "Đã chuyển sang chế độ Thủ công (Manual) 🎯" : "Đã chuyển sang chế độ Tự động (Auto Pool) ⚡");
+    closeProviderDrawer();
+    showToast(`Đã lưu cấu hình ${p.shortName} (${chosenModel}) ✓`);
+  });
+
+  // Tab 3 AI Hub — Tier 4 (Advanced Accordion Controls)
+  $("opt-temperature")?.addEventListener("input", (e) => {
+    if ($("val-temperature")) $("val-temperature").textContent = Number(e.target.value).toFixed(2);
+  });
+  $("opt-temperature")?.addEventListener("change", async (e) => {
+    await saveSettings({ temperature: Number(e.target.value) });
+    renderAiAccordionChips();
+    renderStickyStripAndAccordionsMeta();
+  });
+  $("opt-hybrid-ocr-provider")?.addEventListener("change", async (e) => {
+    await saveSettings({ hybridVisionHelperProvider: e.target.value });
+    showToast(`Đã đổi Vision OCR phụ trợ sang ${getProviderById(e.target.value).shortName}`);
+  });
+  $("btn-reset-prompt")?.addEventListener("click", async () => {
+    if ($("opt-custom-system-prompt")) $("opt-custom-system-prompt").value = DEFAULT_SYSTEM_PROMPT_SAMPLE;
+    await saveSettings({ customSystemPrompt: DEFAULT_SYSTEM_PROMPT_SAMPLE });
+    showToast("Đã nạp lại System Prompt mẫu chuẩn ✓");
+  });
+  $("btn-load-sample-glossary")?.addEventListener("click", async () => {
+    const cur = settings.glossary || [];
+    const existingSet = new Set(cur.map((g) => String(g.source || "").toLowerCase()));
+    let added = 0;
+    for (const item of SAMPLE_GLOSSARY_PACK) {
+      if (!existingSet.has(item.source.toLowerCase())) {
+        cur.push({ ...item });
+        added++;
+      }
+    }
+    settings.glossary = cur;
+    await saveSettings({ glossary: cur });
+    renderGlossary();
+    renderStickyStripAndAccordionsMeta();
+    showToast(added > 0 ? `Đã nạp ${added} thuật ngữ mẫu Game / Cổ trang ✓` : "Bộ thuật ngữ mẫu đã có đủ");
+  });
+  $("btn-export-stats-csv")?.addEventListener("click", () => {
+    const rows = [["Provider", "Tier", "ImagesToday", "ImagesTotal", "ReqOK", "Req429", "TokensIn", "TokensOut", "EstCostUSD"]];
+    for (const p of AI_PROVIDERS) {
+      const pStats = aiUsageState?.providers?.[p.id];
+      const td = pStats?.today || { imagesTranslated: 0, requestsSuccess: 0, requestsError429: 0, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+      const all = pStats?.allTime || { imagesTranslated: 0 };
+      rows.push([
+        p.name,
+        p.shortBadge || "FREE",
+        td.imagesTranslated || 0,
+        all.imagesTranslated || 0,
+        td.requestsSuccess || 0,
+        td.requestsError429 || 0,
+        td.inputTokens || 0,
+        td.outputTokens || 0,
+        (td.estimatedCostUsd || 0).toFixed(4)
+      ]);
+    }
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `wipe-ai-stats-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Đã xuất báo cáo thống kê AI (.CSV) ✓");
+  });
+
+  $("opt-pool-mode")?.addEventListener("change", async () => {
+    await setPoolModeQuick($("opt-pool-mode").value);
   });
   $("opt-manual-concurrency")?.addEventListener("input", (e) => {
     if ($("val-manual-concurrency")) $("val-manual-concurrency").textContent = e.target.value;
