@@ -10,6 +10,23 @@ import {
   fetchAvailableModels,
   autoDiscoverFlashModels
 } from "../shared/gemini-client.js";
+import { AI_PROVIDERS, DEFAULT_FALLBACK_ORDER, getProviderById } from "../shared/aiProvidersRegistry.js";
+import { UniversalKeyPoolManager } from "../shared/universalKeyPool.js";
+import {
+  streamComicWithProvider,
+  streamComicWithKeyEntry,
+  executeAcrossProviders,
+  fetchProviderModels,
+  checkProviderKeyQuota,
+  probeUniversalApiKey
+} from "../shared/aiProviderEngine.js";
+import { AiUsageTracker, loadUsageState, saveUsageState } from "../shared/aiUsageTracker.js";
+import {
+  normalizeHost,
+  isWhitelistedHost,
+  parseUserAdblockRules,
+  DEFAULT_ADBLOCK_CATEGORIES
+} from "../shared/adblockRules.js";
 import { classifyGeminiError } from "../shared/errorDiagnostics.js";
 import {
   loadSettings,
@@ -36,10 +53,138 @@ const keyPool = new ApiKeyPoolManager([], {
     apiQueue.pumpQueue();
   }
 });
+const universalPool = new UniversalKeyPoolManager([], {
+  perKeyConcurrency: 2,
+  minDispatchGapMs: 120,
+  poolMode: "parallel_all",
+  onPoolRecovered: () => {
+    syncDynamicConcurrency();
+    apiQueue.pumpQueue();
+  }
+});
 const activeAbortMap = new Map(); // requestId -> taskId
 
 let settingsPromise = null;
+let usageTrackerPromise = null;
 let dnrRuleCounter = 9001;
+let adblockBlockedCount = 0;
+const adblockFilterLog = [];
+
+function pushAdblockLog(entry) {
+  adblockFilterLog.unshift({
+    ts: Date.now(),
+    url: String(entry?.url || "").slice(0, 180),
+    category: entry?.category || "base",
+    rule: String(entry?.rule || "")
+  });
+  if (adblockFilterLog.length > 100) adblockFilterLog.length = 100;
+  adblockBlockedCount++;
+}
+
+async function getUsageTracker() {
+  if (!usageTrackerPromise) {
+    usageTrackerPromise = loadUsageState().then((snap) => new AiUsageTracker(snap));
+  }
+  return usageTrackerPromise;
+}
+
+async function syncAdblockRulesFromSettings(settings) {
+  const enabled = settings?.adblockEnabled !== false;
+  const cats = { ...DEFAULT_ADBLOCK_CATEGORIES, ...(settings?.adblockCategories || {}) };
+  const whitelist = Array.isArray(settings?.adblockWhitelist) ? settings.adblockWhitelist : [];
+  const customRules = Array.isArray(settings?.adblockCustomRules) ? settings.adblockCustomRules : [];
+
+  try {
+    if (chrome.declarativeNetRequest?.updateEnabledRulesets) {
+      const catRulesetPairs = [
+        ["base", "adguard_base_ruleset"],
+        ["vietnam", "adguard_vietnam_ruleset"],
+        ["privacy", "adguard_privacy_ruleset"],
+        ["annoyances", "adguard_annoyances_ruleset"],
+        ["popunder", "adguard_popunder_ruleset"]
+      ];
+      const allFiveOn = enabled && catRulesetPairs.every(([k]) => cats[k] !== false);
+      const enableRulesetIds = [];
+      const disableRulesetIds = [];
+
+      // Keep legacy combined ruleset enabled ONLY when all 5 categories are ON; otherwise toggle individually!
+      if (allFiveOn) enableRulesetIds.push("coccoc_adblock_ruleset");
+      else disableRulesetIds.push("coccoc_adblock_ruleset");
+
+      for (const [catKey, rsId] of catRulesetPairs) {
+        if (enabled && cats[catKey] !== false) enableRulesetIds.push(rsId);
+        else disableRulesetIds.push(rsId);
+      }
+
+      await chrome.declarativeNetRequest.updateEnabledRulesets({
+        enableRulesetIds,
+        disableRulesetIds
+      });
+    }
+    if (chrome.declarativeNetRequest?.updateDynamicRules) {
+      const existing = await chrome.declarativeNetRequest.getDynamicRules();
+      const removeRuleIds = existing
+        .map((r) => r.id)
+        .filter((id) => id >= 5000 && id < 6500);
+      const addRules = [];
+      let ruleId = 5000;
+      for (const rawHost of whitelist.slice(0, 200)) {
+        const domain = normalizeHost(rawHost);
+        if (!domain) continue;
+        addRules.push({
+          id: ruleId++,
+          priority: 100,
+          action: { type: "allowAllRequests" },
+          condition: {
+            initiatorDomains: [domain],
+            resourceTypes: ["main_frame", "sub_frame", "script", "image", "xmlhttprequest", "other"]
+          }
+        });
+      }
+      if (enabled && cats.custom !== false) {
+        const { networkRules } = parseUserAdblockRules(customRules);
+        let customId = 5500;
+        for (const clean of networkRules.slice(0, 200)) {
+          const urlFilter = clean.startsWith("||") ? clean : `||${clean.replace(/^https?:\/\//i, "")}`;
+          addRules.push({
+            id: customId++,
+            priority: 2,
+            action: { type: "block" },
+            condition: {
+              urlFilter,
+              resourceTypes: ["script", "image", "sub_frame", "xmlhttprequest", "other"]
+            }
+          });
+        }
+      }
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+    }
+  } catch {
+    // non-fatal on Android WebView shim where Kotlin AdBlockEngine handles network blocking natively
+  }
+
+  // Register or unregister lightweight Cosmetic AdBlock script dynamically (preserves Zero-Web-UI manifest!)
+  try {
+    if (chrome.scripting?.registerContentScripts) {
+      const reg = await chrome.scripting.getRegisteredContentScripts({ ids: ["wipe-adblock-cosmetic"] }).catch(() => []);
+      if (enabled && reg.length === 0) {
+        await chrome.scripting.registerContentScripts([
+          {
+            id: "wipe-adblock-cosmetic",
+            js: ["src/content/adblock-content.js"],
+            matches: ["http://*/*", "https://*/*"],
+            runAt: "document_start",
+            persistAcrossSessions: true
+          }
+        ]);
+      } else if (!enabled && reg.length > 0) {
+        await chrome.scripting.unregisterContentScripts({ ids: ["wipe-adblock-cosmetic"] });
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
 
 // Service Worker active-job keep-alive guard (runs ONLY while activeJobs > 0)
 let activeJobs = 0;
@@ -88,8 +233,21 @@ function safePostMessage(port, state, payload) {
 }
 
 function syncDynamicConcurrency() {
-  const next = keyPool.getTotalConcurrency();
+  const next = Math.max(keyPool.getTotalConcurrency(), universalPool.getTotalConcurrency());
   apiQueue.setConcurrency(next);
+}
+
+function getUnifiedPoolMetrics() {
+  const uMetrics = universalPool.getMetrics();
+  if (uMetrics.totalCount > 0) {
+    const gMetrics = keyPool.getPoolMetrics();
+    return {
+      ...uMetrics,
+      models: gMetrics.models || [],
+      sharedProjectWarning: gMetrics.sharedProjectWarning || null
+    };
+  }
+  return keyPool.getPoolMetrics();
 }
 
 async function ensureSettingsLoaded() {
@@ -114,7 +272,13 @@ function syncRuntimeFromSettings(settings) {
   keyPool.setEnableModelFallback(settings.enableModelFallback !== false);
   keyPool.setModels(modelChain);
   keyPool.setKeys(keys);
+
+  universalPool.setPerKeyConcurrency(settings.perKeyConcurrency ?? 2);
+  universalPool.setPoolMode(settings.poolMode || "parallel_all");
+  universalPool.setPrimaryProvider(settings.activeProvider || "gemini");
+  universalPool.setRecords(settings.universalKeys || []);
   syncDynamicConcurrency();
+  syncAdblockRulesFromSettings(settings).catch(() => {});
 
   // Lazily auto-discover backup Flash models once if account list hasn't been synced yet
   if (keys.length > 0 && cachedIds.length === 0 && !syncRuntimeFromSettings._discovering) {
@@ -518,7 +682,8 @@ chrome.runtime.onConnect.addListener((port) => {
             const imgId = msg.imgId || currentRequestId;
 
             try {
-              const streamed = await streamComicImageWithPool(keyPool, {
+              const tracker = await getUsageTracker();
+              const streamParams = {
                 model: activeModel,
                 base64Data: b64,
                 mimeType: msg.mimeType || "image/jpeg",
@@ -529,32 +694,151 @@ chrome.runtime.onConnect.addListener((port) => {
                 comicStyle: msg.comicStyle || settings.comicStyle,
                 includeSfx: msg.includeSfx ?? settings.includeSfx,
                 highRecall: Boolean(msg.highRecall),
+                compactOutput: msg.compactOutput ?? (settings.smartTokenSaver !== false),
+                ttsAudioMode: msg.ttsAudioMode || settings.ttsAudioMode || "vi",
                 contextText: msg.contextText || "",
                 seriesProfile: msg.seriesProfile || null,
                 glossary: settings.glossary || [],
                 signal: combined.signal,
                 timeoutMs: 45000,
-                chunkIdleTimeoutMs: 18000,
-                onWaitingForKey: ({ keyIndex, waitMs, reason = "RPM" }) => {
-                  const secs = Math.max(1, Math.ceil(waitMs / 1000));
-                  safePostMessage(port, portState, {
-                    type: "STATUS",
-                    imgId,
-                    text: `⏳ ${reason} (Key #${keyIndex} • ${secs}s)`
-                  });
-                },
-                onModelAutoSwitched: async (newModel, oldModel) => {
-                  activeModel = newModel;
-                  await persistAutoSwitchedModel(newModel, oldModel);
-                },
-                onBubble: (bubble) => {
-                  safePostMessage(port, portState, { type: "BUBBLE_ITEM", imgId, item: bubble });
-                }
-              });
+                chunkIdleTimeoutMs: 18000
+              };
+
+              let streamed;
+              const useUniversalPool = universalPool.getEnabledEntries().length > 0;
+              if (useUniversalPool) {
+                streamed = await universalPool.executeUniversal(
+                  async (keyEntry) => {
+                    return streamComicWithKeyEntry(keyEntry, {
+                      universalPool,
+                      geminiKeyPool: keyPool,
+                      params: { ...streamParams, model: keyEntry.model || activeModel },
+                      onWaitingForKey: ({ keyIndex, waitMs, reason = "RPM" }) => {
+                        const secs = Math.max(1, Math.ceil(waitMs / 1000));
+                        safePostMessage(port, portState, {
+                          type: "STATUS",
+                          imgId,
+                          text: `⏳ ${reason} (Key #${keyIndex} • ${secs}s)`
+                        });
+                      },
+                      onModelAutoSwitched: async (newModel, oldModel) => {
+                        if (keyEntry.providerId === "gemini") {
+                          activeModel = newModel;
+                          keyEntry.model = newModel;
+                          await persistAutoSwitchedModel(newModel, oldModel);
+                        }
+                      },
+                      onBubble: (bubble) => {
+                        safePostMessage(port, portState, { type: "BUBBLE_ITEM", imgId, item: bubble });
+                      },
+                      onUsage: (u) => {
+                        const snap = tracker.recordEvent({
+                          providerId: u.providerId || keyEntry.providerId,
+                          modelId: u.modelId || keyEntry.model || activeModel,
+                          apiKey: u.apiKey || keyEntry.apiKey || "",
+                          success: true,
+                          imagesCount: u.imagesCount ?? 1,
+                          inputTokens: u.inputTokens || 0,
+                          outputTokens: u.outputTokens || 0,
+                          quotaSnapshot: u.quotaSnapshot || null
+                        });
+                        saveUsageState(snap).catch(() => {});
+                      }
+                    });
+                  },
+                  {
+                    signal: combined.signal,
+                    preferredProviderId: msg.providerId || settings.activeProvider || "gemini",
+                    onWaitingForKey: ({ keyLabel, waitMs, reason }) => {
+                      const secs = Math.max(1, Math.ceil(waitMs / 1000));
+                      safePostMessage(port, portState, {
+                        type: "STATUS",
+                        imgId,
+                        text: `⏳ ${reason || keyLabel || "Chờ Key"} (${secs}s)`
+                      });
+                    }
+                  }
+                );
+              } else {
+                const activeProviderId = msg.providerId || settings.activeProvider || "gemini";
+                const providerConfigs = {
+                  ...(settings.providerConfigs || {}),
+                  gemini: {
+                    ...(settings.providerConfigs?.gemini || {}),
+                    apiKeys: settings.apiKeys || [],
+                    model: activeModel
+                  }
+                };
+                const helperId = settings.hybridVisionHelperProvider || "gemini";
+                const helperCfg = providerConfigs[helperId] || providerConfigs.gemini || {};
+
+                streamed = await executeAcrossProviders({
+                  primaryProviderId: activeProviderId,
+                  providerConfigs,
+                  fallbackOrder: settings.providerFallbackOrder || DEFAULT_FALLBACK_ORDER,
+                  enableCrossProviderFallback: settings.enableCrossProviderFallback !== false,
+                  runForProvider: async (pid) => {
+                    const pCfg = providerConfigs[pid] || {};
+                    return streamComicWithProvider({
+                      providerId: pid,
+                      providerConfig: pCfg,
+                      keyPool: pid === "gemini" ? keyPool : null,
+                      visionHelper: {
+                        providerId: helperId,
+                        apiKey: (helperCfg.apiKeys || []).find(Boolean) || "",
+                        model: helperCfg.model || "",
+                        keyPool: helperId === "gemini" ? keyPool : null
+                      },
+                      params: { ...streamParams, model: pid === "gemini" ? activeModel : pCfg.model },
+                      onWaitingForKey: ({ keyIndex, waitMs, reason = "RPM" }) => {
+                        const secs = Math.max(1, Math.ceil(waitMs / 1000));
+                        safePostMessage(port, portState, {
+                          type: "STATUS",
+                          imgId,
+                          text: `⏳ ${reason} (Key #${keyIndex} • ${secs}s)`
+                        });
+                      },
+                      onModelAutoSwitched: async (newModel, oldModel) => {
+                        activeModel = newModel;
+                        await persistAutoSwitchedModel(newModel, oldModel);
+                      },
+                      onBubble: (bubble) => {
+                        safePostMessage(port, portState, { type: "BUBBLE_ITEM", imgId, item: bubble });
+                      },
+                      onUsage: (u) => {
+                        const snap = tracker.recordEvent({
+                          providerId: u.providerId || pid,
+                          modelId: u.modelId || pCfg.model || activeModel,
+                          apiKey: u.apiKey || (pCfg.apiKeys || [])[0] || "",
+                          success: true,
+                          imagesCount: u.imagesCount ?? 1,
+                          inputTokens: u.inputTokens || 0,
+                          outputTokens: u.outputTokens || 0,
+                          quotaSnapshot: u.quotaSnapshot || null
+                        });
+                        saveUsageState(snap).catch(() => {});
+                      }
+                    });
+                  }
+                });
+              }
               syncDynamicConcurrency();
               return streamed;
             } catch (err) {
               syncDynamicConcurrency();
+              getUsageTracker()
+                .then((tracker) => {
+                  const pid = err?.providerId || settings.activeProvider || "gemini";
+                  const snap = tracker.recordEvent({
+                    providerId: pid,
+                    modelId: activeModel,
+                    success: false,
+                    is429: Number(err?.status) === 429,
+                    quotaSnapshot: err?.quotaSnapshot || null
+                  });
+                  return saveUsageState(snap);
+                })
+                .catch(() => {});
               throw err;
             } finally {
               queueSignal.removeEventListener("abort", onQAbort);
@@ -612,8 +896,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ok: true,
             settings,
             keyPoolStatus: keyPool.getStatus(),
-            poolMetrics: keyPool.getPoolMetrics(),
-            effectiveConcurrency: keyPool.getTotalConcurrency(),
+            universalKeyStatus: universalPool.getStatusList(),
+            poolMetrics: getUnifiedPoolMetrics(),
+            effectiveConcurrency: Math.max(keyPool.getTotalConcurrency(), universalPool.getTotalConcurrency()),
             queueStatus: { active: apiQueue.activeCount, pending: apiQueue.size }
           };
         }
@@ -623,7 +908,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return {
             ok: true,
             keyPoolStatus: keyPool.getStatus(),
-            poolMetrics: keyPool.getPoolMetrics()
+            universalKeyStatus: universalPool.getStatusList(),
+            poolMetrics: getUnifiedPoolMetrics()
           };
         }
 
@@ -635,7 +921,96 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ok: true,
             settings: updated,
             keyPoolStatus: keyPool.getStatus(),
-            poolMetrics: keyPool.getPoolMetrics()
+            universalKeyStatus: universalPool.getStatusList(),
+            poolMetrics: getUnifiedPoolMetrics()
+          };
+        }
+
+        case "PROBE_UNIVERSAL_KEY": {
+          const probe = await probeUniversalApiKey({
+            apiKey: msg.apiKey || "",
+            providerId: msg.providerId || "auto",
+            baseUrl: msg.baseUrl || "",
+            model: msg.model || ""
+          });
+          if (probe?.detectedProviderId && msg.apiKey) {
+            const tracker = await getUsageTracker();
+            const snap = tracker.setQuotaSnapshot(
+              probe.detectedProviderId,
+              msg.apiKey,
+              probe,
+              probe.ok ? "healthy" : probe.rateLimited ? "cooldown" : "invalid"
+            );
+            await saveUsageState(snap);
+            probe.usage = snap;
+          }
+          return probe;
+        }
+
+        case "GET_UNIVERSAL_POOL_STATE": {
+          const settings = await ensureSettingsLoaded();
+          const tracker = await getUsageTracker();
+          return {
+            ok: true,
+            providers: AI_PROVIDERS,
+            universalKeys: settings.universalKeys || [],
+            universalKeyStatus: universalPool.getStatusList(),
+            poolMode: settings.poolMode || "parallel_all",
+            activeProvider: settings.activeProvider || "gemini",
+            perKeyConcurrency: settings.perKeyConcurrency ?? 2,
+            poolMetrics: getUnifiedPoolMetrics(),
+            usage: tracker.getSnapshot()
+          };
+        }
+
+        case "SAVE_UNIVERSAL_KEYS": {
+          const partial = { universalKeys: Array.isArray(msg.universalKeys) ? msg.universalKeys : [] };
+          if (msg.poolMode) partial.poolMode = msg.poolMode;
+          if (msg.activeProvider) partial.activeProvider = msg.activeProvider;
+          if (Number.isFinite(Number(msg.perKeyConcurrency))) partial.perKeyConcurrency = Number(msg.perKeyConcurrency);
+          const updated = await saveSettings(partial);
+          syncRuntimeFromSettings(updated);
+          settingsPromise = Promise.resolve(updated);
+          const tracker = await getUsageTracker();
+          return {
+            ok: true,
+            settings: updated,
+            universalKeys: updated.universalKeys || [],
+            universalKeyStatus: universalPool.getStatusList(),
+            poolMetrics: getUnifiedPoolMetrics(),
+            usage: tracker.getSnapshot()
+          };
+        }
+
+        case "TEST_ALL_UNIVERSAL_KEYS": {
+          const settings = await ensureSettingsLoaded();
+          const keys = Array.isArray(msg.universalKeys) ? msg.universalKeys : settings.universalKeys || [];
+          const tracker = await getUsageTracker();
+          const results = await Promise.all(
+            keys.map(async (entry) => {
+              const r = await probeUniversalApiKey({
+                apiKey: entry.apiKey,
+                providerId: entry.providerId,
+                baseUrl: entry.baseUrl,
+                model: entry.model
+              });
+              tracker.setQuotaSnapshot(
+                entry.providerId,
+                entry.apiKey,
+                r,
+                r.ok ? "healthy" : r.rateLimited ? "cooldown" : "invalid"
+              );
+              return { id: entry.id, ...r };
+            })
+          );
+          const snap = tracker.getSnapshot();
+          await saveUsageState(snap);
+          return {
+            ok: true,
+            results,
+            universalKeyStatus: universalPool.getStatusList(),
+            poolMetrics: getUnifiedPoolMetrics(),
+            usage: snap
           };
         }
 
@@ -775,6 +1150,167 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case "CLEAR_CACHE": {
           await clearAllCache();
           return { ok: true };
+        }
+
+        case "GET_AI_PROVIDERS_STATE": {
+          const settings = await ensureSettingsLoaded();
+          const tracker = await getUsageTracker();
+          return {
+            ok: true,
+            providers: AI_PROVIDERS,
+            activeProvider: settings.activeProvider || "gemini",
+            hybridVisionHelperProvider: settings.hybridVisionHelperProvider || "gemini",
+            enableCrossProviderFallback: settings.enableCrossProviderFallback !== false,
+            providerFallbackOrder: settings.providerFallbackOrder || DEFAULT_FALLBACK_ORDER,
+            providerConfigs: settings.providerConfigs || {},
+            usage: tracker.getSnapshot()
+          };
+        }
+
+        case "SAVE_PROVIDER_CONFIG": {
+          const pid = String(msg.providerId || "gemini").toLowerCase();
+          const partial = {};
+          if (msg.setActive) partial.activeProvider = pid;
+          if (msg.config && typeof msg.config === "object") {
+            partial.providerConfigs = { [pid]: msg.config };
+            if (pid === "gemini") {
+              if (Array.isArray(msg.config.apiKeys)) partial.apiKeys = msg.config.apiKeys;
+              if (msg.config.model) partial.model = msg.config.model;
+            }
+          }
+          const updated = await saveSettings(partial);
+          syncRuntimeFromSettings(updated);
+          settingsPromise = Promise.resolve(updated);
+          const tracker = await getUsageTracker();
+          return {
+            ok: true,
+            settings: updated,
+            providerConfigs: updated.providerConfigs || {},
+            usage: tracker.getSnapshot()
+          };
+        }
+
+        case "LIST_PROVIDER_MODELS": {
+          const settings = await ensureSettingsLoaded();
+          const pid = String(msg.providerId || settings.activeProvider || "gemini").toLowerCase();
+          const cfg = settings.providerConfigs?.[pid] || {};
+          const apiKey = String(msg.apiKey || "").trim() || (cfg.apiKeys || []).find(Boolean) || "";
+          const baseUrl = String(msg.baseUrl || cfg.baseUrl || "").trim();
+          const models = await fetchProviderModels({ providerId: pid, apiKey, baseUrl });
+          const updated = await saveSettings({
+            providerConfigs: { [pid]: { ...cfg, cachedModels: models } },
+            ...(pid === "gemini" ? { cachedModels: models } : {})
+          });
+          settingsPromise = Promise.resolve(updated);
+          return { ok: true, providerId: pid, models };
+        }
+
+        case "CHECK_PROVIDER_QUOTA": {
+          const settings = await ensureSettingsLoaded();
+          const pid = String(msg.providerId || settings.activeProvider || "gemini").toLowerCase();
+          const cfg = settings.providerConfigs?.[pid] || {};
+          const apiKey = String(msg.apiKey || "").trim() || (cfg.apiKeys || []).find(Boolean) || "";
+          const model = String(msg.model || cfg.model || getProviderById(pid).defaultModel).trim();
+          const baseUrl = String(msg.baseUrl || cfg.baseUrl || "").trim();
+          const result = await checkProviderKeyQuota({ providerId: pid, apiKey, model, baseUrl });
+          const tracker = await getUsageTracker();
+          const snap = tracker.setQuotaSnapshot(
+            pid,
+            apiKey,
+            result,
+            result.ok ? "healthy" : result.status === 401 || result.status === 403 ? "invalid" : "cooldown"
+          );
+          await saveUsageState(snap);
+          return { ...result, providerId: pid, usage: snap };
+        }
+
+        case "GET_AI_USAGE": {
+          const tracker = await getUsageTracker();
+          return { ok: true, usage: tracker.getSnapshot() };
+        }
+
+        case "RESET_AI_USAGE_TODAY": {
+          const tracker = await getUsageTracker();
+          const snap = tracker.resetToday(msg.providerId || null);
+          await saveUsageState(snap);
+          return { ok: true, usage: snap };
+        }
+
+        case "ADBLOCK_GET_STATUS": {
+          const settings = await ensureSettingsLoaded();
+          const host = normalizeHost(msg.url || sender?.tab?.url || "");
+          return {
+            ok: true,
+            enabled: settings.adblockEnabled !== false,
+            categories: { ...DEFAULT_ADBLOCK_CATEGORIES, ...(settings.adblockCategories || {}) },
+            host,
+            whitelisted: isWhitelistedHost(host, settings.adblockWhitelist || []),
+            whitelist: settings.adblockWhitelist || [],
+            customRules: settings.adblockCustomRules || [],
+            blockedCount: adblockBlockedCount + (Number(settings.adblockBlockedTotal) || 0),
+            recentLog: adblockFilterLog.slice(0, 40)
+          };
+        }
+
+        case "ADBLOCK_SET_CATEGORIES": {
+          const settings = await ensureSettingsLoaded();
+          const nextCats = {
+            ...DEFAULT_ADBLOCK_CATEGORIES,
+            ...(settings.adblockCategories || {}),
+            ...(msg.categories || {})
+          };
+          const updated = await saveSettings({ adblockCategories: nextCats });
+          syncRuntimeFromSettings(updated);
+          settingsPromise = Promise.resolve(updated);
+          return { ok: true, categories: updated.adblockCategories };
+        }
+
+        case "ADBLOCK_ADD_USER_RULE": {
+          const settings = await ensureSettingsLoaded();
+          const rule = String(msg.rule || "").trim();
+          if (!rule) return { ok: false, error: "Quy tắc chặn trống" };
+          const list = Array.isArray(settings.adblockCustomRules) ? settings.adblockCustomRules.slice() : [];
+          if (!list.includes(rule)) list.push(rule);
+          const updated = await saveSettings({ adblockCustomRules: list });
+          syncRuntimeFromSettings(updated);
+          settingsPromise = Promise.resolve(updated);
+          pushAdblockLog({ url: rule, category: "custom", rule });
+          return { ok: true, customRules: updated.adblockCustomRules };
+        }
+
+        case "ADBLOCK_GET_LOG":
+          return { ok: true, log: adblockFilterLog.slice(0, 100), blockedCount: adblockBlockedCount };
+
+        case "ADBLOCK_CLEAR_LOG":
+          adblockFilterLog.length = 0;
+          return { ok: true, log: [] };
+
+        case "ADBLOCK_TOGGLE": {
+          const settings = await ensureSettingsLoaded();
+          const next = typeof msg.enable === "boolean" ? msg.enable : !(settings.adblockEnabled !== false);
+          const updated = await saveSettings({ adblockEnabled: next });
+          syncRuntimeFromSettings(updated);
+          settingsPromise = Promise.resolve(updated);
+          return { ok: true, enabled: next };
+        }
+
+        case "ADBLOCK_TOGGLE_WHITELIST": {
+          const settings = await ensureSettingsLoaded();
+          const host = normalizeHost(msg.host || msg.url || "");
+          if (!host) return { ok: false, error: "Tên miền không hợp lệ" };
+          const list = new Set((settings.adblockWhitelist || []).map(normalizeHost).filter(Boolean));
+          let whitelisted;
+          if (list.has(host)) {
+            list.delete(host);
+            whitelisted = false;
+          } else {
+            list.add(host);
+            whitelisted = true;
+          }
+          const updated = await saveSettings({ adblockWhitelist: [...list] });
+          syncRuntimeFromSettings(updated);
+          settingsPromise = Promise.resolve(updated);
+          return { ok: true, host, whitelisted, whitelist: updated.adblockWhitelist };
         }
 
         default:

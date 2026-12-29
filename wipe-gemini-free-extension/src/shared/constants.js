@@ -274,6 +274,26 @@ export const DEFAULT_SETTINGS = {
   ttsAutoFollowCamera: true,
   ttsCodeSwitch: true,
   enableModelFallback: true, // Auto-switch to backup flash model on Key×Model Matrix when hitting limit
+  enableCrossProviderFallback: true, // Auto-switch 0ms to next configured AI provider on daily quota exhaustion
+  smartTokenSaver: true, // Omit original `"o"` field when in VI-only audio mode (~45% token savings)
+  poolMode: "parallel_all", // "parallel_all" (all enabled Vision keys run together) | "primary_with_fallback"
+  universalKeys: [], // Unified multi-AI key pool records across all 18+ providers
+  activeProvider: "gemini",
+  hybridVisionHelperProvider: "gemini",
+  providerConfigs: {}, // { [providerId]: { apiKeys: [], model: "", customModel: "", baseUrl: "", cachedModels: [] } }
+  providerFallbackOrder: ["gemini", "groq", "openrouter", "github", "zhipu", "siliconflow", "mistral", "qwen", "together", "cohere", "openai", "anthropic", "grok", "fireworks", "ollama", "custom"],
+  adblockEnabled: true,
+  adblockCategories: {
+    base: true,
+    vietnam: true,
+    privacy: true,
+    annoyances: true,
+    popunder: true,
+    custom: true
+  },
+  adblockWhitelist: [],
+  adblockCustomRules: [],
+  adblockBlockedTotal: 0,
   perKeyConcurrency: 2, // 1..3 concurrent requests per healthy key
   concurrency: 3,
   colorPreset: "standard", // standard | high_contrast | night_soft | custom

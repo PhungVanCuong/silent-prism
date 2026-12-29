@@ -19,6 +19,7 @@
  */
 
 import { sendMessageSafe } from "./runtime-bridge.js";
+import { prepareTextForSpeech, segmentMultilingualSpeech } from "./textSanitizer.js";
 
 export const TTS_MIN_RATE = 1.0;
 export const TTS_MAX_RATE = 3.0;
@@ -189,53 +190,10 @@ function isLikelyEnglishToken(token) {
  * so Google TTS pronounces English phrases in crisp English while keeping Vietnamese silky smooth!
  */
 export function segmentBilingualCodeSwitch(text, primaryLang = "vi", enabled = true) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  const normLang = normalizeGoogleTtsLang(primaryLang, "vi");
+  const clean = prepareTextForSpeech(text, normLang);
   if (!clean) return [];
-  if (!enabled || normalizeGoogleTtsLang(primaryLang) !== "vi") {
-    return [{ text: clean, lang: normalizeGoogleTtsLang(primaryLang, "vi") }];
-  }
-
-  const tokens = clean.split(/\s+/);
-  // Count English runs; only split if there is a multi-word English phrase (>=2 consecutive words)
-  // OR a clear standalone English word surrounded by Vietnamese
-  const tagged = tokens.map((tok) => ({
-    tok,
-    isEn: isLikelyEnglishToken(tok)
-  }));
-
-  const hasEnglish = tagged.some((t) => t.isEn);
-  if (!hasEnglish) return [{ text: clean, lang: "vi" }];
-
-  const segments = [];
-  for (let i = 0; i < tagged.length; i++) {
-    const lang = tagged[i].isEn ? "en" : "vi";
-    const last = segments[segments.length - 1];
-    if (last && last.lang === lang) {
-      last.text += " " + tagged[i].tok;
-    } else {
-      segments.push({ text: tagged[i].tok, lang });
-    }
-  }
-
-  // Avoid over-fragmenting tiny 1-word ambiguous switches unless truly English-specific (f/j/w/z or >=6 chars)
-  const merged = [];
-  for (const seg of segments) {
-    if (
-      seg.lang === "en" &&
-      !seg.text.includes(" ") &&
-      seg.text.length < 6 &&
-      !/[fjwz]/i.test(seg.text)
-    ) {
-      seg.lang = "vi";
-    }
-    const prev = merged[merged.length - 1];
-    if (prev && prev.lang === seg.lang) {
-      prev.text += " " + seg.text;
-    } else {
-      merged.push(seg);
-    }
-  }
-  return merged;
+  return segmentMultilingualSpeech(clean, normLang, enabled);
 }
 
 /**

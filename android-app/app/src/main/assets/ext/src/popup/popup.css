@@ -317,20 +317,20 @@ body {
 
 .seg {
   flex: 1;
-  border: 1px solid var(--border);
-  background: var(--surface-soft);
-  color: var(--ink-muted);
+  border: 1px solid var(--ui-btn-border, var(--border));
+  background: var(--ui-btn-bg, var(--surface-soft));
+  color: var(--ui-btn-fg, var(--ink));
   border-radius: 8px;
   padding: 5px 4px;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
 .seg.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--ui-btn-active-bg, #065f46);
+  border-color: var(--ui-btn-active-bg, #065f46);
+  color: var(--ui-btn-active-fg, #ffffff);
 }
 
 .btn-row {
@@ -340,30 +340,30 @@ body {
 
 .btn {
   flex: 1;
-  border: 1px solid var(--border);
+  border: 1px solid var(--ui-btn-border, var(--border));
   border-radius: 8px;
   padding: 7px 8px;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  background: var(--surface-soft);
-  color: var(--ink);
+  background: var(--ui-btn-bg, var(--surface-soft));
+  color: var(--ui-btn-fg, var(--ink));
 }
 
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--ui-btn-active-bg, #065f46);
+  border-color: var(--ui-btn-active-bg, #065f46);
+  color: var(--ui-btn-active-fg, #ffffff);
 }
 
 .btn.primary:hover {
-  background: var(--accent-hover);
+  background: #047857;
 }
 
 .btn.warn {
-  background: #b45309;
-  border-color: #b45309;
-  color: #fff;
+  background: #9a3412;
+  border-color: #9a3412;
+  color: #ffffff;
 }
 
 .btn.ghost:hover {

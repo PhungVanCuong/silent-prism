@@ -227,13 +227,17 @@ async function savePartial(partial) {
   const res = await sendMessageSafe({ type: "SAVE_SETTINGS", partial });
   if (res?.ok) {
     settings = res.settings;
-    updateStatusHeader(res.keyPoolStatus);
+    updateStatusHeader(res.keyPoolStatus, res.poolMetrics);
   }
 }
 
-function updateStatusHeader(keyPoolStatus = []) {
-  const count = (settings.apiKeys || []).filter(Boolean).length;
-  const avail = keyPoolStatus.filter((k) => k.available).length;
+function updateStatusHeader(keyPoolStatus = [], poolMetrics = null) {
+  const universalEnabled = (settings.universalKeys || []).filter((k) => k && k.enabled !== false && (k.apiKey || k.providerId === "ollama"));
+  const legacyCount = (settings.apiKeys || []).filter(Boolean).length;
+  const count = Math.max(universalEnabled.length, legacyCount);
+  const avail = poolMetrics?.healthyCount ?? keyPoolStatus.filter((k) => k.available).length;
+  const provCount = poolMetrics?.providerCount || new Set(universalEnabled.map((k) => k.providerId)).size || 1;
+  const conc = poolMetrics?.totalConcurrency || Math.max(2, count * 2);
   const model = getEffectiveModel(settings);
   const banner = $("key-banner");
   const dot = $("status-dot");
@@ -252,7 +256,10 @@ function updateStatusHeader(keyPoolStatus = []) {
   } else {
     banner.hidden = true;
     dot.classList.add("ok");
-    statusText.textContent = `${avail}/${count} Key sẵn sàng · ${model}`;
+    statusText.textContent =
+      provCount > 1
+        ? `⚡ ${avail || count}/${count} Key (${provCount} hãng AI) · ${conc} luồng song song`
+        : `${avail || count}/${count} Key sẵn sàng · ${universalEnabled[0]?.shortName || "Gemini"} (${universalEnabled[0]?.model || model})`;
   }
 }
 
@@ -268,6 +275,32 @@ function syncQuickGuideVisibility() {
   $("btn-toggle-guide").textContent = show ? "Ẩn" : "Hiện";
 }
 
+async function refreshAdblockStatus() {
+  const res = await sendMessageSafe({ type: "ADBLOCK_GET_STATUS", url: activeTab?.url || "" }).catch(() => null);
+  if (!res?.ok) return;
+  const toggle = $("toggle-adblock");
+  const wlBtn = $("btn-adblock-whitelist");
+  const badge = $("adblock-count-badge");
+  const txt = $("adblock-status-text");
+  if (toggle) toggle.checked = Boolean(res.enabled);
+  if (badge) badge.textContent = `🛡 ${res.blockedCount || 0} đã chặn`;
+  if (wlBtn) {
+    wlBtn.disabled = !res.host;
+    wlBtn.textContent = res.whitelisted
+      ? `Bật lại cho ${res.host}`
+      : res.host
+        ? `Tạm tắt cho ${res.host}`
+        : "Tạm tắt cho trang này";
+  }
+  if (txt) {
+    txt.textContent = !res.enabled
+      ? "Đang tắt chặn quảng cáo toàn cục"
+      : res.whitelisted
+        ? `Đang tạm tắt cho ${res.host} (Whitelist)`
+        : "Đang bật chặn banner, pop-under & quảng cáo cá cược";
+  }
+}
+
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tab || null;
@@ -275,7 +308,7 @@ async function init() {
   const res = await sendMessageSafe({ type: "GET_SETTINGS" });
   settings = res.settings;
   applyTheme(settings.theme);
-  updateStatusHeader(res.keyPoolStatus || []);
+  updateStatusHeader(res.keyPoolStatus || [], res.poolMetrics || null);
 
   populateSelect($("sel-source"), LANGUAGES, settings.sourceLang, (l) => l.name, (l) => l.code);
   renderTargetLanguages("");
@@ -303,6 +336,7 @@ async function init() {
   loadSeriesProfileUI(seriesId);
 
   await refreshTabState();
+  await refreshAdblockStatus();
   pollTimer = setInterval(refreshTabState, 1200);
   window.addEventListener("unload", () => clearInterval(pollTimer));
 
@@ -328,6 +362,46 @@ async function init() {
       tabBtn.classList.add("active");
       $(`tab-${tabBtn.dataset.tab}`).classList.add("active");
     });
+  });
+
+  $("toggle-adblock")?.addEventListener("change", async (e) => {
+    const res = await sendMessageSafe({ type: "ADBLOCK_TOGGLE", enable: e.target.checked });
+    if (res?.ok) {
+      showToast(res.enabled ? "🛡 Đã bật Chặn quảng cáo kiểu Cốc Cốc" : "Đã tạm tắt Chặn quảng cáo");
+      refreshAdblockStatus();
+    }
+  });
+
+  $("btn-adblock-whitelist")?.addEventListener("click", async () => {
+    if (!activeTab?.url) return;
+    const res = await sendMessageSafe({ type: "ADBLOCK_TOGGLE_WHITELIST", url: activeTab.url });
+    if (res?.ok) {
+      showToast(res.whitelisted ? `Đã thêm ${res.host} vào Whitelist` : `Đã bật lại chặn QC trên ${res.host}`);
+      refreshAdblockStatus();
+    }
+  });
+
+  $("btn-adblock-picker")?.addEventListener("click", async () => {
+    if (!activeTab?.id || !isInjectableUrl(activeTab.url)) {
+      showToast("Hãy mở trang web cần chọn chặn quảng cáo");
+      return;
+    }
+    try {
+      await chrome.tabs.sendMessage(activeTab.id, { type: "ADBLOCK_START_PICKER" });
+      window.close();
+    } catch {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          files: ["src/content/adblock-content.js"]
+        });
+        await new Promise((r) => setTimeout(r, 120));
+        await chrome.tabs.sendMessage(activeTab.id, { type: "ADBLOCK_START_PICKER" });
+        window.close();
+      } catch {
+        showToast("Không mở được bộ chọn chặn trên trang này");
+      }
+    }
   });
 
   $("toggle-comic").addEventListener("change", async (e) => {

@@ -1,4 +1,8 @@
 import { DEFAULT_SETTINGS, migrateDeprecatedModel } from "./constants.js";
+import {
+  migrateLegacySettingsToUniversalKeys,
+  syncLegacyFieldsFromUniversalKeys
+} from "./universalKeyPool.js";
 
 const SETTINGS_KEY = "wipe_gemini_settings_v1";
 const DB_NAME = "wipe_gemini_cache_v1";
@@ -34,6 +38,29 @@ export async function loadSettings() {
     }
   }
 
+  const providerConfigs =
+    raw.providerConfigs && typeof raw.providerConfigs === "object"
+      ? structuredClone(raw.providerConfigs)
+      : {};
+  const legacyKeys = Array.isArray(raw.apiKeys) ? raw.apiKeys : [];
+  if (!providerConfigs.gemini) {
+    providerConfigs.gemini = { apiKeys: legacyKeys.slice(), model, customModel, cachedModels: Array.isArray(raw.cachedModels) ? raw.cachedModels : [] };
+  } else if (legacyKeys.length > 0 && (!Array.isArray(providerConfigs.gemini.apiKeys) || providerConfigs.gemini.apiKeys.length === 0)) {
+    providerConfigs.gemini.apiKeys = legacyKeys.slice();
+  }
+
+  const universalKeys = migrateLegacySettingsToUniversalKeys({
+    universalKeys: raw.universalKeys,
+    apiKeys: legacyKeys,
+    providerConfigs,
+    model,
+    customModel
+  });
+  const syncedFromUniversal = syncLegacyFieldsFromUniversalKeys(universalKeys, providerConfigs);
+  if (!Array.isArray(raw.universalKeys) && universalKeys.length > 0) {
+    needsPersist = true;
+  }
+
   const normalized = {
     ...structuredClone(DEFAULT_SETTINGS),
     ...raw,
@@ -46,7 +73,15 @@ export async function loadSettings() {
     },
     seriesProfiles: raw.seriesProfiles && typeof raw.seriesProfiles === "object" ? raw.seriesProfiles : {},
     glossary: Array.isArray(raw.glossary) ? raw.glossary : [],
-    apiKeys: Array.isArray(raw.apiKeys) ? raw.apiKeys : []
+    universalKeys,
+    apiKeys: syncedFromUniversal.apiKeys,
+    providerConfigs: syncedFromUniversal.providerConfigs,
+    adblockCategories: {
+      ...DEFAULT_SETTINGS.adblockCategories,
+      ...(raw.adblockCategories && typeof raw.adblockCategories === "object" ? raw.adblockCategories : {})
+    },
+    adblockWhitelist: Array.isArray(raw.adblockWhitelist) ? raw.adblockWhitelist : [],
+    adblockCustomRules: Array.isArray(raw.adblockCustomRules) ? raw.adblockCustomRules : []
   };
 
   if (needsPersist) {
@@ -57,9 +92,53 @@ export async function loadSettings() {
 
 export async function saveSettings(partial) {
   const current = await loadSettings();
+  const nextProviderConfigs = structuredClone(current.providerConfigs || {});
+  if (partial.providerConfigs && typeof partial.providerConfigs === "object") {
+    for (const [pid, cfg] of Object.entries(partial.providerConfigs)) {
+      nextProviderConfigs[pid] = { ...(nextProviderConfigs[pid] || {}), ...(cfg || {}) };
+    }
+  }
+  if (Array.isArray(partial.apiKeys)) {
+    nextProviderConfigs.gemini = { ...(nextProviderConfigs.gemini || {}), apiKeys: partial.apiKeys.slice() };
+  }
+  if (partial.model !== undefined) {
+    nextProviderConfigs.gemini = { ...(nextProviderConfigs.gemini || {}), model: partial.model };
+  }
+  let nextUniversalKeys = Array.isArray(partial.universalKeys)
+    ? migrateLegacySettingsToUniversalKeys({ universalKeys: partial.universalKeys })
+    : structuredClone(current.universalKeys || []);
+
+  if (!Array.isArray(partial.universalKeys) && (Array.isArray(partial.apiKeys) || partial.providerConfigs)) {
+    // Re-sync affected providers into universalKeys cleanly
+    const touchedProviders = new Set();
+    if (Array.isArray(partial.apiKeys)) touchedProviders.add("gemini");
+    if (partial.providerConfigs && typeof partial.providerConfigs === "object") {
+      for (const pid of Object.keys(partial.providerConfigs)) touchedProviders.add(pid.toLowerCase());
+    }
+    const keptOther = nextUniversalKeys.filter((k) => !touchedProviders.has(k.providerId));
+    const rebuiltTouched = migrateLegacySettingsToUniversalKeys({
+      universalKeys: [],
+      apiKeys: touchedProviders.has("gemini") ? (partial.apiKeys || nextProviderConfigs.gemini?.apiKeys || []) : [],
+      providerConfigs: Object.fromEntries(
+        [...touchedProviders].map((pid) => [pid, nextProviderConfigs[pid] || {}])
+      ),
+      model: partial.model || current.model,
+      customModel: partial.customModel ?? current.customModel
+    });
+    nextUniversalKeys = [...keptOther, ...rebuiltTouched];
+  }
+
+  const syncedLegacy = syncLegacyFieldsFromUniversalKeys(nextUniversalKeys, nextProviderConfigs);
+
   const next = {
     ...current,
     ...partial,
+    universalKeys: nextUniversalKeys,
+    apiKeys: syncedLegacy.apiKeys,
+    providerConfigs: syncedLegacy.providerConfigs,
+    adblockCategories: partial.adblockCategories
+      ? { ...DEFAULT_SETTINGS.adblockCategories, ...(current.adblockCategories || {}), ...partial.adblockCategories }
+      : { ...DEFAULT_SETTINGS.adblockCategories, ...(current.adblockCategories || {}) },
     dockPosition: partial.dockPosition
       ? { ...current.dockPosition, ...partial.dockPosition }
       : current.dockPosition

@@ -154,7 +154,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:text="Auto"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/text_primary"
+                app:chipBackgroundColor="@color/card_elevated"
+                app:chipStrokeColor="@color/border_emerald" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/chip_mode_wipe"
@@ -162,7 +164,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:text="Wipe"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/text_primary"
+                app:chipBackgroundColor="@color/card_elevated"
+                app:chipStrokeColor="@color/border_emerald" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/chip_mode_classic"
@@ -170,7 +174,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:text="Cổ điển"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/text_primary"
+                app:chipBackgroundColor="@color/card_elevated"
+                app:chipStrokeColor="@color/border_emerald" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/chip_mode_subtitle"
@@ -178,7 +184,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:text="Gọn"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/text_primary"
+                app:chipBackgroundColor="@color/card_elevated"
+                app:chipStrokeColor="@color/border_emerald" />
         </com.google.android.material.chip.ChipGroup>
 
         <!-- ROW 3: Audio "Chị Google" Player Card (1.0x - 3.0x) -->
@@ -233,8 +241,9 @@
                     android:insetBottom="0dp"
                     android:padding="0dp"
                     android:text="⏮"
+                    android:textColor="@color/text_primary"
                     android:textSize="16sp"
-                    app:backgroundTint="@color/card_slate"
+                    app:backgroundTint="@color/card_elevated"
                     app:cornerRadius="12dp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -263,8 +272,9 @@
                     android:insetBottom="0dp"
                     android:padding="0dp"
                     android:text="⏭"
+                    android:textColor="@color/text_primary"
                     android:textSize="16sp"
-                    app:backgroundTint="@color/card_slate"
+                    app:backgroundTint="@color/card_elevated"
                     app:cornerRadius="12dp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -276,8 +286,9 @@
                     android:insetBottom="0dp"
                     android:padding="0dp"
                     android:text="⏹"
+                    android:textColor="@color/text_primary"
                     android:textSize="16sp"
-                    app:backgroundTint="@color/accent_danger_soft"
+                    app:backgroundTint="@color/accent_danger"
                     app:cornerRadius="12dp" />
             </LinearLayout>
 
@@ -364,73 +375,96 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/bs_rate_10"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
+                    android:layout_marginEnd="3dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="1x"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/card_elevated"
+                    app:cornerRadius="9dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/bs_rate_15"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="1.5x"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/card_elevated"
+                    app:cornerRadius="9dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/bs_rate_20"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="2x"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/card_elevated"
+                    app:cornerRadius="9dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/bs_rate_25"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="2.5x"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/card_elevated"
+                    app:cornerRadius="9dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/bs_rate_30"
-                    style="@style/Widget.Material3.Button.TextButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
+                    android:layout_marginStart="3dp"
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="3x"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/card_elevated"
+                    app:cornerRadius="9dp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -485,6 +519,64 @@
                 android:insetBottom="0dp"
                 android:padding="4dp"
                 android:text="🎨 Đổi màu"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                app:backgroundTint="@color/card_elevated"
+                app:cornerRadius="12dp" />
+        </LinearLayout>
+
+        <!-- ROW 5: Fumetto Comfort & Multi-AI Quick Controls -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal"
+            android:weightSum="3">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bs_btn_switch_ai"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="4dp"
+                android:text="🤖 Đổi AI"
+                android:textColor="@color/accent_emerald"
+                android:textSize="11.5sp"
+                app:backgroundTint="@color/accent_emerald_soft"
+                app:cornerRadius="12dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bs_btn_night_dim"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="2dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="4dp"
+                android:text="🌙 Lọc đêm"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                app:backgroundTint="@color/card_elevated"
+                app:cornerRadius="12dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/bs_btn_orient"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="4dp"
+                android:text="🔄 Xoay: Auto"
                 android:textColor="@color/text_primary"
                 android:textSize="11.5sp"
                 app:backgroundTint="@color/card_elevated"

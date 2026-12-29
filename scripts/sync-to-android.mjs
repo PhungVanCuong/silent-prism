@@ -24,10 +24,18 @@ const ANDROID_OWNED_FILES = new Set([
   "mobile-overrides.css",
   "background-host.html",
   "mobile-options-addon.js",
-  "content-bundle.js"
+  "content-bundle.js",
+  "adblock-domains.txt",
+  "adblock-safe-allowlist.txt",
+  "adblock-cosmetic.css",
+  "adblock-cat-base.txt",
+  "adblock-cat-vietnam.txt",
+  "adblock-cat-privacy.txt",
+  "adblock-cat-annoyances.txt",
+  "adblock-cat-popunder.txt"
 ]);
 
-const SYNC_DIRS = ["src", "assets", "icons"];
+const SYNC_DIRS = ["src", "assets", "icons", "rules"];
 const SYNC_FILES = ["manifest.json"];
 
 function ensureDir(dir) {
@@ -548,7 +556,9 @@ ${moduleEntries.join(",\n")}
   return visited.size;
 }
 
-function main() {
+import { pathToFileURL } from "node:url";
+
+async function main() {
   if (!fs.existsSync(EXT_DIR)) {
     throw new Error(`Missing source extension directory: ${EXT_DIR}`);
   }
@@ -570,6 +580,31 @@ function main() {
     }
   }
 
+  // Generate Single-Source-of-Truth AdGuard 6-Category domain & CSS assets for Kotlin AdBlockEngine.kt
+  const adblockMod = await import(pathToFileURL(path.join(EXT_DIR, "src", "shared", "adblockRules.js")).href);
+  fs.writeFileSync(
+    path.join(ANDROID_EXT_DIR, "adblock-domains.txt"),
+    adblockMod.ALL_ADBLOCK_DOMAINS.join("\n") + "\n",
+    "utf8"
+  );
+  for (const [catId, domains] of Object.entries(adblockMod.CATEGORY_DOMAIN_MAP || {})) {
+    fs.writeFileSync(
+      path.join(ANDROID_EXT_DIR, `adblock-cat-${catId}.txt`),
+      domains.join("\n") + "\n",
+      "utf8"
+    );
+  }
+  fs.writeFileSync(
+    path.join(ANDROID_EXT_DIR, "adblock-safe-allowlist.txt"),
+    adblockMod.SAFE_ALLOWLIST_SUFFIXES.join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(ANDROID_EXT_DIR, "adblock-cosmetic.css"),
+    adblockMod.COSMETIC_ADBLOCK_CSS + "\n",
+    "utf8"
+  );
+
   const countFiles = (d) =>
     fs.readdirSync(d, { withFileTypes: true }).reduce((acc, e) => {
       const p = path.join(d, e.name);
@@ -587,10 +622,29 @@ function main() {
   // Verify critical synced assets
   const required = [
     "manifest.json",
+    "rules/adblock_rules.json",
+    "rules/adblock_privacy.json",
+    "adblock-domains.txt",
+    "adblock-cat-base.txt",
+    "adblock-cat-vietnam.txt",
+    "adblock-cat-privacy.txt",
+    "adblock-cat-annoyances.txt",
+    "adblock-cat-popunder.txt",
+    "adblock-safe-allowlist.txt",
+    "adblock-cosmetic.css",
     "src/background/service-worker.js",
     "src/content/content-main.js",
+    "src/content/adblock-content.js",
     "src/options/options.html",
     "src/options/options.js",
+    "src/shared/textSanitizer.js",
+    "src/shared/universalKeyPool.js",
+    "src/shared/ui-contrast-reset.css",
+    "src/shared/antiOverlapEngine.js",
+    "src/shared/adblockRules.js",
+    "src/shared/aiProvidersRegistry.js",
+    "src/shared/aiUsageTracker.js",
+    "src/shared/aiProviderEngine.js",
     "src/shared/apiKeyPool.js",
     "src/shared/errorDiagnostics.js",
     "src/shared/colorContrastEngine.js",
@@ -618,4 +672,7 @@ function main() {
   );
 }
 
-main();
+main().catch((err) => {
+  console.error("[sync-to-android] FAILED:", err);
+  process.exit(1);
+});

@@ -17,6 +17,79 @@ export function pixelLuminance(r, g, b) {
 }
 
 /**
+ * Measures the TRUE original lettering line thickness (`originalLineHeightPx`) inside a box
+ * BEFORE wiping using ink projection profiles (supports both horizontal English/Korean/Vietnamese
+ * lines and vertical Japanese/Chinese columns!).
+ * Used by `ProportionalScaleEngine` so game boxes like `EXP1 【Toyota】` match the original
+ * bold lettering size instead of shrinking microscopic!
+ */
+export function measureOriginalInkLineHeightPx(srcRgba, width, height, darkBg = false) {
+  if (!srcRgba || width < 10 || height < 10) return null;
+  const x0 = Math.floor(width * 0.08);
+  const x1 = Math.max(x0 + 2, Math.ceil(width * 0.92));
+  const y0 = Math.floor(height * 0.08);
+  const y1 = Math.max(y0 + 2, Math.ceil(height * 0.92));
+  const spanW = Math.max(1, x1 - x0);
+  const spanH = Math.max(1, y1 - y0);
+
+  const isInk = (idx) => {
+    const lum = pixelLuminance(srcRgba[idx], srcRgba[idx + 1], srcRgba[idx + 2]);
+    return darkBg ? lum >= 165 : lum <= 135;
+  };
+
+  // Horizontal row projection -> detects horizontal lines of text
+  const rowCounts = new Int32Array(spanH);
+  const colCounts = new Int32Array(spanW);
+  for (let y = y0; y < y1; y++) {
+    let rc = 0;
+    for (let x = x0; x < x1; x++) {
+      const idx = (y * width + x) * 4;
+      if (isInk(idx)) {
+        rc++;
+        colCounts[x - x0]++;
+      }
+    }
+    rowCounts[y - y0] = rc;
+  }
+
+  const extractBands = (counts, orthSpan) => {
+    const minPx = Math.max(2, Math.floor(orthSpan * 0.025));
+    const maxPx = Math.ceil(orthSpan * 0.88);
+    const bands = [];
+    let run = 0;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] >= minPx && counts[i] <= maxPx) {
+        run++;
+      } else {
+        if (run >= 5) bands.push(run);
+        run = 0;
+      }
+    }
+    if (run >= 5) bands.push(run);
+    return bands;
+  };
+
+  const hBands = extractBands(rowCounts, spanW);
+  const vBands = extractBands(colCounts, spanH);
+
+  // Pick horizontal bands if aspect >= 0.65 or horizontal clearly segmented; else vertical columns
+  const useVertical = width / height < 0.62 && vBands.length > hBands.length;
+  const chosen = useVertical ? vBands : hBands.length > 0 ? hBands : vBands;
+  if (chosen.length === 0) return null;
+
+  chosen.sort((a, b) => a - b);
+  const medianBand = chosen[Math.floor(chosen.length * 0.5)];
+  // Guard against solid artwork fills returning 90% of box height
+  const maxReasonable = Math.min(height, width) * 0.68;
+  if (medianBand < 5 || medianBand > maxReasonable) return null;
+  return {
+    lineHeightPx: medianBand,
+    lineCount: chosen.length,
+    orientation: useVertical ? "vertical" : "horizontal"
+  };
+}
+
+/**
  * Classifies the TRUE interior polarity of a speech/thought bubble by measuring pixel brightness
  * strictly inside the inner 56% core (ignoring any spiky black outer aura!):
  *  - Spiky black halo with WHITE center (`centerCleanLum >= 165` & >=25% white core)
@@ -859,12 +932,58 @@ export function buildBubbleWipePatch({
         ? { x0: minIx, y0: minIy, x1: maxIx + 1, y1: maxIy + 1 }
         : defaultBounds;
 
+    // SmartBubbleInteriorSnap: compute TRUE inscribed safe text rectangle inside the curved bubble wall
+    // (ignores thin protruding speech tails and curved corners so text + wipe NEVER overflow!)
+    let inscribedBounds = innerBounds;
+    if (maxIx > minIx + 8 && maxIy > minIy + 8) {
+      const ibH = maxIy - minIy + 1;
+      const ibW = maxIx - minIx + 1;
+      // Find rows that have substantial interior width (>= 42% of max bubble width — excludes narrow tail!)
+      const rowSpans = [];
+      let widestRow = 0;
+      for (let y = minIy; y <= maxIy; y++) {
+        let rx0 = -1;
+        let rx1 = -1;
+        for (let x = minIx; x <= maxIx; x++) {
+          if (mask[y * patchW + x]) {
+            if (rx0 === -1) rx0 = x;
+            rx1 = x;
+          }
+        }
+        if (rx0 !== -1) {
+          const rw = rx1 - rx0 + 1;
+          if (rw > widestRow) widestRow = rw;
+          rowSpans.push({ y, rx0, rx1, rw });
+        }
+      }
+      const mainRows = rowSpans.filter((r) => r.rw >= Math.max(8, widestRow * 0.45));
+      if (mainRows.length >= 6) {
+        const topRow = mainRows[Math.floor(mainRows.length * 0.12)];
+        const botRow = mainRows[Math.min(mainRows.length - 1, Math.floor(mainRows.length * 0.88))];
+        const midRows = mainRows.slice(
+          Math.floor(mainRows.length * 0.2),
+          Math.max(Math.floor(mainRows.length * 0.2) + 1, Math.ceil(mainRows.length * 0.8))
+        );
+        const safeLeft = Math.max(...midRows.map((r) => r.rx0));
+        const safeRight = Math.min(...midRows.map((r) => r.rx1));
+        if (safeRight - safeLeft >= Math.max(12, ibW * 0.35) && botRow.y - topRow.y >= Math.max(10, ibH * 0.35)) {
+          inscribedBounds = {
+            x0: safeLeft,
+            y0: topRow.y,
+            x1: safeRight + 1,
+            y1: botRow.y + 1
+          };
+        }
+      }
+    }
+
     return {
       outRgba,
       bgHex: rgbToHex(fillR, fillG, fillB),
       enclosed: true,
       maskShape: "flood-fill",
-      innerBounds
+      innerBounds,
+      inscribedBounds
     };
   }
 

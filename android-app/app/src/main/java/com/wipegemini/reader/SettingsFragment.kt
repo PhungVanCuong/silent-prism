@@ -2,6 +2,7 @@ package com.wipegemini.reader
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -17,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.wipegemini.reader.databinding.FragmentSettingsBinding
@@ -25,7 +27,10 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 
-class SettingsFragment : Fragment() {
+open class SettingsFragment : Fragment() {
+
+    protected open val initialOptionsHash: String = "#sec-comic"
+    protected open val showThemeHeader: Boolean = true
 
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
@@ -71,6 +76,11 @@ class SettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         val app = requireActivity().application as WipeApp
         val host = app.runtimeHost
+
+        binding.settingsThemeBar.visibility = if (showThemeHeader) View.VISIBLE else View.GONE
+        if (showThemeHeader) {
+            setupThemeButtons(app.dataStore)
+        }
 
         val wv = binding.webviewSettings
         host.registerStorageObserver(wv)
@@ -130,14 +140,48 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        wv.loadUrl(ExtensionRuntimeHost.OPTIONS_URL)
+        wv.loadUrl("${ExtensionRuntimeHost.OPTIONS_URL}$initialOptionsHash")
     }
 
-    /**
-     * Injects `android-chrome-shim.js`, `mobile-overrides.css`, and `mobile-options-addon.js`
-     * straight into `options.html` BEFORE `options.js` parses — zero race condition,
-     * zero edits to the PC Chrome Extension!
-     */
+    private fun setupThemeButtons(store: DataStoreManager) {
+        val applyMode = { mode: String ->
+            store.setThemeMode(mode)
+            refreshThemeButtonHighlight(mode)
+            (activity as? MainActivity)?.applyThemeMode(mode)
+            Toast.makeText(
+                requireContext(),
+                when (mode) {
+                    "amoled" -> "Đã chuyển giao diện AMOLED Black"
+                    "light" -> "Đã chuyển giao diện Sáng"
+                    else -> "Đã chuyển giao diện Fumetto Dark"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        binding.btnThemeDark.setOnClickListener { applyMode("dark") }
+        binding.btnThemeAmoled.setOnClickListener { applyMode("amoled") }
+        binding.btnThemeLight.setOnClickListener { applyMode("light") }
+        refreshThemeButtonHighlight(store.getThemeMode())
+    }
+
+    private fun refreshThemeButtonHighlight(mode: String) {
+        val ctx = requireContext()
+        val activeBg = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.accent_emerald))
+        val idleBg = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.card_elevated))
+        val darkTxt = ContextCompat.getColor(ctx, R.color.text_dark)
+        val lightTxt = ContextCompat.getColor(ctx, R.color.text_primary)
+
+        listOf(
+            binding.btnThemeDark to "dark",
+            binding.btnThemeAmoled to "amoled",
+            binding.btnThemeLight to "light"
+        ).forEach { (btn, tag) ->
+            val selected = mode == tag
+            btn.backgroundTintList = if (selected) activeBg else idleBg
+            btn.setTextColor(if (selected) darkTxt else lightTxt)
+        }
+    }
+
     private fun serveInjectedOptionsHtml(): WebResourceResponse? {
         return try {
             val raw = requireContext().assets.open("ext/src/options/options.html").bufferedReader().use { it.readText() }

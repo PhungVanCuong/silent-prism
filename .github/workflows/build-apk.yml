@@ -40,6 +40,12 @@ jobs:
       - name: Run Android Chrome Shim unit tests
         run: node tests/android-shim.test.mjs
 
+      - name: Run Master Upgrade 10-group test suite
+        run: node tests/master-upgrade.test.mjs
+
+      - name: Run Universal v3 9-group test suite
+        run: node tests/v3-universal-upgrade.test.mjs
+
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:

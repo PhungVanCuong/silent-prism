@@ -5,14 +5,15 @@
 [![Chrome Extension MV3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-FACC15?logo=googlechrome&logoColor=090D16)](./wipe-gemini-free-extension)
 [![Free BYOK](https://img.shields.io/badge/Chi%20ph%C3%AD-100%25%20Mi%E1%BB%85n%20ph%C3%AD%20(BYOK)-059669)](https://aistudio.google.com/app/api-keys)
 
-Kho mã nguồn chính thức của **Wipe Gemini Free v2.0.0** — công cụ **100% miễn phí, không giới hạn, không cần đăng nhập/license**, sử dụng **Google Gemini API Key miễn phí của chính bạn (BYOK)** để:
+Kho mã nguồn chính thức của **Wipe Gemini Free** — công cụ **100% miễn phí, không giới hạn, không cần đăng nhập / tài khoản**, hỗ trợ **Kho API Key Đa Hãng AI Hợp Nhất (18+ nền tảng Chat AI + Key mua ngoài Proxy chạy song song cùng lúc)**:
 
-- **Dịch ảnh truyện tranh siêu tốc (Manga, Manhwa, Manhua, Webtoon, Comic)** tuần tự từ trên xuống dưới, **SSE Streaming hiện chữ tức thì từng ô thoại (< 50ms)**, tẩy sạch chữ gốc giữ nguyên viền bong bóng, khóa nguyên từ tiếng Việt, phối màu tương phản tự động theo pixel thật.
-- **Audio "Chị Google" song ngữ đa ngôn ngữ (`1.0x – 3.0x`)** kết hợp **Camera lia mượt 60fps** theo từng khung thoại.
-- **Strict Opt-In tuyệt đối (Zero-Footprint)**: khi chưa chủ động bật **Dịch truyện**, ứng dụng/tiện ích không hiện bất kỳ icon, popup dịch bôi đen chữ hay thanh nổi nào trên web thường.
-- Có đầy đủ **2 phiên bản dùng chung 1 lõi duy nhất (Single Source of Truth)**:
-  1. **App Android (`.apk`)** — giao diện Material 3 Dark Glass dễ dùng bằng 1 tay, tải thẳng về cài ngay (không cần giải nén `.zip`, không cần Android Studio).
-  2. **Chrome Extension (Manifest V3)** — dùng trên PC (Chrome, Edge, Brave, Cốc Cốc).
+- **Universal Multi-AI Parallel Key Pool (18+ Hãng AI + Proxy):** Dán bất kỳ API Key nào (**Google Gemini**, **Groq**, **OpenRouter**, **GitHub Models**, **Zhipu GLM**, **SiliconFlow**, **Mistral**, **Qwen**, **Together**, **Cohere**, **ChatGPT/OpenAI**, **Claude**, **DeepSeek**, **Grok**, **Perplexity**, **Fireworks**, **Ollama**, hoặc **Key mua ngoài OneAPI/NewAPI Proxy**). Tự nhận diện tiền tố, kiểm tra số dư/hạn mức trực tiếp, chạy song song tất cả Key Vision cùng lúc (`tối đa 14 luồng`) và đổi Key/Hãng `0ms` khi chạm giới hạn.
+- **Dịch ảnh truyện tranh siêu tốc (Manga, Manhwa, Manhua, Webtoon, Comic):** Tuần tự từ trên xuống dưới, **SSE Streaming hiện chữ tức thì từng ô thoại (< 50ms)**, chống đè chữ 100% (`AntiOverlapRenderEngine` + `ctx.clip()`), khóa nguyên từ tiếng Việt, xóa sạch ký tự `\N`/`\n` thừa, **`SmartBubbleInteriorSnap`** không tràn khung bóng tròn, tỷ lệ chữ theo pixel chữ gốc, **Smart Token-Saver** giảm ~45% token đầu ra.
+- **Chặn quảng cáo chuẩn AdGuard 6 nhóm (Extension + Android APK):** 6 công tắc độc lập (`Base Ads`, `ABPVN Việt Nam`, `Privacy + xóa utm_*/fbclid/gclid`, `Annoyances + Anti-Adblock`, `Pop-under + intent://`, `User Rules`), **Element Picker** bấm chọn chặn phần tử và **Nhật ký lọc (Filtering Log)**, bảo toàn 100% CDN ảnh truyện & 18+ API AI.
+- **Audio "Chị Google" song ngữ đa ngôn ngữ (`1.0x – 3.0x`)** đọc chuẩn viết tắt (`EXP`, `Lv.`, `HP`, `MP`, `CEO`, `OK`) + tự chuyển giọng tên riêng nước ngoài (`Toyota`, `Suzuki`, Nhật/Hàn/Trung/Anh) kết hợp **Camera lia mượt 60fps**.
+- **Giao diện Android chuẩn Fumetto 1 hàng gọn đẹp (không cần tài khoản):** Thanh công cụ 1 hàng duy nhất nằm cố định phía trên WebView (tuyệt đối không che ô tìm kiếm Google), Omnibox chạm 1 lần bung gọn, menu `⋮` đầy đủ, 4 tab (Khám phá / Thư viện Lịch sử & Yêu thích / Kho AI / Cài đặt) và độ tương phản chuẩn WCAG AAA (`>= 7:1`).
+- **Strict Opt-In tuyệt đối (Zero-Footprint):** khi chưa chủ động bật **Dịch truyện**, không hiện bất kỳ icon, popup dịch bôi đen chữ hay thanh nổi nào trên web thường.
+- Dùng chung **1 lõi duy nhất (Single Source of Truth)** cho cả **App Android (`.apk`)** và **Chrome Extension (Manifest V3)**.
 
 ---
 

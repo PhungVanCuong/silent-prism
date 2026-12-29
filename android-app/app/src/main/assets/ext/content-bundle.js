@@ -990,6 +990,7 @@ exports.streamComicSliceWithRecovery = streamComicSliceWithRecovery;
  */
 
 const __m_1618468799 = __require("src/shared/runtime-bridge.js"); const sendMessageSafe = __m_1618468799.sendMessageSafe;
+const __m_1165868674 = __require("src/shared/textSanitizer.js"); const prepareTextForSpeech = __m_1165868674.prepareTextForSpeech; const segmentMultilingualSpeech = __m_1165868674.segmentMultilingualSpeech;
 
 const TTS_MIN_RATE = 1.0;
 const TTS_MAX_RATE = 3.0;
@@ -1160,53 +1161,10 @@ function isLikelyEnglishToken(token) {
  * so Google TTS pronounces English phrases in crisp English while keeping Vietnamese silky smooth!
  */
 function segmentBilingualCodeSwitch(text, primaryLang = "vi", enabled = true) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  const normLang = normalizeGoogleTtsLang(primaryLang, "vi");
+  const clean = prepareTextForSpeech(text, normLang);
   if (!clean) return [];
-  if (!enabled || normalizeGoogleTtsLang(primaryLang) !== "vi") {
-    return [{ text: clean, lang: normalizeGoogleTtsLang(primaryLang, "vi") }];
-  }
-
-  const tokens = clean.split(/\s+/);
-  // Count English runs; only split if there is a multi-word English phrase (>=2 consecutive words)
-  // OR a clear standalone English word surrounded by Vietnamese
-  const tagged = tokens.map((tok) => ({
-    tok,
-    isEn: isLikelyEnglishToken(tok)
-  }));
-
-  const hasEnglish = tagged.some((t) => t.isEn);
-  if (!hasEnglish) return [{ text: clean, lang: "vi" }];
-
-  const segments = [];
-  for (let i = 0; i < tagged.length; i++) {
-    const lang = tagged[i].isEn ? "en" : "vi";
-    const last = segments[segments.length - 1];
-    if (last && last.lang === lang) {
-      last.text += " " + tagged[i].tok;
-    } else {
-      segments.push({ text: tagged[i].tok, lang });
-    }
-  }
-
-  // Avoid over-fragmenting tiny 1-word ambiguous switches unless truly English-specific (f/j/w/z or >=6 chars)
-  const merged = [];
-  for (const seg of segments) {
-    if (
-      seg.lang === "en" &&
-      !seg.text.includes(" ") &&
-      seg.text.length < 6 &&
-      !/[fjwz]/i.test(seg.text)
-    ) {
-      seg.lang = "vi";
-    }
-    const prev = merged[merged.length - 1];
-    if (prev && prev.lang === seg.lang) {
-      prev.text += " " + seg.text;
-    } else {
-      merged.push(seg);
-    }
-  }
-  return merged;
+  return segmentMultilingualSpeech(clean, normLang, enabled);
 }
 
 /**
@@ -1730,23 +1688,289 @@ exports.BilingualGoogleTtsController = BilingualGoogleTtsController;
 exports.VietnameseTtsController = VietnameseTtsController;
 
 },
+"src/shared/textSanitizer.js": function(exports, __require) {
+/**
+ * Mandatory Bubble Text Sanitizer & Multilingual TTS Speech Normalizer (`textSanitizer.js`)
+ *
+ * Runs BEFORE both Canvas rendering and Audio TTS on 100% of text received from any AI provider:
+ *  1. `sanitizeBubbleText`: Eliminates literal `\N`, `\\N`, `\n`, `\\n`, `\r\n`, `\"`, `\'`, `\t`,
+ *     HTML entities (`&quot;`, `&amp;`, `&#39;`, `&lt;`, `&gt;`), and stray HTML tags (`<br>`, `<b>`).
+ *     Converts escaped line breaks cleanly to real `\n` so the word-locked typesetter wraps naturally
+ *     and NEVER displays literal `\N` (e.g. `HẢ?\NỪM` -> `HẢ?\nỪM`).
+ *  2. `prepareTextForSpeech`: Strips bracket noise (`【】`, `『』`, `「」`), expands common game/comic
+ *     abbreviations (`EXP`, `Lv.10`, `HP`, `MP`, `CEO`, `OK`, `S-Rank`, `NPC`, `VIP`) for natural
+ *     Vietnamese speech synthesis.
+ *  3. `segmentMultilingualSpeech`: Automatically splits mixed-script / mixed-language phrases
+ *     (`vi`, `en`, `ja`, `ko`, `zh-CN`, `ru`, `th`) so Google TTS / Android TTS speaks foreign
+ *     proper names & terms in their native accent!
+ */
+
+const HTML_ENTITY_MAP = {
+  "&quot;": '"',
+  "&apos;": "'",
+  "&#39;": "'",
+  "&#x27;": "'",
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&nbsp;": " ",
+  "&hellip;": "…",
+  "&mdash;": "—",
+  "&ndash;": "–"
+};
+
+function decodeHtmlEntities(str) {
+  return str
+    .replace(/&(?:quot|apos|#39|#x27|amp|lt|gt|nbsp|hellip|mdash|ndash);/gi, (m) => {
+      return HTML_ENTITY_MAP[m.toLowerCase()] ?? m;
+    })
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : "";
+    });
+}
+
+/**
+ * Cleans raw AI bubble text before BOTH Canvas typesetting and Audio TTS.
+ * Zero literal `\N` or `\n` or HTML entities ever survive!
+ */
+function sanitizeBubbleText(raw, { collapseNewlines = false } = {}) {
+  let text = String(raw ?? "");
+  if (!text) return "";
+
+  // 1. Decode HTML tags & entities first
+  text = text.replace(/<br\s*\/?>/gi, "\n");
+  text = text.replace(/<\/?(?:b|i|u|em|strong|span|div|p|font|small|big|sup|sub)(?:\s[^>]*)?>/gi, "");
+  text = decodeHtmlEntities(text);
+
+  // 2. Iteratively unescape single/double/triple-escaped line breaks & tabs:
+  //    `\\r\\n`, `\\n`, `\\N`, `\r\n`, `\n`, `\N`, `\\t`, `\t`, `\"`, `\'`
+  for (let pass = 0; pass < 3; pass++) {
+    const prev = text;
+    text = text
+      .replace(/\\+r\\+n/gi, "\n")
+      .replace(/\\+r/gi, "\n")
+      .replace(/\\+[nN]/g, "\n")
+      .replace(/\\+t/gi, " ")
+      .replace(/\\+"/g, '"')
+      .replace(/\\+'/g, "'");
+    if (text === prev) break;
+  }
+
+  // Normalize actual CRLF / CR / Unicode line separators
+  text = text.replace(/\r\n|\r|\u2028|\u2029/g, "\n");
+  // Strip invisible control characters (except \n)
+  text = text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, " ");
+
+  if (collapseNewlines) {
+    text = text.replace(/\n+/g, " ");
+  }
+
+  // Collapse extra horizontal whitespace per line while keeping clean intentional line breaks
+  const lines = text
+    .split("\n")
+    .map((line) => line.replace(/[ \t\u00A0]+/g, " ").trim())
+    .filter(Boolean);
+
+  return lines.join("\n").trim();
+}
+
+/**
+ * Normalizes comic dialogue for natural TTS pronunciation (Chị Google / Web Speech / Android TTS):
+ *  - Runs `sanitizeBubbleText` so `\N` / HTML never gets read literally
+ *  - Removes decorative brackets (`【Toyota】` -> `Toyota`) so TTS doesn't say "ngoặc vuông"
+ *  - Expands game/slang/life abbreviations cleanly for Vietnamese listeners
+ */
+function prepareTextForSpeech(rawText, targetLang = "vi") {
+  let text = sanitizeBubbleText(rawText, { collapseNewlines: false });
+  if (!text) return "";
+
+  // Convert line breaks into gentle clause pauses
+  text = text.replace(/\s*\n+\s*/g, ", ");
+
+  // Strip decorative CJK / RPG brackets while preserving inner names/labels
+  text = text.replace(/[【】『』「」《》〈〉\[\]]/g, " ");
+
+  const lang = String(targetLang || "vi").toLowerCase().split("-")[0];
+  if (lang === "vi") {
+    text = text
+      // Game stats & RPG abbreviations
+      .replace(/\bEXP\s*(\d+)/gi, "kinh nghiệm $1")
+      .replace(/\bEXP\b/gi, "kinh nghiệm")
+      .replace(/\b(?:Lv|Lvl)\.?\s*(\d+)\b/gi, "cấp $1")
+      .replace(/\bHP\s*(\d+)/gi, "máu $1")
+      .replace(/\bHP\b/gi, "máu")
+      .replace(/\bMP\s*(\d+)/gi, "năng lượng $1")
+      .replace(/\bMP\b/gi, "năng lượng")
+      .replace(/\b(?:S-Rank|Rank\s*S)\b/gi, "hạng ét")
+      .replace(/\b([A-F])-Rank\b/gi, "hạng $1")
+      // Everyday / business / internet abbreviations
+      .replace(/\bCEO\b/g, "si i âu")
+      .replace(/\bVIP\b/g, "víp")
+      .replace(/\bNPC\b/g, "en pi xi")
+      .replace(/\bOK\b/gi, "ô kê")
+      .replace(/\bOMG\b/gi, "ôi trời ơi")
+      .replace(/\bIDK\b/gi, "không biết nữa")
+      .replace(/\bBRB\b/gi, "quay lại ngay")
+      .replace(/\bWTF\b/gi, "cái quái gì thế");
+  }
+
+  // Collapse repeated punctuation so speech stays crisp and natural
+  text = text
+    .replace(/\.{2,}|…+/g, ", ")
+    .replace(/!{2,}/g, "!")
+    .replace(/\?{2,}/g, "?")
+    .replace(/[!?]{3,}/g, "!?")
+    .replace(/\s*,\s*,+/g, ", ")
+    .replace(/\s+/g, " ")
+    .replace(/^[,\s]+|[,\s]+$/g, "")
+    .trim();
+
+  return text;
+}
+
+// Script classification for multilingual code-switching in Audio TTS
+const HAS_JAPANESE_KANA_RE = /[\u3040-\u30ff]/;
+const HAS_KOREAN_HANGUL_RE = /[\uac00-\ud7af\u1100-\u11ff]/;
+const HAS_CJK_HAN_RE = /[\u4e00-\u9fff]/;
+const HAS_THAI_RE = /[\u0e00-\u0e7f]/;
+const HAS_CYRILLIC_RE = /[\u0400-\u04ff]/;
+const HAS_VIET_DIACRITICS_RE = /[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i;
+const LATIN_WORD_RE = /^[A-Za-z][A-Za-z0-9'-]{1,}$/;
+
+const VIET_COMMON_UNACCENTED = new Set([
+  "anh", "em", "con", "cha", "me", "ong", "ba", "co", "chu", "chi", "toi", "tao", "may",
+  "nguoi", "khong", "nhung", "cung", "duoc", "nhu", "khi", "noi", "lam", "hay", "xem",
+  "cho", "voi", "nha", "nay", "kia", "day", "sao", "dau", "nao", "nhieu", "rat", "qua",
+  "can", "phai", "muon", "biet", "thay", "nghe", "di", "ra", "vao", "len", "xuong",
+  "trong", "ngoai", "tren", "duoi", "truoc", "sau", "giua", "ben", "canh", "cua",
+  "la", "va", "ma", "thi", "neu", "vi", "nen", "do", "tu", "den", "ve", "lai", "nua",
+  "van", "dang", "da", "se", "roi", "chua", "het", "xong", "ngay", "gio", "nam", "thang",
+  "luc", "hoi", "cau", "to", "minh", "ban", "han", "ta", "huynh", "de", "cap", "mau",
+  "su", "phu", "ton", "mon", "phai", "kiem", "dao", "linh", "khi", "than", "yeu",
+  "kinh", "nghiem", "nang", "luong", "hang", "troi", "quay", "quai", "the", "khong"
+]);
+
+// Known foreign proper names & manga/manhwa terms that should use English/native voice cleanly
+const KNOWN_ENGLISH_OR_FOREIGN_NAMES = new Set([
+  "toyota", "suzuki", "honda", "yamaha", "brook", "luffy", "zoro", "nami", "sanji", "shuri",
+  "saturn", "daniel", "gun", "goo", "jinwoo", "sung", "solo", "leveling", "guild", "boss",
+  "dungeon", "hunter", "quest", "system", "skill", "status", "mana", "shield", "sword",
+  "king", "queen", "prince", "princess", "lord", "master", "knight", "shadow", "dragon",
+  "level", "rank", "item", "drop", "critical", "damage", "attack", "defense", "magic",
+  "pokemon", "naruto", "sasuke", "goku", "vegeta", "ichigo", "gojo", "sukuna", "frieren"
+]);
+
+function detectTokenLang(token, primaryLang = "vi") {
+  if (HAS_JAPANESE_KANA_RE.test(token)) return "ja";
+  if (HAS_KOREAN_HANGUL_RE.test(token)) return "ko";
+  if (HAS_CJK_HAN_RE.test(token)) return "zh-CN";
+  if (HAS_THAI_RE.test(token)) return "th";
+  if (HAS_CYRILLIC_RE.test(token)) return "ru";
+  if (HAS_VIET_DIACRITICS_RE.test(token)) return "vi";
+
+  if (primaryLang !== "vi") return primaryLang;
+
+  const clean = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9'-]+$/g, "");
+  if (!clean || /^\d+$/.test(clean)) return "vi";
+  const lower = clean.toLowerCase();
+  if (VIET_COMMON_UNACCENTED.has(lower)) return "vi";
+  if (KNOWN_ENGLISH_OR_FOREIGN_NAMES.has(lower)) return "en";
+
+  if (LATIN_WORD_RE.test(clean)) {
+    // Non-Vietnamese letters (f, j, w, z) or distinctive English clusters/suffixes
+    if (/[fjwz]/i.test(clean)) return "en";
+    if (/(?:sh|ck|wh|tion|sion|ment|ness|ing|ed|ly|oo|ee|ll|ss|tt|rr|pp|bb|dd|gg|ff|zz|x)/i.test(clean) && clean.length >= 4) {
+      return "en";
+    }
+  }
+  return "vi";
+}
+
+/**
+ * Splits a normalized speech string into language-tagged segments (`vi`, `en`, `ja`, `ko`, `zh-CN`, `ru`, `th`)
+ * so mixed-language comic lines (e.g. `Kinh nghiệm 1 Toyota`, `Chiêu Shadow Monarch`) sound crisp & native!
+ */
+function segmentMultilingualSpeech(rawText, primaryLang = "vi", enabled = true) {
+  const normPrimary = String(primaryLang || "vi").trim() || "vi";
+  const clean = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (!enabled) return [{ text: clean, lang: normPrimary }];
+
+  // Tokenize preserving CJK/Hangul/Kana runs separated from Latin/Vietnamese runs
+  const rawTokens = clean
+    .replace(/([\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]+)/g, " $1 ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const tagged = rawTokens.map((tok) => ({
+    tok,
+    lang: detectTokenLang(tok, normPrimary)
+  }));
+
+  const segments = [];
+  for (const item of tagged) {
+    const prev = segments[segments.length - 1];
+    if (prev && prev.lang === item.lang) {
+      prev.text += " " + item.tok;
+    } else {
+      segments.push({ text: item.tok, lang: item.lang });
+    }
+  }
+
+  // Merge overly short ambiguous English singletons unless explicitly foreign/non-Vietnamese
+  const merged = [];
+  for (const seg of segments) {
+    const cleanWord = seg.text.replace(/[^A-Za-z]/g, "").toLowerCase();
+    if (
+      normPrimary === "vi" &&
+      seg.lang === "en" &&
+      !seg.text.includes(" ") &&
+      seg.text.length < 5 &&
+      !/[fjwz]/i.test(seg.text) &&
+      !KNOWN_ENGLISH_OR_FOREIGN_NAMES.has(cleanWord)
+    ) {
+      seg.lang = "vi";
+    }
+    const prev = merged[merged.length - 1];
+    if (prev && prev.lang === seg.lang) {
+      prev.text += " " + seg.text;
+    } else {
+      merged.push(seg);
+    }
+  }
+
+  return merged;
+}
+
+exports.sanitizeBubbleText = sanitizeBubbleText;
+exports.prepareTextForSpeech = prepareTextForSpeech;
+exports.segmentMultilingualSpeech = segmentMultilingualSpeech;
+
+},
 "src/content/comic-engine.js": function(exports, __require) {
 const __m_635254491 = __require("src/shared/constants.js"); const getComicFontFamily = __m_635254491.getComicFontFamily;
 const __m_1363510219 = __require("src/shared/hash.js"); const deriveSeriesId = __m_1363510219.deriveSeriesId;
 const __m_1047188958 = __require("src/shared/slicing.js"); const computeIoU = __m_1047188958.computeIoU; const mergeSliceResults = __m_1047188958.mergeSliceResults; const remapBoxFromSlice = __m_1047188958.remapBoxFromSlice;
-const __m_2096944810 = __require("src/shared/typesetting.js"); const layoutVietnameseText = __m_2096944810.layoutVietnameseText; const computeOriginalScaleFontSize = __m_2096944810.computeOriginalScaleFontSize; const pickReadableTextColor = __m_2096944810.pickReadableTextColor;
-const __m_311992573 = __require("src/shared/batching.js"); const RollingContextBuffer = __m_311992573.RollingContextBuffer;
-const __m_2000725502 = __require("src/shared/queue.js"); const SequentialSlidingWindowQueue = __m_2000725502.SequentialSlidingWindowQueue;
-const __m_1637354381 = __require("src/shared/apiKeyPool.js"); const computeDynamicConcurrency = __m_1637354381.computeDynamicConcurrency;
-const __m_614141959 = __require("src/shared/geometry.js"); const getPaintedImageRect = __m_614141959.getPaintedImageRect;
-const __m_1648723391 = __require("src/shared/inpainting.js"); const YELLOW_INDICATOR_COLOR = __m_1648723391.YELLOW_INDICATOR_COLOR; const ERROR_INDICATOR_COLOR = __m_1648723391.ERROR_INDICATOR_COLOR; const DEFAULT_DARK_BG_TEXT_COLOR = __m_1648723391.DEFAULT_DARK_BG_TEXT_COLOR; const expandBoxPixels = __m_1648723391.expandBoxPixels; const shouldForceNoBoxOverlay = __m_1648723391.shouldForceNoBoxOverlay; const resolveSfxBubbleCollisions = __m_1648723391.resolveSfxBubbleCollisions; const expandAdjacentWhiteBgLines = __m_1648723391.expandAdjacentWhiteBgLines; const buildBubbleWipePatch = __m_1648723391.buildBubbleWipePatch; const sampleGradientFill = __m_1648723391.sampleGradientFill; const planGuaranteedBackdrop = __m_1648723391.planGuaranteedBackdrop; const computeYellowIndicatorGeometry = __m_1648723391.computeYellowIndicatorGeometry;
-const __m_962947170 = __require("src/shared/colorContrastEngine.js"); const sampleBubbleColorZones = __m_962947170.sampleBubbleColorZones; const resolveAdaptiveTextStyle = __m_962947170.resolveAdaptiveTextStyle; const rgbArrayToHex = __m_962947170.rgbArrayToHex;
-const __m_1553033699 = __require("src/shared/errorDiagnostics.js"); const classifyGeminiError = __m_1553033699.classifyGeminiError; const ERROR_CODES = __m_1553033699.ERROR_CODES;
-const __m_1371955243 = __require("src/shared/stitching.js"); const ChapterProgressTracker = __m_1371955243.ChapterProgressTracker; const shouldConservativeSkipImage = __m_1371955243.shouldConservativeSkipImage; const planManhwaBatches = __m_1371955243.planManhwaBatches; const unmapStitchedBox = __m_1371955243.unmapStitchedBox; const unmapStitchedBlocks = __m_1371955243.unmapStitchedBlocks;
-const __m_1728512751 = __require("src/shared/tts-engine.js"); const sortBubblesForReading = __m_1728512751.sortBubblesForReading;
-const __m_580011106 = __require("src/shared/smooth-camera.js"); const SmoothCameraController = __m_580011106.SmoothCameraController;
-const __m_1183322111 = __require("src/shared/runtime-bridge.js"); const runtimeBridge = __m_1183322111.runtimeBridge; const sendMessageSafe = __m_1183322111.sendMessageSafe; const streamComicSliceWithRecovery = __m_1183322111.streamComicSliceWithRecovery; const isContextInvalidatedError = __m_1183322111.isContextInvalidatedError; const CONTEXT_INVALIDATED_MESSAGE = __m_1183322111.CONTEXT_INVALIDATED_MESSAGE;
-const __m_1755649028 = __require("src/content/image-fetcher.js"); const resolveImageSource = __m_1755649028.resolveImageSource; const eagerActivateLazyImage = __m_1755649028.eagerActivateLazyImage; const acquireUntaintedImage = __m_1755649028.acquireUntaintedImage; const captureElementViaVisibleTab = __m_1755649028.captureElementViaVisibleTab; const sampleFastSkipThumbnail = __m_1755649028.sampleFastSkipThumbnail; const detectColorComic = __m_1755649028.detectColorComic; const buildCompressedSlices = __m_1755649028.buildCompressedSlices; const renderTurboManhwaBatch = __m_1755649028.renderTurboManhwaBatch;
+const __m_1556543491 = __require("src/shared/antiOverlapEngine.js"); const reconcileBubbles = __m_1556543491.reconcileBubbles; const deduplicateAndMergeBubbles = __m_1556543491.deduplicateAndMergeBubbles; const resolveBoxCollisions = __m_1556543491.resolveBoxCollisions; const computeSafeExpandedWidth = __m_1556543491.computeSafeExpandedWidth;
+const __m_1889663491 = __require("src/shared/typesetting.js"); const layoutVietnameseText = __m_1889663491.layoutVietnameseText; const computeOriginalScaleFontSize = __m_1889663491.computeOriginalScaleFontSize; const pickReadableTextColor = __m_1889663491.pickReadableTextColor;
+const __m_626837036 = __require("src/shared/batching.js"); const RollingContextBuffer = __m_626837036.RollingContextBuffer;
+const __m_1450744484 = __require("src/shared/queue.js"); const SequentialSlidingWindowQueue = __m_1450744484.SequentialSlidingWindowQueue;
+const __m_1479670125 = __require("src/shared/apiKeyPool.js"); const computeDynamicConcurrency = __m_1479670125.computeDynamicConcurrency;
+const __m_588060856 = __require("src/shared/geometry.js"); const getPaintedImageRect = __m_588060856.getPaintedImageRect;
+const __m_1708417048 = __require("src/shared/textSanitizer.js"); const sanitizeBubbleText = __m_1708417048.sanitizeBubbleText;
+const __m_1348140204 = __require("src/shared/inpainting.js"); const YELLOW_INDICATOR_COLOR = __m_1348140204.YELLOW_INDICATOR_COLOR; const ERROR_INDICATOR_COLOR = __m_1348140204.ERROR_INDICATOR_COLOR; const DEFAULT_DARK_BG_TEXT_COLOR = __m_1348140204.DEFAULT_DARK_BG_TEXT_COLOR; const expandBoxPixels = __m_1348140204.expandBoxPixels; const measureOriginalInkLineHeightPx = __m_1348140204.measureOriginalInkLineHeightPx; const shouldForceNoBoxOverlay = __m_1348140204.shouldForceNoBoxOverlay; const resolveSfxBubbleCollisions = __m_1348140204.resolveSfxBubbleCollisions; const expandAdjacentWhiteBgLines = __m_1348140204.expandAdjacentWhiteBgLines; const buildBubbleWipePatch = __m_1348140204.buildBubbleWipePatch; const sampleGradientFill = __m_1348140204.sampleGradientFill; const planGuaranteedBackdrop = __m_1348140204.planGuaranteedBackdrop; const computeYellowIndicatorGeometry = __m_1348140204.computeYellowIndicatorGeometry;
+const __m_346757188 = __require("src/shared/colorContrastEngine.js"); const sampleBubbleColorZones = __m_346757188.sampleBubbleColorZones; const resolveAdaptiveTextStyle = __m_346757188.resolveAdaptiveTextStyle; const rgbArrayToHex = __m_346757188.rgbArrayToHex;
+const __m_6798080 = __require("src/shared/errorDiagnostics.js"); const classifyGeminiError = __m_6798080.classifyGeminiError; const ERROR_CODES = __m_6798080.ERROR_CODES;
+const __m_1766406358 = __require("src/shared/stitching.js"); const ChapterProgressTracker = __m_1766406358.ChapterProgressTracker; const shouldConservativeSkipImage = __m_1766406358.shouldConservativeSkipImage; const planManhwaBatches = __m_1766406358.planManhwaBatches; const unmapStitchedBox = __m_1766406358.unmapStitchedBox; const unmapStitchedBlocks = __m_1766406358.unmapStitchedBlocks;
+const __m_1037110285 = __require("src/shared/tts-engine.js"); const sortBubblesForReading = __m_1037110285.sortBubblesForReading;
+const __m_1067855212 = __require("src/shared/smooth-camera.js"); const SmoothCameraController = __m_1067855212.SmoothCameraController;
+const __m_1918151128 = __require("src/shared/runtime-bridge.js"); const runtimeBridge = __m_1918151128.runtimeBridge; const sendMessageSafe = __m_1918151128.sendMessageSafe; const streamComicSliceWithRecovery = __m_1918151128.streamComicSliceWithRecovery; const isContextInvalidatedError = __m_1918151128.isContextInvalidatedError; const CONTEXT_INVALIDATED_MESSAGE = __m_1918151128.CONTEXT_INVALIDATED_MESSAGE;
+const __m_1494571018 = __require("src/content/image-fetcher.js"); const resolveImageSource = __m_1494571018.resolveImageSource; const eagerActivateLazyImage = __m_1494571018.eagerActivateLazyImage; const acquireUntaintedImage = __m_1494571018.acquireUntaintedImage; const captureElementViaVisibleTab = __m_1494571018.captureElementViaVisibleTab; const sampleFastSkipThumbnail = __m_1494571018.sampleFastSkipThumbnail; const detectColorComic = __m_1494571018.detectColorComic; const buildCompressedSlices = __m_1494571018.buildCompressedSlices; const renderTurboManhwaBatch = __m_1494571018.renderTurboManhwaBatch;
 
 const OVERLAY_HOST_ATTR = "data-wipe-gemini-overlay";
 const FONT_STYLE_ID = "wipe-gemini-manga-fonts";
@@ -2766,6 +2990,29 @@ class ComicVisionEngine {
       }
 
       if (!this._isValidComicElement(el, minSize)) continue;
+
+      // Single-Canvas / Anti-Duplicate-Layer Guard: skip stacked <img>+<canvas> pairs occupying >80% same screen rect!
+      const elRect = el.getBoundingClientRect();
+      let overlapsRegistered = false;
+      if (elRect.width > 40 && elRect.height > 40) {
+        const elArea = elRect.width * elRect.height;
+        for (const existing of this._recordOrder) {
+          if (!existing.el?.isConnected || existing.el === el) continue;
+          const r2 = existing.el.getBoundingClientRect();
+          const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
+          const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
+          if (iw > 0 && ih > 0) {
+            const inter = iw * ih;
+            const minA = Math.min(elArea, Math.max(1, r2.width * r2.height));
+            if (inter / minA >= 0.8) {
+              overlapsRegistered = true;
+              break;
+            }
+          }
+        }
+      }
+      if (overlapsRegistered) continue;
+
       const rec = this._registerElement(el, item.docTop);
       if (rec) newlyAdded.push(rec);
     }
@@ -3007,6 +3254,8 @@ class ComicVisionEngine {
           targetLang: settings.targetLang,
           comicStyle: settings.comicStyle,
           includeSfx: settings.includeSfx,
+          compactOutput: settings.smartTokenSaver !== false,
+          ttsAudioMode: settings.ttsAudioMode || "vi",
           contextText: this._contextBuffer.formatForPrompt(),
           seriesProfile
         },
@@ -3016,14 +3265,13 @@ class ComicVisionEngine {
           const targetRec = this._recordsById.get(mapped.imgId);
           if (!targetRec) return;
           const bucket = liveByImg.get(targetRec.id);
-          if (bucket.some((p) => computeIoU(p.box_2d, mapped.box_2d) > 0.45)) return;
-
           const item = { ...rawBubble, box_2d: mapped.box_2d, _yellowUntil: performance.now() + 1200 };
-          bucket.push(item);
-          targetRec.blocks = bucket.slice();
+          const reconciled = reconcileBubbles(bucket, item);
+          liveByImg.set(targetRec.id, reconciled);
+          targetRec.blocks = reconciled.slice();
           this._renderAllBlocks(targetRec, settings);
           this._scheduleYellowFadeRedraw(targetRec, settings);
-          this._setBadge(targetRec, "loading", `⚡ ${bucket.length} thoại…`);
+          this._setBadge(targetRec, "loading", `⚡ ${reconciled.length} thoại…`);
         },
         signal
       );
@@ -3088,8 +3336,37 @@ class ComicVisionEngine {
     if (!imageUrl) return null;
 
     const container = this._resolveAnchorContainer(el);
+
+    // STRICT "1 Image = 1 Overlay Canvas" Guard:
+    // Purge any stale/orphaned overlay hosts or duplicate `canvas[data-comic-overlay="true"]`
+    // in this container before mounting a new one (eliminates stacked double translations on SPA/MANGA Plus!).
+    try {
+      const elRect = el.getBoundingClientRect();
+      const elArea = Math.max(1, elRect.width * elRect.height);
+      const staleHosts = [...container.querySelectorAll(`[${OVERLAY_HOST_ATTR}]`)];
+      for (const oldHost of staleHosts) {
+        const ownerId = oldHost.getAttribute("data-wipe-owner-id");
+        const ownerRec = ownerId ? this._recordsById.get(ownerId) : null;
+        if (!ownerRec || !ownerRec.el?.isConnected || ownerRec.el === el) {
+          oldHost.remove();
+          continue;
+        }
+        const r2 = ownerRec.el.getBoundingClientRect();
+        const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
+        const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
+        if (iw > 0 && ih > 0 && (iw * ih) / Math.min(elArea, Math.max(1, r2.width * r2.height)) >= 0.7) {
+          oldHost.remove();
+        }
+      }
+      container.querySelectorAll('canvas[data-comic-overlay="true"]').forEach((c) => c.remove());
+    } catch {
+      // non-fatal
+    }
+
+    const imgId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const host = document.createElement("div");
     host.setAttribute(OVERLAY_HOST_ATTR, "1");
+    host.setAttribute("data-wipe-owner-id", imgId);
     host.style.cssText =
       "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:20;overflow:visible;";
     const shadow = host.attachShadow({ mode: "open" });
@@ -3164,7 +3441,7 @@ class ComicVisionEngine {
         @keyframes sp { to { transform: rotate(360deg); } }
       </style>
       <div class="wrap">
-        <canvas></canvas>
+        <canvas data-comic-overlay="true"></canvas>
         <div class="err-banner" hidden>
           <span class="err-banner-text"></span>
           <button class="err-banner-btn" type="button">↻ Dịch lại ảnh này</button>
@@ -3181,7 +3458,6 @@ class ComicVisionEngine {
     const errBannerBtn = shadow.querySelector(".err-banner-btn");
     container.appendChild(host);
 
-    const imgId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const pageNumber = this._recordOrder.length + 1;
     const rec = {
       id: imgId,
@@ -3562,7 +3838,7 @@ class ComicVisionEngine {
     } catch {
       // Fallback fill if untainted sample unavailable on cache hit
     }
-    rec.blocks = blocks;
+    rec.blocks = deduplicateAndMergeBubbles(blocks);
     rec.activeSliceNorm = null;
     rec.wrap?.classList.remove("translating");
     this._renderAllBlocks(rec, settings);
@@ -3767,19 +4043,28 @@ class ComicVisionEngine {
               comicStyle: settings.comicStyle,
               includeSfx: settings.includeSfx,
               highRecall,
+              compactOutput: settings.smartTokenSaver !== false,
+              ttsAudioMode: settings.ttsAudioMode || "vi",
               contextText: this._contextBuffer.formatForPrompt(),
               seriesProfile
             },
             (rawBubble) => {
               const mappedBox = remapIfCropped(remapBoxFromSlice(rawBubble.box_2d, sliceObj.slice));
-              if (liveRenderedBlocks.some((prev) => computeIoU(prev.box_2d, mappedBox) > 0.45)) return;
+              const localY0 = rawBubble.box_2d?.[0] ?? 500;
+              const localY1 = rawBubble.box_2d?.[2] ?? 500;
+              const nearSeam =
+                (sliceObj.slice.y > 0 && localY0 < 22) ||
+                (sliceObj.slice.y + sliceObj.slice.height < sliceObj.slice.imageHeight && localY1 > 978);
 
               const mappedBubble = {
                 ...rawBubble,
                 box_2d: mappedBox,
+                _nearSeam: nearSeam,
                 _yellowUntil: performance.now() + 1200
               };
-              liveRenderedBlocks.push(mappedBubble);
+              const reconciled = reconcileBubbles(liveRenderedBlocks, mappedBubble);
+              liveRenderedBlocks.length = 0;
+              liveRenderedBlocks.push(...reconciled);
               rec.blocks = liveRenderedBlocks.slice();
 
               this._renderAllBlocks(rec, settings);
@@ -3823,12 +4108,13 @@ class ComicVisionEngine {
         if (rec.sliceResultsMap.has(i)) orderedSucceeded.push(rec.sliceResultsMap.get(i));
       }
 
-      const mergedBlocks =
+      const rawMerged =
         slices.length > 1
-          ? mergeSliceResults(orderedSucceeded, { iouThreshold: 0.45 })
+          ? mergeSliceResults(orderedSucceeded, { iouThreshold: 0.30, containmentThreshold: 0.45 })
           : liveRenderedBlocks.length > 0
             ? liveRenderedBlocks
             : orderedSucceeded[0]?.blocks || [];
+      const mergedBlocks = deduplicateAndMergeBubbles(rawMerged);
 
       const nowTs = performance.now();
       for (const b of mergedBlocks) {
@@ -4052,8 +4338,10 @@ class ComicVisionEngine {
       ctx.restore();
     }
 
-    const blocks = rec.blocks || [];
-    if (blocks.length === 0) return;
+    const rawBlocks = rec.blocks || [];
+    if (rawBlocks.length === 0) return;
+    const blocks = deduplicateAndMergeBubbles(rawBlocks);
+    if (blocks.length !== rawBlocks.length) rec.blocks = blocks;
 
     this._prepareSampleCanvas(rec);
     const nowTs = performance.now();
@@ -4076,6 +4364,27 @@ class ComicVisionEngine {
       groupAEntries.map((e) => e.block)
     );
 
+    // Pairwise Collision Resolution across ALL Group A bubbles BEFORE layout & backdrop painting!
+    const rawGroupARects = groupAEntries.map(({ block, idx }) => {
+      const [y0, x0, y1, x1] = block.box_2d;
+      const ymin = Math.min(y0, y1);
+      const ymax = Math.max(y0, y1);
+      const xmin = Math.min(x0, x1);
+      const xmax = Math.max(x0, x1);
+      return {
+        idx,
+        x: (xmin / 1000) * cssW,
+        y: (ymin / 1000) * cssH,
+        w: Math.max(20, ((xmax - xmin) / 1000) * cssW),
+        h: Math.max(18, ((ymax - ymin) / 1000) * cssH)
+      };
+    });
+    const safeGroupARects = resolveBoxCollisions(rawGroupARects, {
+      margin: 4,
+      canvasW: cssW,
+      canvasH: cssH
+    });
+
     const recordIndicator = (rect, block, origIdx) => {
       if (origIdx === rec.readingBubbleIndex) {
         indicatorsToDraw.push({ rect, mode: "reading", alpha: 1 });
@@ -4086,10 +4395,10 @@ class ComicVisionEngine {
       }
     };
 
-    // STRICT 3-STAGE DRAW ORDER (Zero overlapping text loss!):
+    // STRICT ATOMIC 2-PASS DRAW ORDER (Zero overlapping text!):
     //   Stage 1: Group B (No-Box SFX/Floating — 0 background fills, stroked text only)
-    //   Stage 2: ALL Group A wipes & opaque backdrops (finishes 100% of backdrops first!)
-    //   Stage 3: ALL Group A translated text ON TOP of every backdrop (dark bg -> #FFE600 + #09090B!)
+    //   Stage 2 (Pass 1): ALL Group A opaque backdrops clamped to collision-free safeBoxes
+    //   Stage 3 (Pass 2): ALL Group A translated text ON TOP with mandatory `ctx.clip()` per bubble!
     resolvedBBlocks.forEach((resolvedBlock, bIdx) => {
       if (resolvedBlock.hidden) return;
       const origIdx = groupBEntries[bIdx].idx;
@@ -4098,10 +4407,15 @@ class ComicVisionEngine {
     });
 
     const groupATextPlans = [];
-    for (const { block, idx } of groupAEntries) {
-      const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings);
+    groupAEntries.forEach(({ block, idx }, aIdx) => {
+      const safeRect = safeGroupARects[aIdx];
+      const siblingRects = safeGroupARects.filter((_, j) => j !== aIdx);
+      const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings, {
+        safeRect,
+        siblingRects
+      });
       groupATextPlans.push({ plan, block, idx });
-    }
+    });
 
     for (const { plan, block, idx } of groupATextPlans) {
       this._paintGroupAText(ctx, plan);
@@ -4154,17 +4468,18 @@ class ComicVisionEngine {
    *  - Executes Full-Bubble Flood-Fill + White-Margin Adjacent-Line Eraser + Guaranteed Opaque Backdrop
    *  - Returns text render plan for Stage 2 so NO backdrop can ever cover another bubble's text!
    */
-  _planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings) {
+  _planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings, collisionCtx = null) {
     const [rawY0, rawX0, rawY1, rawX1] = block.box_2d;
     const ymin = Math.min(rawY0, rawY1);
     const ymax = Math.max(rawY0, rawY1);
     const xmin = Math.min(rawX0, rawX1);
     const xmax = Math.max(rawX0, rawX1);
 
-    let bx = (xmin / 1000) * cssW;
-    let by = (ymin / 1000) * cssH;
-    let bw = Math.max(18, ((xmax - xmin) / 1000) * cssW);
-    let bh = Math.max(16, ((ymax - ymin) / 1000) * cssH);
+    let bx = collisionCtx?.safeRect ? collisionCtx.safeRect.x : (xmin / 1000) * cssW;
+    let by = collisionCtx?.safeRect ? collisionCtx.safeRect.y : (ymin / 1000) * cssH;
+    let bw = collisionCtx?.safeRect ? collisionCtx.safeRect.w : Math.max(18, ((xmax - xmin) / 1000) * cssW);
+    let bh = collisionCtx?.safeRect ? collisionCtx.safeRect.h : Math.max(16, ((ymax - ymin) / 1000) * cssH);
+    const siblingRects = collisionCtx?.siblingRects || [];
 
     const effectiveMode = this._resolveOverlayMode(rec, settings);
     const fontFamily = getComicFontFamily(settings.comicFont);
@@ -4211,9 +4526,10 @@ class ComicVisionEngine {
       settings?.mangaUppercase !== false &&
       block.type !== "thought" &&
       block.type !== "narration";
+    const sanitizedText = sanitizeBubbleText(block.translated || "");
     const displayStr = useUppercase
-      ? String(block.translated || "").toLocaleUpperCase("vi-VN")
-      : String(block.translated || "");
+      ? sanitizedText.toLocaleUpperCase("vi-VN")
+      : sanitizedText;
     const fontStyle = block.type === "thought" ? "italic " : "";
 
     const previewStyle = resolveAdaptiveTextStyle(colorZones, {
@@ -4229,12 +4545,23 @@ class ComicVisionEngine {
     const effectiveDarkBg = previewStyle.effectiveDarkBg;
     const fontWeight = useUppercase || effectiveDarkBg || (block.fontScale || 2) >= 3 ? "800" : "700";
 
+    // Measure original ink line height BEFORE wiping for ProportionalScaleEngine
+    let measuredLineHeightCssPx = null;
+    if (coreRgba && coreW >= 10 && coreH >= 10 && sampleH > 0) {
+      const inkInfo = measureOriginalInkLineHeightPx(coreRgba, coreW, coreH, effectiveDarkBg);
+      if (inkInfo?.lineHeightPx) {
+        const scaleFactor = inkInfo.orientation === "vertical" ? cssW / Math.max(1, sampleW) : cssH / Math.max(1, sampleH);
+        measuredLineHeightCssPx = inkInfo.lineHeightPx * scaleFactor;
+      }
+    }
+
     // Layer 2: Full-Bubble Bounded Interior Flood-Fill (erases 100% of top & bottom lines inside white bubbles,
     // AND preserves 100% of black spiky outer halos on white-center spiky bubbles!)
     let sampledBgHex = previewStyle.backdropHex || (effectiveDarkBg ? "#111111" : "#ffffff");
     let floodEnclosed = false;
     let innerRect = null;
     let rawInnerRect = null;
+    let inscribedRect = null;
 
     if (block.type === "narration") {
       const fillInfo = this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, sampledBgHex);
@@ -4246,6 +4573,7 @@ class ComicVisionEngine {
         floodEnclosed = Boolean(wipeRes.enclosed);
         innerRect = wipeRes.innerRect || null;
         rawInnerRect = wipeRes.rawInnerRect || null;
+        inscribedRect = wipeRes.inscribedRect || null;
       }
     }
 
@@ -4286,15 +4614,46 @@ class ComicVisionEngine {
       }
     }
 
-    // Compute exact 100% word-locked Vietnamese text layout matching original font scale `s` (1..4)
-    const layoutArea = floodEnclosed && innerRect ? innerRect : { x: bx, y: by, w: bw, h: bh };
+    // SmartBubbleInteriorSnap: for enclosed round speech/thought bubbles, ALWAYS snap strictly inside
+    // the inscribed interior wall (`inscribedRect || innerRect`) so text & white wipe NEVER protrude outside!
+    const isRoundBubble = block.type === "speech" || block.type === "thought";
+    const snappedInner = floodEnclosed ? (inscribedRect || innerRect) : null;
+    const rawLayoutArea = snappedInner || { x: bx, y: by, w: bw, h: bh };
+    // Clamp flood-filled innerRect so it NEVER expands into a neighboring sibling bubble!
+    const clampedLayoutArea =
+      siblingRects.length > 0
+        ? {
+            x: Math.max(bx - 4, rawLayoutArea.x),
+            y: Math.max(by - 4, rawLayoutArea.y),
+            w: Math.min(bw + 8, rawLayoutArea.w),
+            h: Math.min(bh + 8, rawLayoutArea.h)
+          }
+        : rawLayoutArea;
+    const layoutArea = {
+      x: clampedLayoutArea.x,
+      y: clampedLayoutArea.y,
+      w: Math.max(20, clampedLayoutArea.w),
+      h: Math.max(18, clampedLayoutArea.h)
+    };
+    const desiredMaxExpandedW =
+      floodEnclosed && snappedInner
+        ? layoutArea.w // NEVER widen past the black border of an enclosed round bubble!
+        : Math.min(cssW * 0.42, Math.max(bw * 2.2, 130));
+    const safeMaxExpandedW = computeSafeExpandedWidth(layoutArea, siblingRects, {
+      canvasW: cssW,
+      desiredMaxWidth: desiredMaxExpandedW,
+      margin: 4
+    });
+
     const targetFontSize = computeOriginalScaleFontSize({
       boxWidth: layoutArea.w,
       boxHeight: layoutArea.h,
       fontScale: block.fontScale ?? 2,
       renderedWidth: cssW,
       isManhwa: rec.isLikelyColor || isManhwaClassic,
-      type: block.type
+      type: block.type,
+      originalLineHeightPx: measuredLineHeightCssPx,
+      textLength: displayStr.length
     });
 
     const adaptiveLineHeight =
@@ -4315,12 +4674,9 @@ class ComicVisionEngine {
         fontWeight,
         fontStyle,
         lineHeight: adaptiveLineHeight,
-        minFontSize: (block.fontScale || 2) >= 3 ? 13 : 10,
-        maxFontSize: Math.max(targetFontSize * 1.15, 38),
-        maxExpandedWidth:
-          floodEnclosed && innerRect
-            ? Math.max(innerRect.w, bw * 1.15)
-            : Math.min(cssW * 0.42, Math.max(bw * 2.8, 150))
+        minFontSize: 9,
+        maxFontSize: Math.max(targetFontSize * 1.18, 42),
+        maxExpandedWidth: safeMaxExpandedW
       }
     );
 
@@ -4347,17 +4703,14 @@ class ComicVisionEngine {
       floodEnclosed
     });
 
-    const checkOuter = rawInnerRect || innerRect;
-    const fitsCleanlyInsideFlood =
+    // Strict Round-Bubble Interior Snap: when flood-fill cleanly wiped an enclosed round speech/thought bubble,
+    // NEVER paint an overflowing white rectangle outside its black circular border!
+    const snapStrictlyInsideFlood =
       !expandedByWhiteScan &&
       !finalStyle.gradientStops &&
       floodEnclosed &&
-      innerRect &&
-      checkOuter &&
-      layout.layoutWidth <= checkOuter.w * 1.04 &&
-      layout.layoutHeight <= checkOuter.h * 1.04 &&
-      bx >= checkOuter.x - 12 &&
-      bx + bw <= checkOuter.x + checkOuter.w + 12;
+      Boolean(snappedInner) &&
+      isRoundBubble;
 
     if (finalStyle.backdropMode === "gradient" && finalStyle.gradientStops) {
       const gradInfo = {
@@ -4374,12 +4727,15 @@ class ComicVisionEngine {
         ? null
         : this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, backdrop.fillHex);
       this._drawGuaranteedBackdrop(ctx, backdrop, fillInfo);
-    } else if (!fitsCleanlyInsideFlood) {
+    } else if (!snapStrictlyInsideFlood) {
       this._drawGuaranteedBackdrop(ctx, backdrop, null);
     }
 
-    const drawCenterX = fitsCleanlyInsideFlood ? innerRect.x + innerRect.w / 2 : backdrop.centerX;
-    const drawCenterY = fitsCleanlyInsideFlood ? innerRect.y + innerRect.h / 2 : backdrop.centerY;
+    const drawCenterX = snapStrictlyInsideFlood ? layoutArea.x + layoutArea.w / 2 : backdrop.centerX;
+    const drawCenterY = snapStrictlyInsideFlood ? layoutArea.y + layoutArea.h / 2 : backdrop.centerY;
+    const clipRect = snapStrictlyInsideFlood
+      ? { x: layoutArea.x - 1, y: layoutArea.y - 1, w: layoutArea.w + 2, h: layoutArea.h + 2 }
+      : { x: backdrop.x, y: backdrop.y, w: backdrop.w, h: backdrop.h };
 
     return {
       subtitle: false,
@@ -4396,15 +4752,17 @@ class ComicVisionEngine {
       },
       drawCenterX,
       drawCenterY,
-      rect: fitsCleanlyInsideFlood
-        ? innerRect
+      clipRect,
+      rect: snapStrictlyInsideFlood
+        ? layoutArea
         : { x: backdrop.x, y: backdrop.y, w: backdrop.w, h: backdrop.h }
     };
   }
 
   /**
-   * Stage 2 of Group A rendering — Stroke-Behind-Fill Vietnamese Diacritics Safety:
-   * Always calls `strokeText(...)` BEFORE `fillText(...)` with `lineJoin = "round"`, `lineCap = "round"`!
+   * Stage 2 of Group A rendering — Stroke-Behind-Fill Vietnamese Diacritics Safety + Hard `ctx.clip()`:
+   * Always calls `ctx.beginPath(); ctx.rect(...); ctx.clip();` so NOT A SINGLE PIXEL
+   * of one bubble's translated text can ever spill onto a neighboring bubble!
    */
   _paintGroupAText(ctx, plan) {
     if (!plan) return;
@@ -4415,6 +4773,11 @@ class ComicVisionEngine {
     }
 
     ctx.save();
+    if (plan.clipRect && typeof ctx.beginPath === "function" && typeof ctx.rect === "function" && typeof ctx.clip === "function") {
+      ctx.beginPath();
+      ctx.rect(plan.clipRect.x, plan.clipRect.y, plan.clipRect.w, plan.clipRect.h);
+      ctx.clip();
+    }
     ctx.font = plan.font;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -4540,7 +4903,7 @@ class ComicVisionEngine {
       const scaleX = cssW / sampleW;
       const scaleY = cssH / sampleH;
 
-      const { outRgba, bgHex, enclosed, innerBounds } = buildBubbleWipePatch({
+      const { outRgba, bgHex, enclosed, innerBounds, inscribedBounds } = buildBubbleWipePatch({
         srcRgba: srcImg.data,
         patchW,
         patchH,
@@ -4562,6 +4925,7 @@ class ComicVisionEngine {
 
       let innerRect = null;
       let rawInnerRect = null;
+      let inscribedRect = null;
       if (enclosed && innerBounds) {
         const iw = (innerBounds.x1 - innerBounds.x0) * scaleX;
         const ih = (innerBounds.y1 - innerBounds.y0) * scaleY;
@@ -4580,10 +4944,22 @@ class ComicVisionEngine {
             w: iw * 0.88,
             h: ih * 0.88
           };
+          if (inscribedBounds) {
+            const insW = (inscribedBounds.x1 - inscribedBounds.x0) * scaleX;
+            const insH = (inscribedBounds.y1 - inscribedBounds.y0) * scaleY;
+            if (insW >= 18 && insH >= 16) {
+              inscribedRect = {
+                x: (wx0 + inscribedBounds.x0) * scaleX + insW * 0.03,
+                y: (wy0 + inscribedBounds.y0) * scaleY + insH * 0.03,
+                w: insW * 0.94,
+                h: insH * 0.94
+              };
+            }
+          }
         }
       }
 
-      return { bgHex, wiped: true, enclosed, innerRect, rawInnerRect };
+      return { bgHex, wiped: true, enclosed, innerRect, rawInnerRect, inscribedRect };
     } catch {
       return null;
     }
@@ -4689,7 +5065,7 @@ class ComicVisionEngine {
    * ZERO background rectangles, ZERO blur, ZERO gradient — preserves 100% of artwork underneath!
    */
   _drawNoBoxSfxText(ctx, rec, block, x, y, w, h, fontFamily, cssW = 800, settings = null) {
-    const displayStr = String(block.translated || "").toLocaleUpperCase("vi-VN");
+    const displayStr = sanitizeBubbleText(block.translated || "").toLocaleUpperCase("vi-VN");
     const targetFontSize = computeOriginalScaleFontSize({
       boxWidth: w,
       boxHeight: h,
@@ -5063,6 +5439,26 @@ const DEFAULT_SETTINGS = {
   ttsAutoFollowCamera: true,
   ttsCodeSwitch: true,
   enableModelFallback: true, // Auto-switch to backup flash model on Key×Model Matrix when hitting limit
+  enableCrossProviderFallback: true, // Auto-switch 0ms to next configured AI provider on daily quota exhaustion
+  smartTokenSaver: true, // Omit original `"o"` field when in VI-only audio mode (~45% token savings)
+  poolMode: "parallel_all", // "parallel_all" (all enabled Vision keys run together) | "primary_with_fallback"
+  universalKeys: [], // Unified multi-AI key pool records across all 18+ providers
+  activeProvider: "gemini",
+  hybridVisionHelperProvider: "gemini",
+  providerConfigs: {}, // { [providerId]: { apiKeys: [], model: "", customModel: "", baseUrl: "", cachedModels: [] } }
+  providerFallbackOrder: ["gemini", "groq", "openrouter", "github", "zhipu", "siliconflow", "mistral", "qwen", "together", "cohere", "openai", "anthropic", "grok", "fireworks", "ollama", "custom"],
+  adblockEnabled: true,
+  adblockCategories: {
+    base: true,
+    vietnam: true,
+    privacy: true,
+    annoyances: true,
+    popunder: true,
+    custom: true
+  },
+  adblockWhitelist: [],
+  adblockCustomRules: [],
+  adblockBlockedTotal: 0,
   perKeyConcurrency: 2, // 1..3 concurrent requests per healthy key
   concurrency: 3,
   colorPreset: "standard", // standard | high_contrast | night_soft | custom
@@ -5397,7 +5793,341 @@ exports.mergeSliceResults = mergeSliceResults;
 exports.computeScaledDimensions = computeScaledDimensions;
 
 },
+"src/shared/antiOverlapEngine.js": function(exports, __require) {
+/**
+ * AntiOverlapRenderEngine (`antiOverlapEngine.js`):
+ * Eliminates 100% of overlapping Vietnamese text, duplicate slice/stream bubbles,
+ * and cross-bubble text bleed with 4 deterministic guards:
+ *   1. `deduplicateAndMergeBubbles`: IoU >= 0.30 OR containment >= 0.45 -> keeps strictly 1 best bubble
+ *   2. `reconcileBubbles`: single-source-of-truth reconciliation on every stream/retry/slice update
+ *   3. `resolveBoxCollisions`: pairwise midpoint boundary clamping with 4px safety gap
+ *   4. `computeSafeExpandedWidth`: prevents narrow vertical bubble widening from touching neighbors
+ */
+
+const __m_1344157795 = __require("src/shared/slicing.js"); const computeBoxArea = __m_1344157795.computeBoxArea; const computeBoxIntersection = __m_1344157795.computeBoxIntersection; const computeIoU = __m_1344157795.computeIoU; const computeContainment = __m_1344157795.computeContainment;
+
+const DEDUP_IOU_THRESHOLD = 0.30;
+const DEDUP_CONTAINMENT_THRESHOLD = 0.45;
+const GROUP_A_CENTER_OVERLAP_MAX = 0.35;
+const COLLISION_MARGIN_PX = 4;
+
+const GROUP_A_TYPES = new Set(["speech", "thought", "narration", "s", "th", "n"]);
+
+function isGroupAType(type) {
+  return GROUP_A_TYPES.has(String(type || "speech").toLowerCase());
+}
+
+function normalizeBox(box) {
+  if (!Array.isArray(box) || box.length !== 4) return null;
+  const nums = box.map((v) => Number(v));
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  const y0 = Math.max(0, Math.min(1000, Math.min(nums[0], nums[2])));
+  const y1 = Math.max(0, Math.min(1000, Math.max(nums[0], nums[2])));
+  const x0 = Math.max(0, Math.min(1000, Math.min(nums[1], nums[3])));
+  const x1 = Math.max(0, Math.min(1000, Math.max(nums[1], nums[3])));
+  if (y1 - y0 < 4 || x1 - x0 < 4) return null;
+  return [y0, x0, y1, x1];
+}
+
+function boxCenter(b) {
+  return {
+    cx: (b[1] + b[3]) / 2,
+    cy: (b[0] + b[2]) / 2,
+    w: Math.max(1, b[3] - b[1]),
+    h: Math.max(1, b[2] - b[0])
+  };
+}
+
+function scoreBubbleQuality(item) {
+  const b = normalizeBox(item?.box_2d);
+  if (!b) return -1e6;
+  const textLen = String(item?.translated || "").trim().length;
+  const origLen = String(item?.original || "").trim().length;
+  const area = computeBoxArea(b);
+  // Prefer bubbles far from slice seam, with fuller text, and tighter reasonable box area
+  const seamPenalty = item?._nearSeam ? -6.0 : 0;
+  const textBonus = Math.min(5.0, textLen / 18) + Math.min(2.0, origLen / 24);
+  // Penalize overly bloated boxes (> 18% of image) vs tight bubble boxes
+  const areaTightness = area > 180000 ? -2.5 : Math.min(1.5, area / 25000);
+  const groupBonus = isGroupAType(item?.type) ? 0.6 : 0;
+  return seamPenalty + textBonus + areaTightness + groupBonus;
+}
+
+/**
+ * Checks whether two bubbles represent duplicates on the same image.
+ * Rule: IoU >= 0.30 OR containment >= 0.45, OR two Group-A bubbles share center / overlap > 35%.
+ */
+function areBubblesDuplicate(a, b, options = {}) {
+  const boxA = normalizeBox(a?.box_2d);
+  const boxB = normalizeBox(b?.box_2d);
+  if (!boxA || !boxB) return false;
+
+  const groupA = isGroupAType(a?.type);
+  const groupB = isGroupAType(b?.type);
+  // SFX/floating (Group B) overlapping a Speech/Narration bubble (Group A) is handled
+  // by `resolveSfxBubbleCollisions` (shifts SFX beside bubble) rather than dropped as duplicate!
+  if (groupA !== groupB) return false;
+
+  const iouThreshold = options.iouThreshold ?? DEDUP_IOU_THRESHOLD;
+  const containmentThreshold = options.containmentThreshold ?? DEDUP_CONTAINMENT_THRESHOLD;
+
+  const iou = computeIoU(boxA, boxB);
+  if (iou >= iouThreshold) return true;
+
+  const containment = computeContainment(boxA, boxB);
+  if (containment >= containmentThreshold) return true;
+
+  // Group A strict guard: never allow two speech/thought/narration boxes to share center or overlap > 35%
+  if (groupA && groupB) {
+    const inter = computeBoxIntersection(boxA, boxB);
+    if (inter > 0) {
+      const ratioA = inter / Math.max(1, computeBoxArea(boxA));
+      const ratioB = inter / Math.max(1, computeBoxArea(boxB));
+      if (Math.max(ratioA, ratioB) > GROUP_A_CENTER_OVERLAP_MAX) return true;
+
+      const cA = boxCenter(boxA);
+      const cB = boxCenter(boxB);
+      const centerDist = Math.hypot(cA.cx - cB.cx, cA.cy - cB.cy);
+      const minDiag = Math.min(Math.hypot(cA.w, cA.h), Math.hypot(cB.w, cB.h));
+      if (centerDist < minDiag * 0.28) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Filters/absorbs stray punctuation-only edge fragments (e.g. tiny `"..."` or `"…"` boxes
+ * touching or protruding from the bottom edge of a real round speech bubble) so they NEVER
+ * paint an ugly protruding white rectangle outside the bubble border!
+ */
+function filterStrayBubbleEdgeFragments(bubbles = []) {
+  if (!Array.isArray(bubbles) || bubbles.length <= 1) return Array.isArray(bubbles) ? bubbles.slice() : [];
+  const isTinyPunctOnly = (item) => {
+    const txt = String(item?.translated || "").trim();
+    if (!txt || !/^[.…·•\-–—~!?,'"\s]{1,5}$/.test(txt)) return false;
+    const b = normalizeBox(item?.box_2d);
+    if (!b) return true;
+    const area = computeBoxArea(b);
+    return area < 18000; // tiny box (< 1.8% of page area)
+  };
+
+  const realSpeech = bubbles.filter((b) => isGroupAType(b?.type) && !isTinyPunctOnly(b) && normalizeBox(b?.box_2d));
+  if (realSpeech.length === 0) return bubbles.slice();
+
+  return bubbles.filter((item) => {
+    if (!isTinyPunctOnly(item)) return true;
+    const fb = normalizeBox(item?.box_2d);
+    if (!fb) return false;
+    const touchesSpeech = realSpeech.some((sp) => {
+      const sb = normalizeBox(sp.box_2d);
+      if (!sb) return false;
+      const pad = 32; // within 3.2% of page height/width of a real speech bubble border
+      const horizNear = fb[3] >= sb[1] - pad && fb[1] <= sb[3] + pad;
+      const vertNear = fb[2] >= sb[0] - pad && fb[0] <= sb[2] + pad;
+      return horizNear && vertNear;
+    });
+    return !touchesSpeech;
+  });
+}
+
+/**
+ * Deduplicates an array of bubbles belonging to one image (normalized 0..1000 coords),
+ * keeping ONLY the highest-quality single bubble for each overlapping cluster.
+ */
+function deduplicateAndMergeBubbles(bubbles = [], options = {}) {
+  if (!Array.isArray(bubbles) || bubbles.length === 0) return [];
+
+  const cleanedInput = filterStrayBubbleEdgeFragments(bubbles);
+  const scored = [];
+  for (let i = 0; i < cleanedInput.length; i++) {
+    const item = cleanedInput[i];
+    const normBox = normalizeBox(item?.box_2d);
+    if (!normBox) continue;
+    const translated = String(item?.translated || "").trim();
+    if (!translated) continue;
+    scored.push({
+      item: { ...item, box_2d: normBox },
+      score: scoreBubbleQuality(item),
+      origIdx: i
+    });
+  }
+
+  // Highest quality first so we always keep the cleanest, fullest, non-seam-cut bubble
+  scored.sort((a, b) => b.score - a.score || a.origIdx - b.origIdx);
+
+  const kept = [];
+  for (const cand of scored) {
+    let dup = false;
+    for (const prev of kept) {
+      if (areBubblesDuplicate(cand.item, prev.item, options)) {
+        // Preserve freshest yellow highlight timestamp if either was freshly streamed
+        if ((cand.item._yellowUntil || 0) > (prev.item._yellowUntil || 0)) {
+          prev.item._yellowUntil = cand.item._yellowUntil;
+        }
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) kept.push(cand);
+  }
+
+  // Restore natural top-to-bottom order
+  kept.sort((a, b) => a.item.box_2d[0] - b.item.box_2d[0] || a.item.box_2d[1] - b.item.box_2d[1]);
+  return kept.map((k) => k.item);
+}
+
+/**
+ * Reconciles incoming bubble(s) against the existing Single Source of Truth `items[]`
+ * on every streaming chunk, slice merge, or retry.
+ */
+function reconcileBubbles(existingItems = [], incoming = [], options = {}) {
+  const incList = Array.isArray(incoming) ? incoming : incoming ? [incoming] : [];
+  return deduplicateAndMergeBubbles([...(existingItems || []), ...incList], options);
+}
+
+/**
+ * Computes maximum safe expanded width for a narrow vertical bubble
+ * so widening NEVER crosses into any neighboring bubble's horizontal territory.
+ */
+function computeSafeExpandedWidth(targetRect, siblingRects = [], options = {}) {
+  const margin = options.margin ?? COLLISION_MARGIN_PX;
+  const canvasW = Math.max(1, Number(options.canvasW) || 1000);
+  const desiredMax = Math.max(targetRect.w, Number(options.desiredMaxWidth) || targetRect.w);
+
+  const cx = targetRect.x + targetRect.w / 2;
+  let maxHalfLeft = cx - margin;
+  let maxHalfRight = canvasW - margin - cx;
+
+  for (const sib of siblingRects) {
+    if (!sib || sib === targetRect) continue;
+    // Only consider siblings that share vertical overlap (within 8px vertical buffer)
+    const vertOverlap =
+      Math.min(targetRect.y + targetRect.h, sib.y + sib.h) -
+      Math.max(targetRect.y, sib.y);
+    if (vertOverlap <= -8) continue;
+
+    const sibCx = sib.x + sib.w / 2;
+    if (sibCx < cx) {
+      // Sibling is to the left — stop before sibling's right edge + margin
+      const dist = cx - (sib.x + sib.w + margin);
+      if (dist > 0) maxHalfLeft = Math.min(maxHalfLeft, dist);
+      else maxHalfLeft = Math.min(maxHalfLeft, targetRect.w / 2);
+    } else if (sibCx > cx) {
+      // Sibling is to the right — stop before sibling's left edge - margin
+      const dist = sib.x - margin - cx;
+      if (dist > 0) maxHalfRight = Math.min(maxHalfRight, dist);
+      else maxHalfRight = Math.min(maxHalfRight, targetRect.w / 2);
+    }
+  }
+
+  const symmetricSafeW = Math.max(targetRect.w, Math.floor(Math.min(maxHalfLeft, maxHalfRight) * 2));
+  return Math.max(targetRect.w, Math.min(desiredMax, symmetricSafeW));
+}
+
+/**
+ * Pairwise Collision Resolver (`resolveBoxCollisions`):
+ * Guarantees ZERO pixel overlap between adjacent pixel-space boxes `{ x, y, w, h }`.
+ * Splits colliding pairs along their dominant separation axis at the midpoint with a `margin` (4px) gap!
+ */
+function resolveBoxCollisions(rects = [], options = {}) {
+  const margin = options.margin ?? COLLISION_MARGIN_PX;
+  const halfGap = margin / 2;
+  const minW = options.minWidth ?? 20;
+  const minH = options.minHeight ?? 18;
+  const canvasW = Number.isFinite(options.canvasW) ? options.canvasW : Infinity;
+  const canvasH = Number.isFinite(options.canvasH) ? options.canvasH : Infinity;
+  const maxPasses = options.maxPasses ?? 4;
+
+  const out = rects.map((r) => ({
+    ...r,
+    x: Number(r.x) || 0,
+    y: Number(r.y) || 0,
+    w: Math.max(minW, Number(r.w) || minW),
+    h: Math.max(minH, Number(r.h) || minH)
+  }));
+
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let anyAdjusted = false;
+    for (let i = 0; i < out.length; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        const A = out[i];
+        const B = out[j];
+
+        const aRight = A.x + A.w;
+        const aBottom = A.y + A.h;
+        const bRight = B.x + B.w;
+        const bBottom = B.y + B.h;
+
+        const interW = Math.min(aRight, bRight) - Math.max(A.x, B.x);
+        const interH = Math.min(aBottom, bBottom) - Math.max(A.y, B.y);
+        if (interW <= 0 || interH <= 0) continue;
+
+        anyAdjusted = true;
+        const dx = Math.abs((A.x + aRight) / 2 - (B.x + bRight) / 2);
+        const dy = Math.abs((A.y + aBottom) / 2 - (B.y + bBottom) / 2);
+
+        if (dx >= dy) {
+          // Side-by-side: split cleanly at midpoint of overlap with `margin` gap
+          const leftBox = A.x <= B.x ? A : B;
+          const rightBox = leftBox === A ? B : A;
+          const midX = (leftBox.x + leftBox.w + rightBox.x) / 2;
+
+          const newLeftRight = Math.max(leftBox.x + minW, midX - halfGap);
+          const newRightLeft = Math.min(rightBox.x + rightBox.w - minW, midX + halfGap);
+
+          leftBox.w = Math.max(minW, newLeftRight - leftBox.x);
+          const rightOrigRight = rightBox.x + rightBox.w;
+          rightBox.x = Math.max(newLeftRight + margin, newRightLeft);
+          rightBox.w = Math.max(minW, rightOrigRight - rightBox.x);
+        } else {
+          // Top-to-bottom: split cleanly at midpoint of vertical overlap with `margin` gap
+          const topBox = A.y <= B.y ? A : B;
+          const botBox = topBox === A ? B : A;
+          const midY = (topBox.y + topBox.h + botBox.y) / 2;
+
+          const newTopBottom = Math.max(topBox.y + minH, midY - halfGap);
+          const newBotTop = Math.min(botBox.y + botBox.h - minH, midY + halfGap);
+
+          topBox.h = Math.max(minH, newTopBottom - topBox.y);
+          const botOrigBottom = botBox.y + botBox.h;
+          botBox.y = Math.max(newTopBottom + margin, newBotTop);
+          botBox.h = Math.max(minH, botOrigBottom - botBox.y);
+        }
+      }
+    }
+    if (!anyAdjusted) break;
+  }
+
+  for (const r of out) {
+    r.x = Math.max(0, r.x);
+    r.y = Math.max(0, r.y);
+    if (Number.isFinite(canvasW) && r.x + r.w > canvasW) {
+      r.w = Math.max(minW, canvasW - r.x);
+    }
+    if (Number.isFinite(canvasH) && r.y + r.h > canvasH) {
+      r.h = Math.max(minH, canvasH - r.y);
+    }
+  }
+  return out;
+}
+
+exports.DEDUP_IOU_THRESHOLD = DEDUP_IOU_THRESHOLD;
+exports.DEDUP_CONTAINMENT_THRESHOLD = DEDUP_CONTAINMENT_THRESHOLD;
+exports.GROUP_A_CENTER_OVERLAP_MAX = GROUP_A_CENTER_OVERLAP_MAX;
+exports.COLLISION_MARGIN_PX = COLLISION_MARGIN_PX;
+exports.isGroupAType = isGroupAType;
+exports.areBubblesDuplicate = areBubblesDuplicate;
+exports.filterStrayBubbleEdgeFragments = filterStrayBubbleEdgeFragments;
+exports.deduplicateAndMergeBubbles = deduplicateAndMergeBubbles;
+exports.reconcileBubbles = reconcileBubbles;
+exports.computeSafeExpandedWidth = computeSafeExpandedWidth;
+exports.resolveBoxCollisions = resolveBoxCollisions;
+
+},
 "src/shared/typesetting.js": function(exports, __require) {
+const __m_25251226 = __require("src/shared/textSanitizer.js"); const sanitizeBubbleText = __m_25251226.sanitizeBubbleText;
+
 /**
  * Zero Mid-Word Breaking Vietnamese Comic Typesetter & Original-Scale Font Matcher:
  *
@@ -5473,25 +6203,43 @@ function computeOriginalScaleFontSize({
   fontScale = 2,
   renderedWidth = 800,
   isManhwa = false,
-  type = "speech"
+  type = "speech",
+  originalLineHeightPx = null,
+  textLength = 0
 } = {}) {
   const s = Math.max(1, Math.min(4, Math.round(Number(fontScale) || 2)));
-  const scaleFactors = { 1: 0.78, 2: 1.0, 3: 1.3, 4: 1.65 };
+  const scaleFactors = { 1: 0.78, 2: 1.0, 3: 1.3, 4: 1.62 };
   const displayScale = Math.max(0.75, Math.min(1.65, (Number(renderedWidth) || 800) / 800));
   const basePx = isManhwa ? 17.5 : 15;
 
-  // Box-area hint prevents giant font in tiny boxes or microscopic font in huge shout bubbles
+  // Box-area hint prevents giant font in tiny boxes or microscopic font in huge game/shout boxes
   const diag = Math.sqrt(Math.max(100, boxWidth * boxHeight));
-  const boxHint = Math.max(12, Math.min(46, diag * 0.145));
+  const boxHint = Math.max(12, Math.min(48, diag * 0.165));
 
   let target = basePx * displayScale * scaleFactors[s];
   if (type === "sfx" || type === "floating") target *= 1.15;
-  if (type === "narration") target *= 0.94;
+  if (type === "narration") target *= 0.96;
 
-  // Blend model scale cue (68%) with physical box size (32%)
-  const blended = target * 0.68 + boxHint * 0.32;
+  // ProportionalScaleEngine: when real pixel-measured `originalLineHeightPx` is available,
+  // anchor strongly toward the TRUE original lettering height so game UI boxes (`EXP1 【Toyota】`)
+  // and bold speech bubbles render at accurate proportional scale!
+  let blended;
+  const measured = Number(originalLineHeightPx);
+  if (Number.isFinite(measured) && measured >= 8 && measured <= 68) {
+    const pixelTarget = measured * 0.94 * (s === 4 ? 1.12 : s === 3 ? 1.05 : s === 1 ? 0.9 : 1.0);
+    blended = pixelTarget * 0.65 + target * 0.25 + boxHint * 0.1;
+  } else {
+    blended = target * 0.62 + boxHint * 0.38;
+  }
+
+  // Short concise labels inside spacious boxes (e.g. game boxes `EXP1 【Toyota】`) scale up cleanly
+  if (textLength > 0 && textLength <= 24 && boxWidth >= 110 && boxHeight >= 46) {
+    const spaciousHint = Math.min(36, Math.max(16, Math.min(boxHeight * 0.42, (boxWidth / Math.max(6, textLength)) * 1.45)));
+    blended = Math.max(blended, spaciousHint * 0.85);
+  }
+
   const minClamp = s === 1 ? 10 : s === 2 ? 13 : s === 3 ? 17 : 22;
-  const maxClamp = s === 1 ? 18 : s === 2 ? 28 : s === 3 ? 38 : 52;
+  const maxClamp = s === 1 ? 20 : s === 2 ? 32 : s === 3 ? 42 : 56;
   return Math.round(Math.max(minClamp, Math.min(maxClamp, blended)) * 2) / 2;
 }
 
@@ -5635,7 +6383,7 @@ function makeMeasurer(ctxOrMeasure, options = {}) {
  *    ~75–88% box fill matching original comic font scale.
  */
 function layoutVietnameseText(ctxOrMeasure, text, boxWidth, boxHeight, targetFontSize = null, options = {}) {
-  const cleanText = String(text ?? "").trim();
+  const cleanText = sanitizeBubbleText(text ?? "");
   const measure = makeMeasurer(ctxOrMeasure, options);
   const lineHeightFactor = options.lineHeight ?? 1.22;
   const preferredMin = Math.max(9, options.minFontSize ?? 10);
@@ -7985,6 +8733,79 @@ function pixelLuminance(r, g, b) {
 }
 
 /**
+ * Measures the TRUE original lettering line thickness (`originalLineHeightPx`) inside a box
+ * BEFORE wiping using ink projection profiles (supports both horizontal English/Korean/Vietnamese
+ * lines and vertical Japanese/Chinese columns!).
+ * Used by `ProportionalScaleEngine` so game boxes like `EXP1 【Toyota】` match the original
+ * bold lettering size instead of shrinking microscopic!
+ */
+function measureOriginalInkLineHeightPx(srcRgba, width, height, darkBg = false) {
+  if (!srcRgba || width < 10 || height < 10) return null;
+  const x0 = Math.floor(width * 0.08);
+  const x1 = Math.max(x0 + 2, Math.ceil(width * 0.92));
+  const y0 = Math.floor(height * 0.08);
+  const y1 = Math.max(y0 + 2, Math.ceil(height * 0.92));
+  const spanW = Math.max(1, x1 - x0);
+  const spanH = Math.max(1, y1 - y0);
+
+  const isInk = (idx) => {
+    const lum = pixelLuminance(srcRgba[idx], srcRgba[idx + 1], srcRgba[idx + 2]);
+    return darkBg ? lum >= 165 : lum <= 135;
+  };
+
+  // Horizontal row projection -> detects horizontal lines of text
+  const rowCounts = new Int32Array(spanH);
+  const colCounts = new Int32Array(spanW);
+  for (let y = y0; y < y1; y++) {
+    let rc = 0;
+    for (let x = x0; x < x1; x++) {
+      const idx = (y * width + x) * 4;
+      if (isInk(idx)) {
+        rc++;
+        colCounts[x - x0]++;
+      }
+    }
+    rowCounts[y - y0] = rc;
+  }
+
+  const extractBands = (counts, orthSpan) => {
+    const minPx = Math.max(2, Math.floor(orthSpan * 0.025));
+    const maxPx = Math.ceil(orthSpan * 0.88);
+    const bands = [];
+    let run = 0;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] >= minPx && counts[i] <= maxPx) {
+        run++;
+      } else {
+        if (run >= 5) bands.push(run);
+        run = 0;
+      }
+    }
+    if (run >= 5) bands.push(run);
+    return bands;
+  };
+
+  const hBands = extractBands(rowCounts, spanW);
+  const vBands = extractBands(colCounts, spanH);
+
+  // Pick horizontal bands if aspect >= 0.65 or horizontal clearly segmented; else vertical columns
+  const useVertical = width / height < 0.62 && vBands.length > hBands.length;
+  const chosen = useVertical ? vBands : hBands.length > 0 ? hBands : vBands;
+  if (chosen.length === 0) return null;
+
+  chosen.sort((a, b) => a - b);
+  const medianBand = chosen[Math.floor(chosen.length * 0.5)];
+  // Guard against solid artwork fills returning 90% of box height
+  const maxReasonable = Math.min(height, width) * 0.68;
+  if (medianBand < 5 || medianBand > maxReasonable) return null;
+  return {
+    lineHeightPx: medianBand,
+    lineCount: chosen.length,
+    orientation: useVertical ? "vertical" : "horizontal"
+  };
+}
+
+/**
  * Classifies the TRUE interior polarity of a speech/thought bubble by measuring pixel brightness
  * strictly inside the inner 56% core (ignoring any spiky black outer aura!):
  *  - Spiky black halo with WHITE center (`centerCleanLum >= 165` & >=25% white core)
@@ -8827,12 +9648,58 @@ function buildBubbleWipePatch({
         ? { x0: minIx, y0: minIy, x1: maxIx + 1, y1: maxIy + 1 }
         : defaultBounds;
 
+    // SmartBubbleInteriorSnap: compute TRUE inscribed safe text rectangle inside the curved bubble wall
+    // (ignores thin protruding speech tails and curved corners so text + wipe NEVER overflow!)
+    let inscribedBounds = innerBounds;
+    if (maxIx > minIx + 8 && maxIy > minIy + 8) {
+      const ibH = maxIy - minIy + 1;
+      const ibW = maxIx - minIx + 1;
+      // Find rows that have substantial interior width (>= 42% of max bubble width — excludes narrow tail!)
+      const rowSpans = [];
+      let widestRow = 0;
+      for (let y = minIy; y <= maxIy; y++) {
+        let rx0 = -1;
+        let rx1 = -1;
+        for (let x = minIx; x <= maxIx; x++) {
+          if (mask[y * patchW + x]) {
+            if (rx0 === -1) rx0 = x;
+            rx1 = x;
+          }
+        }
+        if (rx0 !== -1) {
+          const rw = rx1 - rx0 + 1;
+          if (rw > widestRow) widestRow = rw;
+          rowSpans.push({ y, rx0, rx1, rw });
+        }
+      }
+      const mainRows = rowSpans.filter((r) => r.rw >= Math.max(8, widestRow * 0.45));
+      if (mainRows.length >= 6) {
+        const topRow = mainRows[Math.floor(mainRows.length * 0.12)];
+        const botRow = mainRows[Math.min(mainRows.length - 1, Math.floor(mainRows.length * 0.88))];
+        const midRows = mainRows.slice(
+          Math.floor(mainRows.length * 0.2),
+          Math.max(Math.floor(mainRows.length * 0.2) + 1, Math.ceil(mainRows.length * 0.8))
+        );
+        const safeLeft = Math.max(...midRows.map((r) => r.rx0));
+        const safeRight = Math.min(...midRows.map((r) => r.rx1));
+        if (safeRight - safeLeft >= Math.max(12, ibW * 0.35) && botRow.y - topRow.y >= Math.max(10, ibH * 0.35)) {
+          inscribedBounds = {
+            x0: safeLeft,
+            y0: topRow.y,
+            x1: safeRight + 1,
+            y1: botRow.y + 1
+          };
+        }
+      }
+    }
+
     return {
       outRgba,
       bgHex: rgbToHex(fillR, fillG, fillB),
       enclosed: true,
       maskShape: "flood-fill",
-      innerBounds
+      innerBounds,
+      inscribedBounds
     };
   }
 
@@ -8889,6 +9756,7 @@ exports.ERROR_INDICATOR_COLOR = ERROR_INDICATOR_COLOR;
 exports.DEFAULT_DARK_BG_TEXT_COLOR = DEFAULT_DARK_BG_TEXT_COLOR;
 exports.DARK_BG_TEXT_STROKE_COLOR = DARK_BG_TEXT_STROKE_COLOR;
 exports.pixelLuminance = pixelLuminance;
+exports.measureOriginalInkLineHeightPx = measureOriginalInkLineHeightPx;
 exports.classifyBubbleInterior = classifyBubbleInterior;
 exports.resolveBubbleTextStyle = resolveBubbleTextStyle;
 exports.shouldForceNoBoxOverlay = shouldForceNoBoxOverlay;
@@ -10884,56 +11752,69 @@ class FloatingComicDock {
     const shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
-        :host { all: initial; }
-        * { box-sizing: border-box; font-family: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+        :host {
+          all: initial;
+          color-scheme: dark !important;
+          forced-color-adjust: none !important;
+        }
+        * {
+          box-sizing: border-box;
+          font-family: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+          forced-color-adjust: none !important;
+        }
         .dock {
           display: flex; align-items: center; gap: 6px;
-          background: rgba(11, 20, 17, 0.94); color: #eef4f0;
-          border: 1px solid rgba(250, 204, 21, 0.45);
+          background-color: #0b1411 !important; color: #f8fafc !important;
+          border: 1px solid rgba(250, 204, 21, 0.55);
           border-radius: 999px;
           padding: 5px 8px;
-          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52);
           backdrop-filter: blur(10px);
           user-select: none;
         }
         .dock.collapsed { padding: 0; border-radius: 50%; }
         .btn {
-          all: unset; cursor: pointer;
+          all: unset; appearance: none !important; -webkit-appearance: none !important;
+          cursor: pointer;
           display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-          height: 30px; min-width: 30px; padding: 0 8px;
-          border-radius: 999px; font-size: 12px; font-weight: 600;
-          color: #d7e5dc; transition: background 0.14s ease, color 0.14s ease;
+          height: 30px; min-width: 30px; padding: 0 9px;
+          border-radius: 999px; font-size: 12px; font-weight: 700;
+          background-color: #1e293b !important; color: #f8fafc !important;
+          border: 1px solid #475569 !important;
+          transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
           white-space: nowrap;
         }
-        .btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
-        .btn.active { background: #0f7657; color: #fff; }
-        .btn.tts-on { background: #ca8a04; color: #111814; font-weight: 700; }
-        .btn.resume-btn { background: rgba(16, 185, 129, 0.22); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.55); font-weight: 700; }
-        .btn.resume-btn:hover { background: #0f7657; color: #fff; }
-        .btn.scan-btn { background: rgba(250, 204, 21, 0.18); color: #fef08a; border: 1px solid rgba(250, 204, 21, 0.55); font-weight: 700; }
-        .btn.scan-btn:hover { background: #ca8a04; color: #111814; }
+        .btn:hover { background-color: #334155 !important; color: #ffffff !important; border-color: #facc15 !important; }
+        .btn.active { background-color: #065f46 !important; color: #ffffff !important; border-color: #34d399 !important; }
+        .btn.tts-on { background-color: #f59e0b !important; color: #09090b !important; border-color: #fde047 !important; font-weight: 800; }
+        .btn.resume-btn { background-color: #064e3b !important; color: #ecfdf5 !important; border: 1px solid #34d399 !important; font-weight: 700; }
+        .btn.resume-btn:hover { background-color: #065f46 !important; color: #ffffff !important; }
+        .btn.scan-btn { background-color: #422006 !important; color: #fef08a !important; border: 1px solid #facc15 !important; font-weight: 700; }
+        .btn.scan-btn:hover { background-color: #f59e0b !important; color: #09090b !important; }
         .pool-pill {
           display: none; align-items: center; gap: 3px;
-          padding: 2px 8px; border-radius: 999px;
-          background: rgba(250, 204, 21, 0.14); color: #fde047;
-          border: 1px solid rgba(250, 204, 21, 0.42);
+          padding: 3px 9px; border-radius: 999px;
+          background-color: #1e293b !important; color: #fde047 !important;
+          border: 1px solid #eab308 !important;
           font-size: 10.5px; font-weight: 700; white-space: nowrap;
         }
         .tts-dir-row {
           display: flex; align-items: center; gap: 5px; margin-bottom: 9px;
-          font-size: 11px; color: #d7e5dc;
+          font-size: 11px; color: #e2e8f0 !important;
         }
         .dir-btn {
-          all: unset; cursor: pointer; flex: 1; text-align: center;
-          padding: 4px 6px; border-radius: 7px; font-size: 11px; font-weight: 700;
-          background: #16231e; color: #d7e5dc; border: 1px solid #243830;
+          all: unset; appearance: none !important; -webkit-appearance: none !important;
+          cursor: pointer; flex: 1; text-align: center;
+          padding: 5px 6px; border-radius: 7px; font-size: 11.5px; font-weight: 700;
+          background-color: #1e293b !important; color: #f8fafc !important;
+          border: 1px solid #475569 !important;
         }
-        .dir-btn:hover { border-color: #facc15; }
-        .dir-btn.active { background: #0f7657; border-color: #10b981; color: #fff; }
-        .btn.warn { background: #c2410c; color: #fff; font-weight: 700; }
-        .btn.warn:hover { background: #ea580c; }
-        .btn.warn-soft { background: rgba(194, 65, 12, 0.25); color: #fed7aa; border: 1px solid rgba(251, 146, 60, 0.55); font-weight: 700; }
-        .btn.warn-soft:hover { background: rgba(234, 88, 12, 0.45); color: #fff; }
+        .dir-btn:hover { background-color: #334155 !important; border-color: #facc15 !important; color: #ffffff !important; }
+        .dir-btn.active { background-color: #065f46 !important; border-color: #34d399 !important; color: #ffffff !important; }
+        .btn.warn { background-color: #9a3412 !important; color: #ffffff !important; border-color: #fb923c !important; font-weight: 700; }
+        .btn.warn:hover { background-color: #c2410c !important; }
+        .btn.warn-soft { background-color: #431407 !important; color: #fed7aa !important; border: 1px solid #fb923c !important; font-weight: 700; }
+        .btn.warn-soft:hover { background-color: #9a3412 !important; color: #ffffff !important; }
         .error-panel {
           position: absolute; right: 0; bottom: 54px; width: 356px; max-height: 390px;
           background: rgba(16, 14, 13, 0.98); color: #eef4f0;
@@ -11038,9 +11919,14 @@ class FloatingComicDock {
           height: 100%; width: 0%; background: #facc15; transition: width 0.25s ease;
         }
         .mode-select {
-          background: #16231e; color: #eef4f0; border: 1px solid #243830;
-          border-radius: 999px; padding: 4px 8px; font-size: 11px; font-weight: 600;
+          appearance: none;
+          background-color: #1e293b !important; color: #f8fafc !important;
+          border: 1px solid #475569 !important;
+          border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700;
           cursor: pointer; outline: none;
+        }
+        .mode-select option, .tts-mode-row select option, .field select option {
+          background-color: #0f172a !important; color: #f8fafc !important;
         }
         .panel {
           position: absolute; right: 0; bottom: 54px; width: 326px; max-height: 440px;
@@ -11071,48 +11957,53 @@ class FloatingComicDock {
           border: 1px solid #243830; border-radius: 6px; padding: 5px 6px; font-size: 11px;
         }
         .icon-x {
-          all: unset; cursor: pointer; text-align: center; color: #f59e0b;
-          border-radius: 6px; font-weight: 700; padding: 2px 6px;
+          all: unset; appearance: none !important; -webkit-appearance: none !important;
+          cursor: pointer; text-align: center; color: #fde047 !important;
+          background-color: #1e293b !important; border: 1px solid #475569 !important;
+          border-radius: 6px; font-weight: 700; padding: 2px 7px;
         }
-        .icon-x:hover { background: rgba(245,158,11,0.16); }
+        .icon-x:hover { background-color: #334155 !important; border-color: #facc15 !important; color: #ffffff !important; }
         .panel-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
         .pill-btn {
-          all: unset; cursor: pointer; padding: 6px 10px; border-radius: 8px;
-          font-size: 11.5px; font-weight: 600; background: #16231e; color: #eef4f0;
-          border: 1px solid #243830; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+          all: unset; appearance: none !important; -webkit-appearance: none !important;
+          cursor: pointer; padding: 6px 10px; border-radius: 8px;
+          font-size: 11.5px; font-weight: 700;
+          background-color: #1e293b !important; color: #f8fafc !important;
+          border: 1px solid #475569 !important;
+          display: inline-flex; align-items: center; justify-content: center; gap: 4px;
         }
-        .pill-btn:hover { border-color: #facc15; }
-        .pill-btn.primary { background: #0f7657; border-color: #0f7657; color: #fff; }
-        .pill-btn.active-cam { background: #ca8a04; border-color: #facc15; color: #111814; font-weight: 700; }
-        .pill-btn.danger { background: #7f1d1d; border-color: #991b1b; color: #fee2e2; }
+        .pill-btn:hover { background-color: #334155 !important; border-color: #facc15 !important; color: #ffffff !important; }
+        .pill-btn.primary { background-color: #065f46 !important; border-color: #34d399 !important; color: #ffffff !important; }
+        .pill-btn.active-cam { background-color: #f59e0b !important; border-color: #fde047 !important; color: #09090b !important; font-weight: 800; }
+        .pill-btn.danger { background-color: #991b1b !important; border-color: #f87171 !important; color: #ffffff !important; }
         .tts-bar {
-          position: absolute; right: 0; bottom: 54px; width: 346px;
-          background: rgba(13, 20, 17, 0.98); color: #eef4f0;
-          border: 1px solid rgba(250, 204, 21, 0.55); border-radius: 14px;
-          padding: 12px; box-shadow: 0 18px 45px rgba(0,0,0,0.52);
+          position: absolute; right: 0; bottom: 54px; width: 356px;
+          background-color: #0f172a !important; color: #f8fafc !important;
+          border: 1px solid #eab308 !important; border-radius: 14px;
+          padding: 12px; box-shadow: 0 18px 45px rgba(0,0,0,0.62);
           display: none;
         }
         .tts-bar.open { display: block; }
         .tts-head {
           display: flex; align-items: center; justify-content: space-between;
-          margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #facc15;
+          margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #fde047 !important;
         }
         .tts-mode-row {
           display: flex; align-items: center; gap: 6px; margin-bottom: 9px;
         }
         .tts-mode-row select {
-          flex: 1; background: #16231e; color: #eef4f0;
-          border: 1px solid #243830; border-radius: 8px; padding: 5px 8px; font-size: 11.5px; outline: none;
+          flex: 1; background-color: #1e293b !important; color: #f8fafc !important;
+          border: 1px solid #475569 !important; border-radius: 8px; padding: 6px 8px; font-size: 11.5px; font-weight: 600; outline: none;
         }
         .tts-controls {
           display: flex; align-items: center; gap: 5px; margin-bottom: 10px;
         }
         .tts-meta {
-          margin-left: auto; font-size: 11px; color: #fef08a; font-weight: 600;
+          margin-left: auto; font-size: 11.5px; color: #fef08a !important; font-weight: 700;
         }
         .tts-speed-row {
           display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
-          font-size: 11px; color: #d7e5dc;
+          font-size: 11.5px; color: #f1f5f9 !important;
         }
         .tts-speed-row input[type="range"] {
           flex: 1; accent-color: #facc15; cursor: pointer;
@@ -11121,12 +12012,14 @@ class FloatingComicDock {
           display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
         }
         .rate-btn {
-          all: unset; cursor: pointer; text-align: center;
-          padding: 4px 2px; border-radius: 7px; font-size: 11px; font-weight: 700;
-          background: #16231e; color: #d7e5dc; border: 1px solid #243830;
+          all: unset; appearance: none !important; -webkit-appearance: none !important;
+          cursor: pointer; text-align: center;
+          padding: 5px 2px; border-radius: 7px; font-size: 11.5px; font-weight: 700;
+          background-color: #1e293b !important; color: #f8fafc !important;
+          border: 1px solid #475569 !important;
         }
-        .rate-btn:hover { border-color: #facc15; }
-        .rate-btn.active { background: #ca8a04; border-color: #facc15; color: #111814; }
+        .rate-btn:hover { background-color: #334155 !important; border-color: #facc15 !important; color: #ffffff !important; }
+        .rate-btn.active { background-color: #f59e0b !important; border-color: #fde047 !important; color: #09090b !important; font-weight: 800; }
         .toast {
           position: absolute; right: 0; bottom: 52px;
           background: rgba(11, 20, 17, 0.94); color: #fef08a;
@@ -11580,8 +12473,10 @@ class FloatingComicDock {
       const showPool = !this._collapsed && this._comicEnabled && pm && pm.totalCount > 0;
       poolPill.style.display = showPool ? "inline-flex" : "none";
       if (showPool) {
-        const keyLabel = pm.healthyCount === 1 ? "1 Key" : `${pm.healthyCount || pm.totalCount} Keys`;
-        poolPill.textContent = `⚡ ${keyLabel} • ${pm.totalConcurrency} luồng`;
+        const keyCount = pm.healthyCount || pm.totalCount;
+        const keyLabel = keyCount === 1 ? "1 Key" : `${keyCount} Keys`;
+        const provLabel = pm.providerCount > 1 ? ` · ${pm.providerCount} hãng AI` : "";
+        poolPill.textContent = `⚡ ${keyLabel}${provLabel} • ${pm.totalConcurrency} luồng`;
       }
     }
 

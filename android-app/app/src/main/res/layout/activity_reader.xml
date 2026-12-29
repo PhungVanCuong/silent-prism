@@ -1,39 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/reader_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_obsidian">
 
-    <!-- Full-screen Comic WebView -->
-    <WebView
-        android:id="@+id/webview_reader"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/bg_obsidian" />
-
-    <!-- Auto-Hide Top Bar -->
+    <!-- SINGLE-ROW FUMETTO COMPACT TOP BROWSER BAR (Strictly ABOVE WebView — ZERO overlap!) -->
     <LinearLayout
-        android:id="@+id/reader_top_bar"
-        android:layout_width="match_parent"
+        android:id="@+id/topToolbarContainer"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="#EE090D16"
+        android:background="@color/toolbar_solid"
         android:elevation="8dp"
-        android:gravity="center_vertical"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
 
+        <!-- Single Unified 54dp Fumetto Bar: [Home] [Back] [Expandable Omnibox + AdGuard] [Translate] [⋮] -->
         <LinearLayout
+            android:id="@+id/topBrowserBar"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="54dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="4dp"
-            android:paddingEnd="8dp">
+            android:paddingEnd="4dp">
 
             <ImageButton
                 android:id="@+id/btn_reader_home"
-                android:layout_width="40dp"
+                android:layout_width="38dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Về Home"
@@ -42,76 +39,146 @@
 
             <ImageButton
                 android:id="@+id/btn_reader_back"
-                android:layout_width="38dp"
+                android:layout_width="36dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Lùi"
+                android:contentDescription="Lùi trang"
                 android:src="@drawable/ic_arrow_back"
                 app:tint="@color/text_primary" />
 
-            <ImageButton
-                android:id="@+id/btn_reader_forward"
-                android:layout_width="38dp"
-                android:layout_height="44dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Tiến"
-                android:src="@drawable/ic_arrow_forward"
-                app:tint="@color/text_primary" />
-
-            <ImageButton
-                android:id="@+id/btn_reader_reload"
-                android:layout_width="38dp"
-                android:layout_height="44dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Tải lại"
-                android:src="@drawable/ic_refresh"
-                app:tint="@color/text_primary" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_reader_translate"
+            <!-- CENTER OMNIBOX PILL (Widest element — 1 tap expands inline editable URL/Google search!) -->
+            <FrameLayout
+                android:id="@+id/omnibox_container"
                 android:layout_width="0dp"
                 android:layout_height="38dp"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
+                android:background="@drawable/bg_pill_input">
+
+                <!-- Compact Display Mode: 🔍 domain + AdGuard 🛡 N -->
+                <LinearLayout
+                    android:id="@+id/omnibox_display_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="4dp">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:contentDescription="Tìm kiếm"
+                        android:src="@drawable/ic_search"
+                        app:tint="@color/text_secondary" />
+
+                    <TextView
+                        android:id="@+id/tv_omnibox_display"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Tìm hoặc nhập địa chỉ web…"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/tv_adblock_pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_chip_tag"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="42dp"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="🛡 0"
+                        android:textColor="@color/accent_emerald"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Inline Edit Mode: EditText + Clear × + Reload ↻ -->
+                <LinearLayout
+                    android:id="@+id/omnibox_edit_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="2dp"
+                    android:visibility="gone">
+
+                    <EditText
+                        android:id="@+id/et_reader_omnibox"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:hint="@string/omnibox_hint"
+                        android:imeOptions="actionGo"
+                        android:inputType="textUri"
+                        android:maxLines="1"
+                        android:selectAllOnFocus="true"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <ImageButton
+                        android:id="@+id/btn_omnibox_clear"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Xóa URL"
+                        android:src="@drawable/ic_close"
+                        app:tint="@color/text_primary" />
+
+                    <ImageButton
+                        android:id="@+id/btn_reader_reload"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Tải lại"
+                        android:src="@drawable/ic_refresh"
+                        app:tint="@color/text_primary" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- PROMINENT TRANSLATE PILL (Dịch / ⚡ 14/28) -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_reader_translate"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
                 android:ellipsize="end"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:maxLines="1"
-                android:minWidth="0dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="@string/translate_off"
+                android:minWidth="68dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Dịch"
                 android:textColor="@color/text_dark"
                 android:textSize="12.5sp"
                 android:textStyle="bold"
                 app:backgroundTint="@color/accent_emerald"
                 app:cornerRadius="999dp" />
 
+            <!-- OVERFLOW MENU (⋮: Forward, Bookmark, Desktop UA, AdGuard, AI Switch, Fullscreen, Settings) -->
             <ImageButton
-                android:id="@+id/btn_reader_bookmark"
-                android:layout_width="38dp"
+                android:id="@+id/btn_reader_more"
+                android:layout_width="36dp"
                 android:layout_height="44dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Yêu thích"
-                android:src="@drawable/ic_star_outline" />
-
-            <ImageButton
-                android:id="@+id/btn_reader_ua"
-                android:layout_width="38dp"
-                android:layout_height="44dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Đổi Mobile/Desktop"
-                android:src="@drawable/ic_desktop"
-                app:tint="@color/text_secondary" />
-
-            <ImageButton
-                android:id="@+id/btn_reader_settings"
-                android:layout_width="38dp"
-                android:layout_height="44dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Cài đặt nhanh"
-                android:src="@drawable/ic_settings"
+                android:contentDescription="Menu trình duyệt"
+                android:src="@drawable/ic_more_vert"
                 app:tint="@color/text_primary" />
         </LinearLayout>
 
@@ -124,14 +191,64 @@
             android:max="100"
             android:progressTint="@color/accent_emerald"
             android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/border_glass" />
     </LinearLayout>
+
+    <!-- WEBVIEW STRICTLY ANCHORED BELOW topToolbarContainer — ZERO OVERLAP ON GOOGLE/WEB! -->
+    <WebView
+        android:id="@+id/webview_reader"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@color/bg_obsidian"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topToolbarContainer" />
+
+    <!-- Optional Night Dim / Blue-Light Filter Overlay (non-touchable) -->
+    <View
+        android:id="@+id/dim_overlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#00000000"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topToolbarContainer" />
+
+    <!-- Exit Immersive Reader indicator (visible ONLY in fullscreen reading mode) -->
+    <TextView
+        android:id="@+id/btn_exit_immersive"
+        android:layout_width="wrap_content"
+        android:layout_height="32dp"
+        android:layout_marginTop="36dp"
+        android:background="@drawable/bg_edge_pill"
+        android:clickable="true"
+        android:elevation="10dp"
+        android:focusable="true"
+        android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:text="Hiện thanh công cụ ▾"
+        android:textColor="@color/text_primary"
+        android:textSize="11.5sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <!-- Draggable One-Handed Edge Floating Pill (visible ONLY when Comic Translate is ON) -->
     <LinearLayout
         android:id="@+id/edge_floating_pill"
         android:layout_width="wrap_content"
         android:layout_height="44dp"
-        android:layout_gravity="end|center_vertical"
         android:layout_marginEnd="10dp"
         android:background="@drawable/bg_edge_pill"
         android:clickable="true"
@@ -141,7 +258,10 @@
         android:orientation="horizontal"
         android:paddingStart="13dp"
         android:paddingEnd="13dp"
-        android:visibility="gone">
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topToolbarContainer">
 
         <TextView
             android:id="@+id/tv_edge_pill_icon"
@@ -162,4 +282,4 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-</FrameLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>

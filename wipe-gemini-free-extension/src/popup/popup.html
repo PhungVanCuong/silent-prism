@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Wipe Gemini Free — Chuyên Dịch Truyện Tranh</title>
+    <link rel="stylesheet" href="../shared/ui-contrast-reset.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -68,6 +69,24 @@
           <button id="btn-comic-retry" class="btn ghost" type="button">↻ Dịch lại ảnh</button>
           <button id="btn-comic-retry-failed" class="btn warn" type="button" hidden>↻ Dịch nốt lỗi</button>
           <button id="btn-comic-clear" class="btn ghost" type="button">✕ Tắt hẳn</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-top">
+          <div>
+            <h2>🛡 Chặn quảng cáo (Chuẩn AdGuard 6 nhóm)</h2>
+            <p class="hint" id="adblock-status-text">Chặn banner, tracker UTM/FBCLID, pop-under &amp; cá cược</p>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="toggle-adblock" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button id="btn-adblock-whitelist" class="btn ghost small" type="button">Tạm tắt cho trang này</button>
+          <button id="btn-adblock-picker" class="btn ghost small" type="button" title="Bấm vào banner quảng cáo trên trang để chặn vĩnh viễn">🎯 Chọn chặn</button>
+          <span id="adblock-count-badge" class="badge-free">🛡 0</span>
         </div>
       </section>
 

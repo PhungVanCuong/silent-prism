@@ -3,10 +3,12 @@
     <string name="app_name">Wipe Gemini</string>
     <string name="tab_home">Khám phá</string>
     <string name="tab_library">Thư viện</string>
+    <string name="tab_ai_hub">Nền tảng AI</string>
     <string name="tab_settings">Cài đặt</string>
-    <string name="search_hint">Dán link truyện hoặc tìm web…</string>
+    <string name="search_hint">Dán link truyện hoặc tìm trên Google…</string>
+    <string name="omnibox_hint">Nhập URL hoặc tìm trên Google…</string>
     <string name="filter_hint">Lọc nhanh nền tảng…</string>
-    <string name="add_key_cta">🔑 Thêm API Key miễn phí ngay</string>
+    <string name="add_key_cta">🔑 Thêm API Key miễn phí</string>
     <string name="warp_title">Mở nhanh 1.1.1.1 WARP / Private DNS</string>
     <string name="warp_desc">Dùng khi nhà mạng chặn MangaDex, Bato hoặc ComicK.</string>
     <string name="tab_recent">Đọc tiếp gần đây</string>
@@ -16,5 +18,5 @@
     <string name="translate_on">Đang dịch</string>
     <string name="translate_off">Dịch truyện</string>
     <string name="back_exit_hint">Nhấn Quay lại thêm lần nữa để thoát ứng dụng</string>
-    <string name="sheet_title">Điều khiển Dịch &amp; Audio</string>
+    <string name="sheet_title">Điều khiển Dịch, AI &amp; Audio</string>
 </resources>

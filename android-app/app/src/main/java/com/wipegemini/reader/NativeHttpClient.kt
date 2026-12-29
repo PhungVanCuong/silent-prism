@@ -163,10 +163,9 @@ class NativeHttpClient {
             builder.header("User-Agent", DEFAULT_UA)
         }
 
-        // Attach WebView cookies & Referer automatically for anti-hotlink comic CDNs (skip Gemini/TTS)
-        val isGoogleApi = url.contains("generativelanguage.googleapis.com") ||
-            url.contains("translate.google.com/translate_tts")
-        if (!isGoogleApi) {
+        // Attach WebView cookies & Referer automatically for anti-hotlink comic CDNs (skip all 14+ AI APIs & Google TTS)
+        val isAiApi = UnifiedAiClient.isAiProviderApiUrl(url)
+        if (!isAiApi) {
             try {
                 val cookie = CookieManager.getInstance().getCookie(url)
                 if (!cookie.isNullOrBlank()) {

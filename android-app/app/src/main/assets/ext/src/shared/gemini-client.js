@@ -309,43 +309,49 @@ export function buildComicStreamPrompt({
   comicStyle = "auto",
   includeSfx = true,
   highRecall = false,
+  compactOutput = false,
+  ttsAudioMode = "vi",
   contextText = "",
   seriesProfile = null,
   glossary = []
 }) {
-  const srcLabel = sourceLang === "auto" ? "auto (JA/KO/ZH/EN)" : getLanguageName(sourceLang);
+  const srcLabel = sourceLang === "auto" ? "auto" : getLanguageName(sourceLang);
   const tgtLabel = getLanguageName(targetLang);
   const styleHint = getComicStyleHint(comicStyle);
   const isVi = targetLang === "vi";
+  // Smart Compact Output: omit `"o"` and `"l"` when in VI-only Audio mode + token saver (~45% fewer output tokens!)
+  const omitOriginal = Boolean(compactOutput) && ttsAudioMode === "vi";
 
   const sfxRule = includeSfx
-    ? 'BẮT BUỘC dịch cả SFX ngắn có nghĩa (VD: SNIFF→SỤT SỊT, WHACK→BỤP, SQUEEZE→SỊT): dùng k:"f" nếu nằm trực tiếp trên tranh, k:"s" nếu nằm trong bóng thoại trắng.'
-    : 'Bỏ qua SFX nền, chỉ dịch lời thoại/suy nghĩ/dẫn chuyện/màn hình.';
+    ? 'Dịch cả SFX ngắn có nghĩa (VD: SNIFF→SỤT SỊT, k:"f" nếu trực tiếp trên tranh, k:"s" nếu trong bóng trắng).'
+    : "Bỏ qua SFX nền.";
 
   const voiceRule = isVi
-    ? 'Dịch tiếng Việt khẩu ngữ tự nhiên, súc tích vừa bóng thoại (cấm dịch máy word-by-word; cổ trang/Trung dùng chuẩn Hán-Việt như Wei Zhongxian→Ngụy Trung Hiền).'
-    : `Translate idiomatically and concisely into ${tgtLabel}.`;
+    ? "Tiếng Việt khẩu ngữ tự nhiên, súc tích vừa bóng thoại (cấm dịch word-by-word; cổ trang/Trung chuẩn Hán-Việt; giữ tên riêng như 【Toyota】/【Suzuki】 nhất quán; xử lý mượt viết tắt: EXP→EXP/KN, Lv.→Cấp, HP/MP giữ nguyên, CEO→Giám đốc, S-Rank→Hạng S, OMG/WTF→cảm thán tự nhiên). CẤM chèn ký tự thoát \\N hay \\n thừa trong chuỗi."
+    : `Translate idiomatically and concisely into ${tgtLabel}. Keep character names consistent; never emit literal \\N escapes.`;
 
   const recallLine = highRecall
-    ? 'CHẾ ĐỘ QUÉT TỐI ĐA (HIGH-RECALL): Soi cực kỹ TỪNG NGÓC NGÁCH ảnh, tuyệt đối KHÔNG bỏ sót bất kỳ chữ nhỏ, chữ trên màn hình điện thoại, bài đăng mạng xã hội, tin nhắn, bóng gai đen hay dòng dẫn chuyện rìa trắng nào!'
-    : 'Quét ĐẦY ĐỦ 100% mọi vùng chữ đọc được từ trên xuống dưới: bong bóng thoại thường, bóng viền gai đen, SFX ngắn, câu dẫn chuyện trên lề trắng ngoài khung tranh, màn hình điện thoại / tin nhắn / bài đăng web trong tranh.';
+    ? "HIGH-RECALL: soi cực kỹ mọi góc (chữ nhỏ, màn hình điện thoại, bóng gai đen ruột trắng, lề trắng)."
+    : "Quét đủ 100% khung chữ từ trên xuống (bóng thoại, bóng gai ruột trắng, lề trắng, màn hình điện thoại, SFX).";
+
+  const schemaLine = omitOriginal
+    ? '{"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","k":"s","d":0,"s":2}'
+    : '{"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","o":"Original","l":"ko","k":"s","d":0,"s":2}';
+
+  const fieldExplain = omitOriginal
+    ? "- b:[ymin,xmin,ymax,xmax] nguyên 0..1000 ôm trọn 100% dòng chữ từ đỉnh đến đáy (cấm tách mảnh ... lẻ hoặc lệch ra mặt NV); t:bản dịch gọn; k:\"s\"(bóng thoại)|\"th\"(suy nghĩ)|\"n\"(dẫn chuyện/hộp game/màn hình)|\"f\"(SFX trực tiếp trên tranh); d:0(nền trong chữ sáng kể cả bóng gai ruột trắng)|1(nền đen tuyền); s:1..4 cỡ chữ gốc; fg(tùy chọn):#hex màu nhấn."
+    : "- b:[ymin,xmin,ymax,xmax] nguyên 0..1000 ôm trọn 100% dòng chữ từ đỉnh đến đáy (cấm tách mảnh ... lẻ hoặc lệch ra mặt NV); t:bản dịch; o:chữ gốc; l:ISO(\"ja\",\"ko\",\"zh-CN\",\"en\"); k:\"s\"|\"th\"|\"n\"|\"f\"; d:0(ruột sáng kể cả bóng gai ruột trắng)|1(ruột đen); s:1..4 cỡ chữ gốc; fg(tùy chọn):#hex màu nhấn.";
 
   return [
-    `Quét nhanh toàn bộ khung chữ trong ảnh từ trên xuống dưới (không mô tả tranh). Dịch ${srcLabel} → ${tgtLabel}.`,
-    recallLine,
-    `Phong cách: ${styleHint} ${voiceRule}`,
+    `Dịch khung chữ ảnh truyện ${srcLabel}→${tgtLabel} từ trên xuống (không mô tả tranh). ${recallLine}`,
+    `Phong cách: ${styleHint} ${voiceRule} ${sfxRule}`,
     formatSeriesProfileSection(seriesProfile),
     formatGlossarySection(glossary),
-    contextText ? `Mạch thoại gần nhất (giữ xưng hô):\n${contextText}` : "",
-    `Nếu ảnh/lát hoàn toàn KHÔNG có chữ cần dịch, chỉ trả về đúng 1 từ: NONE`,
-    `Nếu có chữ, xuất NDJSON thuần (MỖI BÓNG THOẠI 1 DÒNG JSON, KHÔNG [...], KHÔNG \`\`\`):`,
-    `{"b":[ymin,xmin,ymax,xmax],"t":"Bản dịch","o":"Original","l":"ko","k":"s","d":0,"s":2}`,
-    `- b: [ymin,xmin,ymax,xmax] nguyên 0..1000 trên toàn bộ ảnh (ymin<ymax là trục DỌC từ trên xuống, xmin<xmax là trục NGANG từ trái sang phải). BẮT BUỘC bao trọn từ ĐỈNH dòng chữ đầu tiên đến ĐÁY dòng chữ cuối cùng (gồm cả furigana & phần đuôi câu) trong cùng 1 bóng thoại/khối dẫn chuyện; KHÔNG bỏ rơi dòng trên hay dòng dưới; CẤM lệch ra mặt nhân vật.`,
-    `- t: bản dịch gọn tự nhiên; o: chữ gốc; l: mã ngôn ngữ ISO ("ja","ko","zh-CN","en"...).`,
-    `- k: "s"(thoại nằm TRONG bóng thoại trắng/bóng gai đen ruột trắng/viền kín), "th"(suy nghĩ trong bóng thoại), "n"(khung dẫn chuyện/chữ trên lề trắng/bài đăng màn hình điện thoại), "f"(chữ hiệu ứng SFX như WHACK/SQUEEZE hoặc chữ nổi nằm TRỰC TIẾP trên tranh vẽ KHÔNG có bóng thoại trắng). ${sfxRule}`,
-    `- d: 0(nền TRONG lòng chữ là màu sáng/trắng — KỂ CẢ bóng viền gai đen nhưng ruột trắng), 1(nền TRONG lòng chữ là đen tuyền/tối và chữ gốc màu trắng).`,
-    `- s: cỡ chữ gốc 1(nhỏ/chú thích/điện thoại), 2(thoại thường), 3(to/nhấn mạnh), 4(hét cực đại/tiêu đề).`,
-    `- fg (tùy chọn): chỉ thêm mã hex như "#DC2626" nếu chữ gốc có màu nhấn đặc biệt (đỏ sát khí/xanh kỹ năng), bỏ qua nếu chữ đen/trắng thường.`
+    contextText ? `Mạch thoại gần nhất:\n${contextText}` : "",
+    `Không có chữ -> trả đúng: NONE`,
+    `Có chữ -> NDJSON thuần (MỖI Ô 1 DÒNG JSON, KHÔNG [...], KHÔNG \`\`\`):`,
+    schemaLine,
+    fieldExplain
   ]
     .filter(Boolean)
     .join("\n");

@@ -1,0 +1,60 @@
+/* Global WCAG AAA (>= 7:1) UI Contrast Reset (`ui-contrast-reset.css`)
+ * Eliminates white-on-white / light-gray-on-light-gray buttons across Popup, Options, and Android WebView.
+ */
+
+:root {
+  color-scheme: light;
+  forced-color-adjust: none;
+  --ui-btn-bg: #e2e8f0;
+  --ui-btn-fg: #0f172a;
+  --ui-btn-border: #94a3b8;
+  --ui-btn-hover-bg: #cbd5e1;
+  --ui-btn-active-bg: #065f46;
+  --ui-btn-active-fg: #ffffff;
+  --ui-amber-bg: #f59e0b;
+  --ui-amber-fg: #09090b;
+  --ui-danger-bg: #991b1b;
+  --ui-danger-fg: #ffffff;
+  --ui-disabled-bg: #cbd5e1;
+  --ui-disabled-fg: #475569;
+  --ui-input-bg: #f8fafc;
+  --ui-input-fg: #0f172a;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  forced-color-adjust: none;
+  --ui-btn-bg: #1e293b;
+  --ui-btn-fg: #f8fafc;
+  --ui-btn-border: #475569;
+  --ui-btn-hover-bg: #334155;
+  --ui-btn-active-bg: #065f46;
+  --ui-btn-active-fg: #ffffff;
+  --ui-amber-bg: #f59e0b;
+  --ui-amber-fg: #09090b;
+  --ui-danger-bg: #991b1b;
+  --ui-danger-fg: #ffffff;
+  --ui-disabled-bg: #0f172a;
+  --ui-disabled-fg: #94a3b8;
+  --ui-input-bg: #0f172a;
+  --ui-input-fg: #f8fafc;
+}
+
+button,
+select,
+input,
+textarea {
+  forced-color-adjust: none;
+}
+
+select option {
+  background-color: var(--ui-input-bg);
+  color: var(--ui-input-fg);
+}
+
+button:disabled {
+  background-color: var(--ui-disabled-bg) !important;
+  color: var(--ui-disabled-fg) !important;
+  cursor: not-allowed !important;
+  opacity: 0.78;
+}

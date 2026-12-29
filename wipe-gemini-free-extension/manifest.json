@@ -33,8 +33,43 @@
     "scripting",
     "contextMenus",
     "unlimitedStorage",
+    "declarativeNetRequest",
     "declarativeNetRequestWithHostAccess"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "coccoc_adblock_ruleset",
+        "enabled": true,
+        "path": "rules/adblock_rules.json"
+      },
+      {
+        "id": "adguard_base_ruleset",
+        "enabled": true,
+        "path": "rules/adblock_base.json"
+      },
+      {
+        "id": "adguard_vietnam_ruleset",
+        "enabled": true,
+        "path": "rules/adblock_vietnam.json"
+      },
+      {
+        "id": "adguard_privacy_ruleset",
+        "enabled": true,
+        "path": "rules/adblock_privacy.json"
+      },
+      {
+        "id": "adguard_annoyances_ruleset",
+        "enabled": true,
+        "path": "rules/adblock_annoyances.json"
+      },
+      {
+        "id": "adguard_popunder_ruleset",
+        "enabled": true,
+        "path": "rules/adblock_popunder.json"
+      }
+    ]
+  },
   "host_permissions": [
     "<all_urls>",
     "https://generativelanguage.googleapis.com/*",

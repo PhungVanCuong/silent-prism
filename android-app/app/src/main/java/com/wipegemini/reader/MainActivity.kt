@@ -6,6 +6,8 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -18,10 +20,13 @@ class MainActivity : AppCompatActivity() {
     private var lastBackPressMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val store = (application as WipeApp).dataStore
+        applyDelegateNightMode(store.getThemeMode())
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applyThemeSurface(store.getThemeMode())
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootMain) { _, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -34,18 +39,14 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.nav_home -> showTab(HomeFragment(), "home")
                 R.id.nav_library -> showTab(LibraryFragment(), "library")
+                R.id.nav_ai_hub -> showTab(AiHubFragment.newInstance(), "ai_hub")
                 R.id.nav_settings -> showTab(SettingsFragment(), "settings")
                 else -> false
             }
         }
 
         if (savedInstanceState == null) {
-            val startTab = intent?.getStringExtra(EXTRA_START_TAB)
-            if (startTab == "settings") {
-                binding.bottomNav.selectedItemId = R.id.nav_settings
-            } else {
-                binding.bottomNav.selectedItemId = R.id.nav_home
-            }
+            selectStartTab(intent?.getStringExtra(EXTRA_START_TAB))
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -67,13 +68,48 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getStringExtra(EXTRA_START_TAB) == "settings") {
-            binding.bottomNav.selectedItemId = R.id.nav_settings
+        selectStartTab(intent.getStringExtra(EXTRA_START_TAB))
+    }
+
+    private fun selectStartTab(startTab: String?) {
+        binding.bottomNav.selectedItemId = when (startTab) {
+            "ai_hub" -> R.id.nav_ai_hub
+            "settings" -> R.id.nav_settings
+            "library" -> R.id.nav_library
+            else -> R.id.nav_home
         }
+    }
+
+    fun switchToAiHub() {
+        binding.bottomNav.selectedItemId = R.id.nav_ai_hub
     }
 
     fun switchToSettings() {
         binding.bottomNav.selectedItemId = R.id.nav_settings
+    }
+
+    fun applyThemeMode(mode: String) {
+        applyDelegateNightMode(mode)
+        applyThemeSurface(mode)
+    }
+
+    private fun applyDelegateNightMode(mode: String) {
+        AppCompatDelegate.setDefaultNightMode(
+            if (mode == "light") AppCompatDelegate.MODE_NIGHT_NO else AppCompatDelegate.MODE_NIGHT_YES
+        )
+    }
+
+    private fun applyThemeSurface(mode: String) {
+        val bgColor = when (mode) {
+            "amoled" -> ContextCompat.getColor(this, R.color.bg_amoled)
+            "light" -> ContextCompat.getColor(this, R.color.bg_light)
+            else -> ContextCompat.getColor(this, R.color.bg_obsidian)
+        }
+        binding.rootMain.setBackgroundColor(bgColor)
+        binding.bottomNav.setBackgroundColor(
+            if (mode == "amoled") ContextCompat.getColor(this, R.color.bg_amoled)
+            else ContextCompat.getColor(this, R.color.nav_bar_glass)
+        )
     }
 
     fun openReader(url: String) {

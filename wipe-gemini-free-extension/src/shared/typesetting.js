@@ -1,3 +1,5 @@
+import { sanitizeBubbleText } from "./textSanitizer.js";
+
 /**
  * Zero Mid-Word Breaking Vietnamese Comic Typesetter & Original-Scale Font Matcher:
  *
@@ -73,25 +75,43 @@ export function computeOriginalScaleFontSize({
   fontScale = 2,
   renderedWidth = 800,
   isManhwa = false,
-  type = "speech"
+  type = "speech",
+  originalLineHeightPx = null,
+  textLength = 0
 } = {}) {
   const s = Math.max(1, Math.min(4, Math.round(Number(fontScale) || 2)));
-  const scaleFactors = { 1: 0.78, 2: 1.0, 3: 1.3, 4: 1.65 };
+  const scaleFactors = { 1: 0.78, 2: 1.0, 3: 1.3, 4: 1.62 };
   const displayScale = Math.max(0.75, Math.min(1.65, (Number(renderedWidth) || 800) / 800));
   const basePx = isManhwa ? 17.5 : 15;
 
-  // Box-area hint prevents giant font in tiny boxes or microscopic font in huge shout bubbles
+  // Box-area hint prevents giant font in tiny boxes or microscopic font in huge game/shout boxes
   const diag = Math.sqrt(Math.max(100, boxWidth * boxHeight));
-  const boxHint = Math.max(12, Math.min(46, diag * 0.145));
+  const boxHint = Math.max(12, Math.min(48, diag * 0.165));
 
   let target = basePx * displayScale * scaleFactors[s];
   if (type === "sfx" || type === "floating") target *= 1.15;
-  if (type === "narration") target *= 0.94;
+  if (type === "narration") target *= 0.96;
 
-  // Blend model scale cue (68%) with physical box size (32%)
-  const blended = target * 0.68 + boxHint * 0.32;
+  // ProportionalScaleEngine: when real pixel-measured `originalLineHeightPx` is available,
+  // anchor strongly toward the TRUE original lettering height so game UI boxes (`EXP1 【Toyota】`)
+  // and bold speech bubbles render at accurate proportional scale!
+  let blended;
+  const measured = Number(originalLineHeightPx);
+  if (Number.isFinite(measured) && measured >= 8 && measured <= 68) {
+    const pixelTarget = measured * 0.94 * (s === 4 ? 1.12 : s === 3 ? 1.05 : s === 1 ? 0.9 : 1.0);
+    blended = pixelTarget * 0.65 + target * 0.25 + boxHint * 0.1;
+  } else {
+    blended = target * 0.62 + boxHint * 0.38;
+  }
+
+  // Short concise labels inside spacious boxes (e.g. game boxes `EXP1 【Toyota】`) scale up cleanly
+  if (textLength > 0 && textLength <= 24 && boxWidth >= 110 && boxHeight >= 46) {
+    const spaciousHint = Math.min(36, Math.max(16, Math.min(boxHeight * 0.42, (boxWidth / Math.max(6, textLength)) * 1.45)));
+    blended = Math.max(blended, spaciousHint * 0.85);
+  }
+
   const minClamp = s === 1 ? 10 : s === 2 ? 13 : s === 3 ? 17 : 22;
-  const maxClamp = s === 1 ? 18 : s === 2 ? 28 : s === 3 ? 38 : 52;
+  const maxClamp = s === 1 ? 20 : s === 2 ? 32 : s === 3 ? 42 : 56;
   return Math.round(Math.max(minClamp, Math.min(maxClamp, blended)) * 2) / 2;
 }
 
@@ -235,7 +255,7 @@ function makeMeasurer(ctxOrMeasure, options = {}) {
  *    ~75–88% box fill matching original comic font scale.
  */
 export function layoutVietnameseText(ctxOrMeasure, text, boxWidth, boxHeight, targetFontSize = null, options = {}) {
-  const cleanText = String(text ?? "").trim();
+  const cleanText = sanitizeBubbleText(text ?? "");
   const measure = makeMeasurer(ctxOrMeasure, options);
   const lineHeightFactor = options.lineHeight ?? 1.22;
   const preferredMin = Math.max(9, options.minFontSize ?? 10);

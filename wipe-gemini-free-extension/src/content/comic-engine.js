@@ -2,6 +2,12 @@ import { getComicFontFamily } from "../shared/constants.js";
 import { deriveSeriesId } from "../shared/hash.js";
 import { computeIoU, mergeSliceResults, remapBoxFromSlice } from "../shared/slicing.js";
 import {
+  reconcileBubbles,
+  deduplicateAndMergeBubbles,
+  resolveBoxCollisions,
+  computeSafeExpandedWidth
+} from "../shared/antiOverlapEngine.js";
+import {
   layoutVietnameseText,
   computeOriginalScaleFontSize,
   pickReadableTextColor
@@ -10,11 +16,13 @@ import { RollingContextBuffer } from "../shared/batching.js";
 import { SequentialSlidingWindowQueue } from "../shared/queue.js";
 import { computeDynamicConcurrency } from "../shared/apiKeyPool.js";
 import { getPaintedImageRect } from "../shared/geometry.js";
+import { sanitizeBubbleText } from "../shared/textSanitizer.js";
 import {
   YELLOW_INDICATOR_COLOR,
   ERROR_INDICATOR_COLOR,
   DEFAULT_DARK_BG_TEXT_COLOR,
   expandBoxPixels,
+  measureOriginalInkLineHeightPx,
   shouldForceNoBoxOverlay,
   resolveSfxBubbleCollisions,
   expandAdjacentWhiteBgLines,
@@ -1074,6 +1082,29 @@ export class ComicVisionEngine {
       }
 
       if (!this._isValidComicElement(el, minSize)) continue;
+
+      // Single-Canvas / Anti-Duplicate-Layer Guard: skip stacked <img>+<canvas> pairs occupying >80% same screen rect!
+      const elRect = el.getBoundingClientRect();
+      let overlapsRegistered = false;
+      if (elRect.width > 40 && elRect.height > 40) {
+        const elArea = elRect.width * elRect.height;
+        for (const existing of this._recordOrder) {
+          if (!existing.el?.isConnected || existing.el === el) continue;
+          const r2 = existing.el.getBoundingClientRect();
+          const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
+          const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
+          if (iw > 0 && ih > 0) {
+            const inter = iw * ih;
+            const minA = Math.min(elArea, Math.max(1, r2.width * r2.height));
+            if (inter / minA >= 0.8) {
+              overlapsRegistered = true;
+              break;
+            }
+          }
+        }
+      }
+      if (overlapsRegistered) continue;
+
       const rec = this._registerElement(el, item.docTop);
       if (rec) newlyAdded.push(rec);
     }
@@ -1315,6 +1346,8 @@ export class ComicVisionEngine {
           targetLang: settings.targetLang,
           comicStyle: settings.comicStyle,
           includeSfx: settings.includeSfx,
+          compactOutput: settings.smartTokenSaver !== false,
+          ttsAudioMode: settings.ttsAudioMode || "vi",
           contextText: this._contextBuffer.formatForPrompt(),
           seriesProfile
         },
@@ -1324,14 +1357,13 @@ export class ComicVisionEngine {
           const targetRec = this._recordsById.get(mapped.imgId);
           if (!targetRec) return;
           const bucket = liveByImg.get(targetRec.id);
-          if (bucket.some((p) => computeIoU(p.box_2d, mapped.box_2d) > 0.45)) return;
-
           const item = { ...rawBubble, box_2d: mapped.box_2d, _yellowUntil: performance.now() + 1200 };
-          bucket.push(item);
-          targetRec.blocks = bucket.slice();
+          const reconciled = reconcileBubbles(bucket, item);
+          liveByImg.set(targetRec.id, reconciled);
+          targetRec.blocks = reconciled.slice();
           this._renderAllBlocks(targetRec, settings);
           this._scheduleYellowFadeRedraw(targetRec, settings);
-          this._setBadge(targetRec, "loading", `⚡ ${bucket.length} thoại…`);
+          this._setBadge(targetRec, "loading", `⚡ ${reconciled.length} thoại…`);
         },
         signal
       );
@@ -1396,8 +1428,37 @@ export class ComicVisionEngine {
     if (!imageUrl) return null;
 
     const container = this._resolveAnchorContainer(el);
+
+    // STRICT "1 Image = 1 Overlay Canvas" Guard:
+    // Purge any stale/orphaned overlay hosts or duplicate `canvas[data-comic-overlay="true"]`
+    // in this container before mounting a new one (eliminates stacked double translations on SPA/MANGA Plus!).
+    try {
+      const elRect = el.getBoundingClientRect();
+      const elArea = Math.max(1, elRect.width * elRect.height);
+      const staleHosts = [...container.querySelectorAll(`[${OVERLAY_HOST_ATTR}]`)];
+      for (const oldHost of staleHosts) {
+        const ownerId = oldHost.getAttribute("data-wipe-owner-id");
+        const ownerRec = ownerId ? this._recordsById.get(ownerId) : null;
+        if (!ownerRec || !ownerRec.el?.isConnected || ownerRec.el === el) {
+          oldHost.remove();
+          continue;
+        }
+        const r2 = ownerRec.el.getBoundingClientRect();
+        const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
+        const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
+        if (iw > 0 && ih > 0 && (iw * ih) / Math.min(elArea, Math.max(1, r2.width * r2.height)) >= 0.7) {
+          oldHost.remove();
+        }
+      }
+      container.querySelectorAll('canvas[data-comic-overlay="true"]').forEach((c) => c.remove());
+    } catch {
+      // non-fatal
+    }
+
+    const imgId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const host = document.createElement("div");
     host.setAttribute(OVERLAY_HOST_ATTR, "1");
+    host.setAttribute("data-wipe-owner-id", imgId);
     host.style.cssText =
       "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:20;overflow:visible;";
     const shadow = host.attachShadow({ mode: "open" });
@@ -1472,7 +1533,7 @@ export class ComicVisionEngine {
         @keyframes sp { to { transform: rotate(360deg); } }
       </style>
       <div class="wrap">
-        <canvas></canvas>
+        <canvas data-comic-overlay="true"></canvas>
         <div class="err-banner" hidden>
           <span class="err-banner-text"></span>
           <button class="err-banner-btn" type="button">↻ Dịch lại ảnh này</button>
@@ -1489,7 +1550,6 @@ export class ComicVisionEngine {
     const errBannerBtn = shadow.querySelector(".err-banner-btn");
     container.appendChild(host);
 
-    const imgId = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const pageNumber = this._recordOrder.length + 1;
     const rec = {
       id: imgId,
@@ -1870,7 +1930,7 @@ export class ComicVisionEngine {
     } catch {
       // Fallback fill if untainted sample unavailable on cache hit
     }
-    rec.blocks = blocks;
+    rec.blocks = deduplicateAndMergeBubbles(blocks);
     rec.activeSliceNorm = null;
     rec.wrap?.classList.remove("translating");
     this._renderAllBlocks(rec, settings);
@@ -2075,19 +2135,28 @@ export class ComicVisionEngine {
               comicStyle: settings.comicStyle,
               includeSfx: settings.includeSfx,
               highRecall,
+              compactOutput: settings.smartTokenSaver !== false,
+              ttsAudioMode: settings.ttsAudioMode || "vi",
               contextText: this._contextBuffer.formatForPrompt(),
               seriesProfile
             },
             (rawBubble) => {
               const mappedBox = remapIfCropped(remapBoxFromSlice(rawBubble.box_2d, sliceObj.slice));
-              if (liveRenderedBlocks.some((prev) => computeIoU(prev.box_2d, mappedBox) > 0.45)) return;
+              const localY0 = rawBubble.box_2d?.[0] ?? 500;
+              const localY1 = rawBubble.box_2d?.[2] ?? 500;
+              const nearSeam =
+                (sliceObj.slice.y > 0 && localY0 < 22) ||
+                (sliceObj.slice.y + sliceObj.slice.height < sliceObj.slice.imageHeight && localY1 > 978);
 
               const mappedBubble = {
                 ...rawBubble,
                 box_2d: mappedBox,
+                _nearSeam: nearSeam,
                 _yellowUntil: performance.now() + 1200
               };
-              liveRenderedBlocks.push(mappedBubble);
+              const reconciled = reconcileBubbles(liveRenderedBlocks, mappedBubble);
+              liveRenderedBlocks.length = 0;
+              liveRenderedBlocks.push(...reconciled);
               rec.blocks = liveRenderedBlocks.slice();
 
               this._renderAllBlocks(rec, settings);
@@ -2131,12 +2200,13 @@ export class ComicVisionEngine {
         if (rec.sliceResultsMap.has(i)) orderedSucceeded.push(rec.sliceResultsMap.get(i));
       }
 
-      const mergedBlocks =
+      const rawMerged =
         slices.length > 1
-          ? mergeSliceResults(orderedSucceeded, { iouThreshold: 0.45 })
+          ? mergeSliceResults(orderedSucceeded, { iouThreshold: 0.30, containmentThreshold: 0.45 })
           : liveRenderedBlocks.length > 0
             ? liveRenderedBlocks
             : orderedSucceeded[0]?.blocks || [];
+      const mergedBlocks = deduplicateAndMergeBubbles(rawMerged);
 
       const nowTs = performance.now();
       for (const b of mergedBlocks) {
@@ -2360,8 +2430,10 @@ export class ComicVisionEngine {
       ctx.restore();
     }
 
-    const blocks = rec.blocks || [];
-    if (blocks.length === 0) return;
+    const rawBlocks = rec.blocks || [];
+    if (rawBlocks.length === 0) return;
+    const blocks = deduplicateAndMergeBubbles(rawBlocks);
+    if (blocks.length !== rawBlocks.length) rec.blocks = blocks;
 
     this._prepareSampleCanvas(rec);
     const nowTs = performance.now();
@@ -2384,6 +2456,27 @@ export class ComicVisionEngine {
       groupAEntries.map((e) => e.block)
     );
 
+    // Pairwise Collision Resolution across ALL Group A bubbles BEFORE layout & backdrop painting!
+    const rawGroupARects = groupAEntries.map(({ block, idx }) => {
+      const [y0, x0, y1, x1] = block.box_2d;
+      const ymin = Math.min(y0, y1);
+      const ymax = Math.max(y0, y1);
+      const xmin = Math.min(x0, x1);
+      const xmax = Math.max(x0, x1);
+      return {
+        idx,
+        x: (xmin / 1000) * cssW,
+        y: (ymin / 1000) * cssH,
+        w: Math.max(20, ((xmax - xmin) / 1000) * cssW),
+        h: Math.max(18, ((ymax - ymin) / 1000) * cssH)
+      };
+    });
+    const safeGroupARects = resolveBoxCollisions(rawGroupARects, {
+      margin: 4,
+      canvasW: cssW,
+      canvasH: cssH
+    });
+
     const recordIndicator = (rect, block, origIdx) => {
       if (origIdx === rec.readingBubbleIndex) {
         indicatorsToDraw.push({ rect, mode: "reading", alpha: 1 });
@@ -2394,10 +2487,10 @@ export class ComicVisionEngine {
       }
     };
 
-    // STRICT 3-STAGE DRAW ORDER (Zero overlapping text loss!):
+    // STRICT ATOMIC 2-PASS DRAW ORDER (Zero overlapping text!):
     //   Stage 1: Group B (No-Box SFX/Floating — 0 background fills, stroked text only)
-    //   Stage 2: ALL Group A wipes & opaque backdrops (finishes 100% of backdrops first!)
-    //   Stage 3: ALL Group A translated text ON TOP of every backdrop (dark bg -> #FFE600 + #09090B!)
+    //   Stage 2 (Pass 1): ALL Group A opaque backdrops clamped to collision-free safeBoxes
+    //   Stage 3 (Pass 2): ALL Group A translated text ON TOP with mandatory `ctx.clip()` per bubble!
     resolvedBBlocks.forEach((resolvedBlock, bIdx) => {
       if (resolvedBlock.hidden) return;
       const origIdx = groupBEntries[bIdx].idx;
@@ -2406,10 +2499,15 @@ export class ComicVisionEngine {
     });
 
     const groupATextPlans = [];
-    for (const { block, idx } of groupAEntries) {
-      const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings);
+    groupAEntries.forEach(({ block, idx }, aIdx) => {
+      const safeRect = safeGroupARects[aIdx];
+      const siblingRects = safeGroupARects.filter((_, j) => j !== aIdx);
+      const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings, {
+        safeRect,
+        siblingRects
+      });
       groupATextPlans.push({ plan, block, idx });
-    }
+    });
 
     for (const { plan, block, idx } of groupATextPlans) {
       this._paintGroupAText(ctx, plan);
@@ -2462,17 +2560,18 @@ export class ComicVisionEngine {
    *  - Executes Full-Bubble Flood-Fill + White-Margin Adjacent-Line Eraser + Guaranteed Opaque Backdrop
    *  - Returns text render plan for Stage 2 so NO backdrop can ever cover another bubble's text!
    */
-  _planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings) {
+  _planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings, collisionCtx = null) {
     const [rawY0, rawX0, rawY1, rawX1] = block.box_2d;
     const ymin = Math.min(rawY0, rawY1);
     const ymax = Math.max(rawY0, rawY1);
     const xmin = Math.min(rawX0, rawX1);
     const xmax = Math.max(rawX0, rawX1);
 
-    let bx = (xmin / 1000) * cssW;
-    let by = (ymin / 1000) * cssH;
-    let bw = Math.max(18, ((xmax - xmin) / 1000) * cssW);
-    let bh = Math.max(16, ((ymax - ymin) / 1000) * cssH);
+    let bx = collisionCtx?.safeRect ? collisionCtx.safeRect.x : (xmin / 1000) * cssW;
+    let by = collisionCtx?.safeRect ? collisionCtx.safeRect.y : (ymin / 1000) * cssH;
+    let bw = collisionCtx?.safeRect ? collisionCtx.safeRect.w : Math.max(18, ((xmax - xmin) / 1000) * cssW);
+    let bh = collisionCtx?.safeRect ? collisionCtx.safeRect.h : Math.max(16, ((ymax - ymin) / 1000) * cssH);
+    const siblingRects = collisionCtx?.siblingRects || [];
 
     const effectiveMode = this._resolveOverlayMode(rec, settings);
     const fontFamily = getComicFontFamily(settings.comicFont);
@@ -2519,9 +2618,10 @@ export class ComicVisionEngine {
       settings?.mangaUppercase !== false &&
       block.type !== "thought" &&
       block.type !== "narration";
+    const sanitizedText = sanitizeBubbleText(block.translated || "");
     const displayStr = useUppercase
-      ? String(block.translated || "").toLocaleUpperCase("vi-VN")
-      : String(block.translated || "");
+      ? sanitizedText.toLocaleUpperCase("vi-VN")
+      : sanitizedText;
     const fontStyle = block.type === "thought" ? "italic " : "";
 
     const previewStyle = resolveAdaptiveTextStyle(colorZones, {
@@ -2537,12 +2637,23 @@ export class ComicVisionEngine {
     const effectiveDarkBg = previewStyle.effectiveDarkBg;
     const fontWeight = useUppercase || effectiveDarkBg || (block.fontScale || 2) >= 3 ? "800" : "700";
 
+    // Measure original ink line height BEFORE wiping for ProportionalScaleEngine
+    let measuredLineHeightCssPx = null;
+    if (coreRgba && coreW >= 10 && coreH >= 10 && sampleH > 0) {
+      const inkInfo = measureOriginalInkLineHeightPx(coreRgba, coreW, coreH, effectiveDarkBg);
+      if (inkInfo?.lineHeightPx) {
+        const scaleFactor = inkInfo.orientation === "vertical" ? cssW / Math.max(1, sampleW) : cssH / Math.max(1, sampleH);
+        measuredLineHeightCssPx = inkInfo.lineHeightPx * scaleFactor;
+      }
+    }
+
     // Layer 2: Full-Bubble Bounded Interior Flood-Fill (erases 100% of top & bottom lines inside white bubbles,
     // AND preserves 100% of black spiky outer halos on white-center spiky bubbles!)
     let sampledBgHex = previewStyle.backdropHex || (effectiveDarkBg ? "#111111" : "#ffffff");
     let floodEnclosed = false;
     let innerRect = null;
     let rawInnerRect = null;
+    let inscribedRect = null;
 
     if (block.type === "narration") {
       const fillInfo = this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, sampledBgHex);
@@ -2554,6 +2665,7 @@ export class ComicVisionEngine {
         floodEnclosed = Boolean(wipeRes.enclosed);
         innerRect = wipeRes.innerRect || null;
         rawInnerRect = wipeRes.rawInnerRect || null;
+        inscribedRect = wipeRes.inscribedRect || null;
       }
     }
 
@@ -2594,15 +2706,46 @@ export class ComicVisionEngine {
       }
     }
 
-    // Compute exact 100% word-locked Vietnamese text layout matching original font scale `s` (1..4)
-    const layoutArea = floodEnclosed && innerRect ? innerRect : { x: bx, y: by, w: bw, h: bh };
+    // SmartBubbleInteriorSnap: for enclosed round speech/thought bubbles, ALWAYS snap strictly inside
+    // the inscribed interior wall (`inscribedRect || innerRect`) so text & white wipe NEVER protrude outside!
+    const isRoundBubble = block.type === "speech" || block.type === "thought";
+    const snappedInner = floodEnclosed ? (inscribedRect || innerRect) : null;
+    const rawLayoutArea = snappedInner || { x: bx, y: by, w: bw, h: bh };
+    // Clamp flood-filled innerRect so it NEVER expands into a neighboring sibling bubble!
+    const clampedLayoutArea =
+      siblingRects.length > 0
+        ? {
+            x: Math.max(bx - 4, rawLayoutArea.x),
+            y: Math.max(by - 4, rawLayoutArea.y),
+            w: Math.min(bw + 8, rawLayoutArea.w),
+            h: Math.min(bh + 8, rawLayoutArea.h)
+          }
+        : rawLayoutArea;
+    const layoutArea = {
+      x: clampedLayoutArea.x,
+      y: clampedLayoutArea.y,
+      w: Math.max(20, clampedLayoutArea.w),
+      h: Math.max(18, clampedLayoutArea.h)
+    };
+    const desiredMaxExpandedW =
+      floodEnclosed && snappedInner
+        ? layoutArea.w // NEVER widen past the black border of an enclosed round bubble!
+        : Math.min(cssW * 0.42, Math.max(bw * 2.2, 130));
+    const safeMaxExpandedW = computeSafeExpandedWidth(layoutArea, siblingRects, {
+      canvasW: cssW,
+      desiredMaxWidth: desiredMaxExpandedW,
+      margin: 4
+    });
+
     const targetFontSize = computeOriginalScaleFontSize({
       boxWidth: layoutArea.w,
       boxHeight: layoutArea.h,
       fontScale: block.fontScale ?? 2,
       renderedWidth: cssW,
       isManhwa: rec.isLikelyColor || isManhwaClassic,
-      type: block.type
+      type: block.type,
+      originalLineHeightPx: measuredLineHeightCssPx,
+      textLength: displayStr.length
     });
 
     const adaptiveLineHeight =
@@ -2623,12 +2766,9 @@ export class ComicVisionEngine {
         fontWeight,
         fontStyle,
         lineHeight: adaptiveLineHeight,
-        minFontSize: (block.fontScale || 2) >= 3 ? 13 : 10,
-        maxFontSize: Math.max(targetFontSize * 1.15, 38),
-        maxExpandedWidth:
-          floodEnclosed && innerRect
-            ? Math.max(innerRect.w, bw * 1.15)
-            : Math.min(cssW * 0.42, Math.max(bw * 2.8, 150))
+        minFontSize: 9,
+        maxFontSize: Math.max(targetFontSize * 1.18, 42),
+        maxExpandedWidth: safeMaxExpandedW
       }
     );
 
@@ -2655,17 +2795,14 @@ export class ComicVisionEngine {
       floodEnclosed
     });
 
-    const checkOuter = rawInnerRect || innerRect;
-    const fitsCleanlyInsideFlood =
+    // Strict Round-Bubble Interior Snap: when flood-fill cleanly wiped an enclosed round speech/thought bubble,
+    // NEVER paint an overflowing white rectangle outside its black circular border!
+    const snapStrictlyInsideFlood =
       !expandedByWhiteScan &&
       !finalStyle.gradientStops &&
       floodEnclosed &&
-      innerRect &&
-      checkOuter &&
-      layout.layoutWidth <= checkOuter.w * 1.04 &&
-      layout.layoutHeight <= checkOuter.h * 1.04 &&
-      bx >= checkOuter.x - 12 &&
-      bx + bw <= checkOuter.x + checkOuter.w + 12;
+      Boolean(snappedInner) &&
+      isRoundBubble;
 
     if (finalStyle.backdropMode === "gradient" && finalStyle.gradientStops) {
       const gradInfo = {
@@ -2682,12 +2819,15 @@ export class ComicVisionEngine {
         ? null
         : this._sampleNarrationOrGradient(sampleCtx, sampleW, sampleH, block.box_2d, effectiveDarkBg, backdrop.fillHex);
       this._drawGuaranteedBackdrop(ctx, backdrop, fillInfo);
-    } else if (!fitsCleanlyInsideFlood) {
+    } else if (!snapStrictlyInsideFlood) {
       this._drawGuaranteedBackdrop(ctx, backdrop, null);
     }
 
-    const drawCenterX = fitsCleanlyInsideFlood ? innerRect.x + innerRect.w / 2 : backdrop.centerX;
-    const drawCenterY = fitsCleanlyInsideFlood ? innerRect.y + innerRect.h / 2 : backdrop.centerY;
+    const drawCenterX = snapStrictlyInsideFlood ? layoutArea.x + layoutArea.w / 2 : backdrop.centerX;
+    const drawCenterY = snapStrictlyInsideFlood ? layoutArea.y + layoutArea.h / 2 : backdrop.centerY;
+    const clipRect = snapStrictlyInsideFlood
+      ? { x: layoutArea.x - 1, y: layoutArea.y - 1, w: layoutArea.w + 2, h: layoutArea.h + 2 }
+      : { x: backdrop.x, y: backdrop.y, w: backdrop.w, h: backdrop.h };
 
     return {
       subtitle: false,
@@ -2704,15 +2844,17 @@ export class ComicVisionEngine {
       },
       drawCenterX,
       drawCenterY,
-      rect: fitsCleanlyInsideFlood
-        ? innerRect
+      clipRect,
+      rect: snapStrictlyInsideFlood
+        ? layoutArea
         : { x: backdrop.x, y: backdrop.y, w: backdrop.w, h: backdrop.h }
     };
   }
 
   /**
-   * Stage 2 of Group A rendering — Stroke-Behind-Fill Vietnamese Diacritics Safety:
-   * Always calls `strokeText(...)` BEFORE `fillText(...)` with `lineJoin = "round"`, `lineCap = "round"`!
+   * Stage 2 of Group A rendering — Stroke-Behind-Fill Vietnamese Diacritics Safety + Hard `ctx.clip()`:
+   * Always calls `ctx.beginPath(); ctx.rect(...); ctx.clip();` so NOT A SINGLE PIXEL
+   * of one bubble's translated text can ever spill onto a neighboring bubble!
    */
   _paintGroupAText(ctx, plan) {
     if (!plan) return;
@@ -2723,6 +2865,11 @@ export class ComicVisionEngine {
     }
 
     ctx.save();
+    if (plan.clipRect && typeof ctx.beginPath === "function" && typeof ctx.rect === "function" && typeof ctx.clip === "function") {
+      ctx.beginPath();
+      ctx.rect(plan.clipRect.x, plan.clipRect.y, plan.clipRect.w, plan.clipRect.h);
+      ctx.clip();
+    }
     ctx.font = plan.font;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -2848,7 +2995,7 @@ export class ComicVisionEngine {
       const scaleX = cssW / sampleW;
       const scaleY = cssH / sampleH;
 
-      const { outRgba, bgHex, enclosed, innerBounds } = buildBubbleWipePatch({
+      const { outRgba, bgHex, enclosed, innerBounds, inscribedBounds } = buildBubbleWipePatch({
         srcRgba: srcImg.data,
         patchW,
         patchH,
@@ -2870,6 +3017,7 @@ export class ComicVisionEngine {
 
       let innerRect = null;
       let rawInnerRect = null;
+      let inscribedRect = null;
       if (enclosed && innerBounds) {
         const iw = (innerBounds.x1 - innerBounds.x0) * scaleX;
         const ih = (innerBounds.y1 - innerBounds.y0) * scaleY;
@@ -2888,10 +3036,22 @@ export class ComicVisionEngine {
             w: iw * 0.88,
             h: ih * 0.88
           };
+          if (inscribedBounds) {
+            const insW = (inscribedBounds.x1 - inscribedBounds.x0) * scaleX;
+            const insH = (inscribedBounds.y1 - inscribedBounds.y0) * scaleY;
+            if (insW >= 18 && insH >= 16) {
+              inscribedRect = {
+                x: (wx0 + inscribedBounds.x0) * scaleX + insW * 0.03,
+                y: (wy0 + inscribedBounds.y0) * scaleY + insH * 0.03,
+                w: insW * 0.94,
+                h: insH * 0.94
+              };
+            }
+          }
         }
       }
 
-      return { bgHex, wiped: true, enclosed, innerRect, rawInnerRect };
+      return { bgHex, wiped: true, enclosed, innerRect, rawInnerRect, inscribedRect };
     } catch {
       return null;
     }
@@ -2997,7 +3157,7 @@ export class ComicVisionEngine {
    * ZERO background rectangles, ZERO blur, ZERO gradient — preserves 100% of artwork underneath!
    */
   _drawNoBoxSfxText(ctx, rec, block, x, y, w, h, fontFamily, cssW = 800, settings = null) {
-    const displayStr = String(block.translated || "").toLocaleUpperCase("vi-VN");
+    const displayStr = sanitizeBubbleText(block.translated || "").toLocaleUpperCase("vi-VN");
     const targetFontSize = computeOriginalScaleFontSize({
       boxWidth: w,
       boxHeight: h,

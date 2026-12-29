@@ -1,4 +1,5 @@
 import { normalizeHexColor, removeTrailingCommas } from "./json-parser.js";
+import { sanitizeBubbleText } from "./textSanitizer.js";
 
 const KIND_MAP = {
   s: "speech",
@@ -21,7 +22,7 @@ const KIND_MAP = {
 export function normalizeStreamBubble(item, includeSfx = true) {
   if (!item || typeof item !== "object") return null;
 
-  const translated = String(item.t ?? item.translated ?? item.text ?? "").trim();
+  const translated = sanitizeBubbleText(item.t ?? item.translated ?? item.text ?? "");
   if (!translated || /^NONE$/i.test(translated)) return null;
 
   const rawKind = String(item.k ?? item.type ?? "s").toLowerCase().trim();
@@ -44,7 +45,7 @@ export function normalizeStreamBubble(item, includeSfx = true) {
   const darkBg = item.d === 1 || item.d === true || item.darkBg === true;
   const defaultBg = darkBg ? "#111111" : "#ffffff";
   const defaultText = darkBg ? "#f8faf9" : "#111814";
-  const original = String(item.o ?? item.original ?? "").trim();
+  const original = sanitizeBubbleText(item.o ?? item.original ?? "");
   const sourceLang = String(item.l ?? item.sourceLang ?? item.lang ?? "")
     .trim()
     .toLowerCase();

@@ -76,11 +76,11 @@ class HomeFragment : Fragment() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        val openSettings = View.OnClickListener {
-            (activity as? MainActivity)?.switchToSettings()
+        val openAiHub = View.OnClickListener {
+            (activity as? MainActivity)?.switchToAiHub()
         }
-        binding.cardKeyStatus.setOnClickListener(openSettings)
-        binding.btnKeyCta.setOnClickListener(openSettings)
+        binding.cardKeyStatus.setOnClickListener(openAiHub)
+        binding.btnKeyCta.setOnClickListener(openAiHub)
 
         binding.cardWarpHelper.setOnClickListener { showWarpDnsDialog() }
     }
@@ -91,16 +91,18 @@ class HomeFragment : Fragment() {
     }
 
     private fun refreshKeyBanner() {
-        val count = (requireActivity().application as WipeApp).dataStore.getApiKeyCount()
+        val store = (requireActivity().application as WipeApp).dataStore
+        val count = store.getApiKeyCount()
+        val provider = store.getActiveProviderId().uppercase()
         if (count == 0) {
-            binding.tvKeyStatusTitle.text = "Chưa có Gemini API Key"
-            binding.tvKeyStatusSub.text = "Thêm 1 hoặc nhiều Key miễn phí để dịch siêu tốc không giới hạn."
+            binding.tvKeyStatusTitle.text = "Chưa có API Key (14+ nền tảng AI)"
+            binding.tvKeyStatusSub.text = "Bấm chọn Gemini / Groq / OpenRouter miễn phí để dịch siêu tốc."
             binding.btnKeyCta.text = getString(R.string.add_key_cta)
             binding.btnKeyCta.setTextColor(ContextCompat.getColor(requireContext(), R.color.accent_yellow))
         } else {
-            binding.tvKeyStatusTitle.text = "⚡ Sẵn sàng: $count Gemini API Key"
-            binding.tvKeyStatusSub.text = "Xoay vòng đa Key × Model 0ms khi gặp 429."
-            binding.btnKeyCta.text = "Quản lý"
+            binding.tvKeyStatusTitle.text = "⚡ AI chính: $provider · $count Key sẵn sàng"
+            binding.tvKeyStatusSub.text = "Xoay vòng 0ms đa Key × Model & tự đổi hãng khi cạn hạn mức."
+            binding.btnKeyCta.text = "Nền tảng AI"
             binding.btnKeyCta.setTextColor(ContextCompat.getColor(requireContext(), R.color.accent_emerald))
         }
     }

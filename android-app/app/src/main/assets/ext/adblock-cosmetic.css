@@ -1,0 +1,53 @@
+/* Wipe Gemini AdGuard-Grade Cosmetic Ad & Annoyance Hider */
+ins.adsbygoogle,
+iframe[src*="doubleclick.net"],
+iframe[src*="googlesyndication.com"],
+iframe[src*="exoclick.com"],
+iframe[src*="adsterra"],
+iframe[src*="mgid.com"],
+iframe[src*="taboola.com"],
+iframe[src*="outbrain.com"],
+iframe[src*="popads"],
+iframe[src*="admicro.vn"],
+div[id^="google_ads_iframe"],
+div[id*="taboola-"],
+div[class*="taboola-"],
+div[id*="mgid"],
+div[class*="mgid-"],
+.ad-banner:not([data-wipe-gemini-overlay]),
+.ads-banner:not([data-wipe-gemini-overlay]),
+.banner-ads:not([data-wipe-gemini-overlay]),
+.ad-sticky-bottom:not([data-wipe-gemini-overlay]),
+.sticky-ad:not([data-wipe-gemini-overlay]),
+.floating-ad:not([data-wipe-gemini-overlay]),
+.floating-ads:not([data-wipe-gemini-overlay]),
+.ads-floating:not([data-wipe-gemini-overlay]),
+.popup-ads:not([data-wipe-gemini-overlay]),
+.catfish-ad:not([data-wipe-gemini-overlay]),
+.catfish-banner:not([data-wipe-gemini-overlay]),
+#catfish:not([data-wipe-gemini-overlay]),
+#catfish-ad:not([data-wipe-gemini-overlay]),
+.balloon-ad:not([data-wipe-gemini-overlay]),
+.sidebar-ads:not([data-wipe-gemini-overlay]),
+.anti-adblock:not([data-wipe-gemini-overlay]),
+.adblock-modal:not([data-wipe-gemini-overlay]),
+#adblock-notice:not([data-wipe-gemini-overlay]),
+.fc-ab-root:not([data-wipe-gemini-overlay]),
+a[href*="1xbet"] img,
+a[href*="8xbet"] img,
+a[href*="kubet"] img,
+a[href*="jun88"] img,
+a[href*="hi88"] img,
+a[href*="789bet"] img,
+a[href*="f8bet"] img,
+a[href*="shbet"] img,
+a[href*="sunwin"] img,
+a[href*="go88"] img {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  height: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+}

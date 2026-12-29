@@ -1,3 +1,5 @@
+import { sanitizeBubbleText } from "./textSanitizer.js";
+
 /**
  * Fault-tolerant JSON parser for Gemini structured outputs.
  * Handles markdown fences, leading/trailing chatter, trailing commas,
@@ -193,8 +195,8 @@ export function normalizeVisionBlocks(parsed, includeSfx = true) {
 
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
-    const translated = String(item.t ?? item.translated ?? item.text ?? "").trim();
-    const original = String(item.o ?? item.original ?? "").trim();
+    const translated = sanitizeBubbleText(item.t ?? item.translated ?? item.text ?? "");
+    const original = sanitizeBubbleText(item.o ?? item.original ?? "");
     const sourceLang = String(item.l ?? item.sourceLang ?? item.lang ?? "")
       .trim()
       .toLowerCase();

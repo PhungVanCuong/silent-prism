@@ -145,6 +145,44 @@ textarea {
   padding: 0 14px !important;
   border-radius: 12px !important;
   font-size: 13.5px !important;
+  background-color: #1e293b !important;
+  color: #f8fafc !important;
+  border: 1px solid #475569 !important;
+}
+
+.btn.primary {
+  background-color: #065f46 !important;
+  border-color: #34d399 !important;
+  color: #ffffff !important;
+}
+
+.btn.warn {
+  background-color: #991b1b !important;
+  border-color: #f87171 !important;
+  color: #ffffff !important;
+}
+
+.filter-pill {
+  min-height: 40px !important;
+  padding: 6px 14px !important;
+  font-size: 13px !important;
+  background-color: #1e293b !important;
+  color: #f8fafc !important;
+  border: 1px solid #475569 !important;
+}
+
+.filter-pill.active {
+  background-color: #065f46 !important;
+  border-color: #34d399 !important;
+  color: #ffffff !important;
+}
+
+.uni-key-controls {
+  grid-template-columns: 1fr 1fr !important;
+}
+
+.uni-key-controls input {
+  grid-column: 1 / -1 !important;
 }
 
 .chk {
@@ -255,3 +293,27 @@ textarea {
   color: var(--amber-ink);
   line-height: 1.45;
 }
+
+/* Multi-Provider AI Hub Mobile Polish (Fumetto Dark Glass) */
+.providers-grid {
+  display: grid !important;
+  grid-template-columns: 1fr !important;
+  gap: 10px !important;
+}
+
+.provider-card {
+  border-radius: 14px !important;
+  padding: 13px !important;
+}
+
+.filter-pill {
+  min-height: 40px !important;
+  padding: 6px 14px !important;
+  font-size: 13px !important;
+}
+
+.tier-badge {
+  font-size: 11px !important;
+  padding: 3px 8px !important;
+}
+

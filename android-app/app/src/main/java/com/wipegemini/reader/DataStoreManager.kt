@@ -105,14 +105,139 @@ class DataStoreManager(context: Context) {
         val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return 0
         return try {
             val settings = JSONObject(raw)
-            val arr = settings.optJSONArray("apiKeys") ?: return 0
             var count = 0
-            for (i in 0 until arr.length()) {
-                if (arr.optString(i).trim().isNotEmpty()) count++
+            val seen = HashSet<String>()
+            val uKeys = settings.optJSONArray("universalKeys")
+            if (uKeys != null) {
+                for (i in 0 until uKeys.length()) {
+                    val item = uKeys.optJSONObject(i) ?: continue
+                    if (!item.optBoolean("enabled", true)) continue
+                    val k = item.optString("apiKey").trim()
+                    if (k.isNotEmpty() && seen.add(k)) count++
+                }
+            }
+            val arr = settings.optJSONArray("apiKeys")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val k = arr.optString(i).trim()
+                    if (k.isNotEmpty() && seen.add(k)) count++
+                }
+            }
+            val pConfigs = settings.optJSONObject("providerConfigs")
+            if (pConfigs != null) {
+                val pKeys = pConfigs.keys()
+                while (pKeys.hasNext()) {
+                    val cfg = pConfigs.optJSONObject(pKeys.next()) ?: continue
+                    val ka = cfg.optJSONArray("apiKeys") ?: continue
+                    for (i in 0 until ka.length()) {
+                        val k = ka.optString(i).trim()
+                        if (k.isNotEmpty() && seen.add(k)) count++
+                    }
+                }
             }
             count
         } catch (_: Exception) {
             0
+        }
+    }
+
+    fun getActiveProviderId(): String {
+        val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return "gemini"
+        return try {
+            JSONObject(raw).optString("activeProvider", "gemini").ifBlank { "gemini" }
+        } catch (_: Exception) {
+            "gemini"
+        }
+    }
+
+    fun isAdblockEnabled(): Boolean {
+        val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return true
+        return try {
+            JSONObject(raw).optBoolean("adblockEnabled", true)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun getAdblockWhitelist(): List<String> = readSettingsStringArray("adblockWhitelist")
+
+    fun getAdblockCustomRules(): List<String> = readSettingsStringArray("adblockCustomRules")
+
+    fun getAdblockCategories(): Map<String, Boolean> {
+        val defaults = linkedMapOf(
+            "base" to true,
+            "vietnam" to true,
+            "privacy" to true,
+            "annoyances" to true,
+            "popunder" to true,
+            "custom" to true
+        )
+        val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return defaults
+        return try {
+            val cats = JSONObject(raw).optJSONObject("adblockCategories") ?: return defaults
+            for (k in defaults.keys.toList()) {
+                defaults[k] = cats.optBoolean(k, true)
+            }
+            defaults
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
+    fun setAdblockCategory(categoryId: String, enabled: Boolean): String {
+        val next = JSONObject()
+        for ((k, v) in getAdblockCategories()) {
+            next.put(k, if (k == categoryId) enabled else v)
+        }
+        return updateSettingsPartial(JSONObject().put("adblockCategories", next))
+    }
+
+    fun addAdblockCustomRule(rule: String): String {
+        val clean = rule.trim()
+        if (clean.isEmpty()) return "{}"
+        val list = getAdblockCustomRules().toMutableList()
+        if (!list.contains(clean)) list.add(clean)
+        val arr = JSONArray()
+        for (item in list) arr.put(item)
+        return updateSettingsPartial(JSONObject().put("adblockCustomRules", arr))
+    }
+
+    fun toggleAdblockWhitelist(host: String): Boolean {
+        val clean = host.trim().lowercase().removePrefix("www.")
+        if (clean.isEmpty()) return false
+        val current = getAdblockWhitelist().map { it.trim().lowercase().removePrefix("www.") }.toMutableList()
+        val added = if (current.contains(clean)) {
+            current.removeAll { it == clean }
+            false
+        } else {
+            current.add(clean)
+            true
+        }
+        val arr = JSONArray()
+        for (item in current.distinct()) arr.put(item)
+        updateSettingsPartial(JSONObject().put("adblockWhitelist", arr))
+        return added
+    }
+
+    fun getThemeMode(): String = appPrefs.getString(KEY_THEME_MODE, "dark") ?: "dark"
+
+    fun setThemeMode(mode: String) {
+        val clean = if (mode in listOf("dark", "amoled", "light")) mode else "dark"
+        appPrefs.edit().putString(KEY_THEME_MODE, clean).apply()
+    }
+
+    private fun readSettingsStringArray(field: String): List<String> {
+        val raw = extPrefs.getString(SETTINGS_KEY, null) ?: return emptyList()
+        return try {
+            val arr = JSONObject(raw).optJSONArray(field) ?: return emptyList()
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) out.add(s)
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -244,6 +369,7 @@ class DataStoreManager(context: Context) {
         private const val PREFS_APP = "wipe_gemini_app_prefs"
         private const val KEY_HISTORY = "reading_history"
         private const val KEY_BOOKMARKS = "bookmarks"
+        private const val KEY_THEME_MODE = "app_theme_mode"
         private const val MAX_HISTORY = 80
 
         fun extractDomain(url: String): String {
