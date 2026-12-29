@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" width="1160" height="540">
+  <rect width="1160" height="540" rx="18" fill="#0B0F19"/>
+  <rect x="2" y="2" width="1156" height="536" rx="16" fill="none" stroke="#1F2937" stroke-width="2"/>
+
+  <text x="580" y="40" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="22" font-weight="800">So Sánh Thực Tế: Ảnh Truyện Gốc → Bản Dịch Wipe Giữ Viền &amp; Phối Màu Tự Động</text>
+
+  <!-- LEFT: BEFORE -->
+  <g transform="translate(36, 66)">
+    <rect width="510" height="440" rx="14" fill="#131B2B" stroke="#475569" stroke-width="1.5"/>
+    <rect x="14" y="12" width="218" height="28" rx="14" fill="#334155"/>
+    <text x="123" y="31" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="800">TRƯỚC KHI DỊCH (BẢN GỐC)</text>
+
+    <!-- Comic page artwork mock -->
+    <rect x="18" y="50" width="474" height="372" rx="10" fill="#CBD5E1"/>
+    <!-- Dark panel top-right -->
+    <rect x="258" y="60" width="224" height="174" rx="6" fill="#0F172A"/>
+    <!-- Action lines panel bottom -->
+    <rect x="28" y="246" width="454" height="166" rx="6" fill="#334155"/>
+
+    <!-- White round speech bubble (original EN) -->
+    <ellipse cx="136" cy="144" rx="94" ry="66" fill="#FFFFFF" stroke="#09090B" stroke-width="4"/>
+    <text x="136" y="132" text-anchor="middle" fill="#111111" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">THAT'S THE WORK</text>
+    <text x="136" y="154" text-anchor="middle" fill="#111111" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">OF A HERO,</text>
+    <text x="136" y="176" text-anchor="middle" fill="#111111" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">ALL RIGHT.</text>
+
+    <!-- Pure black dark bubble -->
+    <ellipse cx="370" cy="144" rx="94" ry="56" fill="#09090B" stroke="#E2E8F0" stroke-width="2.5"/>
+    <text x="370" y="138" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">IT'S ALL OVER</text>
+    <text x="370" y="160" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">FOR YOU NOW!</text>
+
+    <!-- RPG Box -->
+    <rect x="44" y="266" width="218" height="72" rx="6" fill="#0B192C" stroke="#38BDF8" stroke-width="2.5"/>
+    <text x="153" y="294" text-anchor="middle" fill="#7DD3FC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="14" font-weight="800">[SYSTEM]</text>
+    <text x="153" y="320" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="16" font-weight="800">EXP1 【Toyota】</text>
+
+    <!-- SFX on art -->
+    <text x="374" y="346" text-anchor="middle" fill="#FFFFFF" stroke="#09090B" stroke-width="6" paint-order="stroke" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="36" font-weight="900" font-style="italic">WHACK!!</text>
+  </g>
+
+  <!-- CENTER ARROW -->
+  <g transform="translate(556, 250)">
+    <circle cx="24" cy="24" r="24" fill="#065F46" stroke="#34D399" stroke-width="2"/>
+    <text x="24" y="32" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="24" font-weight="900">→</text>
+  </g>
+
+  <!-- RIGHT: AFTER -->
+  <g transform="translate(614, 66)">
+    <rect width="510" height="440" rx="14" fill="#0D1F1B" stroke="#10B981" stroke-width="2"/>
+    <rect x="14" y="12" width="290" height="28" rx="14" fill="#065F46"/>
+    <text x="159" y="31" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="800">SAU KHI DỊCH (WIPE GIỮ VIỀN • 1:1)</text>
+
+    <!-- Comic page artwork mock (identical art!) -->
+    <rect x="18" y="50" width="474" height="372" rx="10" fill="#CBD5E1"/>
+    <rect x="258" y="60" width="224" height="174" rx="6" fill="#0F172A"/>
+    <rect x="28" y="246" width="454" height="166" rx="6" fill="#334155"/>
+
+    <!-- White round bubble wiped cleanly inside border (SmartBubbleInteriorSnap) -->
+    <ellipse cx="136" cy="144" rx="94" ry="66" fill="#FFFFFF" stroke="#09090B" stroke-width="4"/>
+    <text x="136" y="130" text-anchor="middle" fill="#111111" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15.5" font-weight="800">ĐÚNG LÀ CÔNG</text>
+    <text x="136" y="152" text-anchor="middle" fill="#111111" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15.5" font-weight="800">LAO CỦA ANH</text>
+    <text x="136" y="174" text-anchor="middle" fill="#111111" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15.5" font-weight="800">HÙNG RỒI ĐẤY.</text>
+
+    <!-- Pure black dark bubble -> #FFE600 bright yellow text + #09090B outline! -->
+    <ellipse cx="370" cy="144" rx="94" ry="56" fill="#111111" stroke="#E2E8F0" stroke-width="2.5"/>
+    <text x="370" y="138" text-anchor="middle" fill="#FFE600" stroke="#09090B" stroke-width="4" paint-order="stroke" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="16" font-weight="900">KẾT THÚC CHO</text>
+    <text x="370" y="162" text-anchor="middle" fill="#FFE600" stroke="#09090B" stroke-width="4" paint-order="stroke" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="16" font-weight="900">NGƯƠI RỒI!</text>
+
+    <!-- RPG Box proportional scale -->
+    <rect x="44" y="266" width="218" height="72" rx="6" fill="#0B192C" stroke="#38BDF8" stroke-width="2.5"/>
+    <text x="153" y="293" text-anchor="middle" fill="#FFE600" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="14" font-weight="800">[HỆ THỐNG]</text>
+    <text x="153" y="320" text-anchor="middle" fill="#F0F9FF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="17" font-weight="800">KN 1 【Toyota】</text>
+
+    <!-- No-Box Stroked SFX directly over artwork (0 ugly rectangle!) -->
+    <text x="374" y="346" text-anchor="middle" fill="#FFE600" stroke="#09090B" stroke-width="7" paint-order="stroke" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="38" font-weight="900" font-style="italic">BỤP!!</text>
+
+    <!-- Callout pills at bottom -->
+    <rect x="26" y="382" width="144" height="24" rx="12" fill="#065F46"/>
+    <text x="98" y="398" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">✓ Giữ viền bóng 100%</text>
+    <rect x="180" y="382" width="146" height="24" rx="12" fill="#F59E0B"/>
+    <text x="253" y="398" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="800">✓ Nền đen chữ #FFE600</text>
+    <rect x="336" y="382" width="144" height="24" rx="12" fill="#1E293B" stroke="#38BDF8"/>
+    <text x="408" y="398" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">✓ SFX không khung che</text>
+  </g>
+</svg>

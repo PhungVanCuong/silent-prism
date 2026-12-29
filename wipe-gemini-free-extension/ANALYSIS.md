@@ -1,4 +1,6 @@
-# Báo cáo Phân tích Sản phẩm & Kiến trúc — Wipe Gemini Free Edition
+# Báo cáo Phân tích Sản phẩm & Kiến trúc Ban Đầu — Wipe Gemini Free (Lưu trữ Giai đoạn 0)
+
+> **Lưu ý lịch sử:** Đây là báo cáo khảo sát tham chiếu ban đầu (Giai đoạn 0, thực hiện trước khi viết mã nguồn v1.0.0). Ở phiên bản hiện hành (**v2.1.0**), dự án đã nâng cấp thành **ứng dụng chuyên biệt 100% dịch truyện tranh** (đã loại bỏ chế độ dịch văn bản web thường / popup bôi đen để đảm bảo Zero-Footprint), mở rộng lên **18 nền tảng AI hợp nhất**, **chặn quảng cáo 6 nhóm chuẩn AdGuard**, **Audio Chị Google 1x–3x**, và đóng gói **App Android `.APK` chuẩn Fumetto có tự động cập nhật từ GitHub**. Xem tài liệu cập nhật mới nhất tại [README.md gốc](../README.md).
 
 Tài liệu này tổng hợp kết quả khảo sát thực nghiệm bằng công cụ **REA (`morluto/rea`, CLI `rea-agents@7.2.0`)** trước khi triển khai mã nguồn Chrome Extension Manifest V3.
 

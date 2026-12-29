@@ -281,23 +281,50 @@ open class SettingsFragment : Fragment() {
         fun getAppVersion(): String = BuildConfig.VERSION_NAME
 
         @JavascriptInterface
+        fun getCachedUpdateStatus(): String {
+            val info = GitHubUpdateManager.lastResult ?: return "{}"
+            return buildUpdatePayloadJson(info).toString()
+        }
+
+        @JavascriptInterface
         fun checkAppUpdate() {
             lifecycleScope.launch {
-                val res = UpdateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)
-                val payload = JSONObject()
-                    .put("hasUpdate", res.hasUpdate)
-                    .put("latestTag", res.latestTag)
-                    .put("apkUrl", res.apkDownloadUrl ?: "")
-                    .put("releaseUrl", res.releasePageUrl)
-                if (res.error != null) payload.put("error", res.error)
-
+                val ctx = context ?: return@launch
+                val info = GitHubUpdateManager.checkForUpdates(ctx, force = true)
+                (activity as? MainActivity)?.refreshUpdateBadge(info)
+                val payload = buildUpdatePayloadJson(info)
                 val js = "window.__androidOnUpdateCheckResult && window.__androidOnUpdateCheckResult(${JSONObject.quote(payload.toString())});"
                 _binding?.webviewSettings?.evaluateJavascript(js, null)
 
-                if (res.hasUpdate && !res.apkDownloadUrl.isNullOrBlank()) {
-                    openExternal(res.apkDownloadUrl)
+                if (info.hasUpdate) {
+                    activity?.let { act -> GitHubUpdateManager.showUpdateDialog(act, info) }
                 }
             }
+        }
+
+        private fun buildUpdatePayloadJson(info: AppUpdateInfo): JSONObject {
+            val recentArr = org.json.JSONArray()
+            for (r in info.recentReleases.take(5)) {
+                recentArr.put(
+                    JSONObject()
+                        .put("tag", r.tag)
+                        .put("name", r.name)
+                        .put("publishedAt", r.publishedAt)
+                        .put("htmlUrl", r.htmlUrl)
+                )
+            }
+            val payload = JSONObject()
+                .put("hasUpdate", info.hasUpdate)
+                .put("currentVersion", info.currentVersion)
+                .put("latestTag", info.latestTag)
+                .put("latestVersion", info.latestVersion)
+                .put("apkUrl", info.apkDownloadUrl ?: "")
+                .put("sizeMb", info.formattedSizeMb)
+                .put("publishedAt", info.publishedAt)
+                .put("releaseUrl", info.releasePageUrl)
+                .put("recentReleases", recentArr)
+            if (info.error != null) payload.put("error", info.error)
+            return payload
         }
 
         @JavascriptInterface

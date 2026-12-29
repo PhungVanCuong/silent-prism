@@ -19,6 +19,10 @@ android-app/app/build/
 android-app/build/
 android-app/local.properties
 dist-apk/
+dist-release/
+
+# Chrome runtime-generated DNR indexed rulesets (when loaded unpacked)
+_metadata/
 
 # OS & editor artifacts
 .DS_Store

@@ -1,4 +1,5 @@
 import {
+  APP_VERSION,
   OVERLAY_MODES,
   COMIC_FONTS,
   TTS_AUDIO_MODES,
@@ -868,6 +869,8 @@ function populateForm() {
 async function init() {
   const res = await sendMessageSafe({ type: "GET_SETTINGS" });
   settings = res.settings;
+  const brandSub = document.querySelector(".brand span");
+  if (brandSub && APP_VERSION) brandSub.textContent = `v${APP_VERSION} • FREE 0 XU · 18+ AI Pool`;
   universalKeyStatus = res.universalKeyStatus || [];
   poolMetrics = res.poolMetrics || null;
   const usageRes = await sendMessageSafe({ type: "GET_AI_USAGE" }).catch(() => null);

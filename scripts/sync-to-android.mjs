@@ -557,11 +557,15 @@ ${moduleEntries.join(",\n")}
 }
 
 import { pathToFileURL } from "node:url";
+import { syncVersionAcrossProject } from "./sync-version.mjs";
 
 async function main() {
   if (!fs.existsSync(EXT_DIR)) {
     throw new Error(`Missing source extension directory: ${EXT_DIR}`);
   }
+
+  const verInfo = syncVersionAcrossProject();
+  console.log(`[sync-to-android] Version synchronized: v${verInfo.version} (code ${verInfo.versionCode}, repo ${verInfo.repoSlug})`);
 
   cleanSyncedEntries(ANDROID_EXT_DIR);
 
@@ -650,6 +654,7 @@ async function main() {
     "src/shared/colorContrastEngine.js",
     "src/shared/tts-engine.js",
     "src/shared/smooth-camera.js",
+    "src/shared/semver.js",
     "assets/fonts/baloo2-800-vi.woff2",
     "assets/fonts/nunito-700-vi.woff2",
     "assets/fonts/mali-700-vi.woff2",

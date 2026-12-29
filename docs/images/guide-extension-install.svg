@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 320" width="1160" height="320">
+  <rect width="1160" height="320" rx="18" fill="#0B0F19"/>
+  <rect x="2" y="2" width="1156" height="316" rx="16" fill="none" stroke="#1E293B" stroke-width="2"/>
+  <text x="580" y="42" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="20" font-weight="800">💻 Hướng Dẫn 4 Bước Cài Chrome Extension Trên PC (Chrome / Edge / Brave / Cốc Cốc)</text>
+
+  <!-- Step 1 -->
+  <g transform="translate(30, 68)">
+    <rect width="256" height="222" rx="14" fill="#111827" stroke="#10B981" stroke-width="1.5"/>
+    <circle cx="36" cy="36" r="18" fill="#065F46"/>
+    <text x="36" y="42" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="900">1</text>
+    <text x="64" y="41" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">Tải File .ZIP</text>
+    <rect x="18" y="68" width="220" height="44" rx="10" fill="#065F46"/>
+    <text x="128" y="95" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="800">⬇ chrome-extension-latest.zip</text>
+    <text x="18" y="138" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Bấm nút tải trực tiếp ngay</text>
+    <text x="18" y="158" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">đầu trang README này để</text>
+    <text x="18" y="178" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">nhận bản mới nhất (v2.1.0).</text>
+  </g>
+
+  <!-- Step 2 -->
+  <g transform="translate(310, 68)">
+    <rect width="256" height="222" rx="14" fill="#111827" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="36" cy="36" r="18" fill="#1E293B" stroke="#34D399"/>
+    <text x="36" y="42" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="900">2</text>
+    <text x="64" y="41" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">Giải Nén Thư Mục</text>
+    <rect x="18" y="68" width="220" height="44" rx="10" fill="#1E293B" stroke="#475569"/>
+    <text x="128" y="95" text-anchor="middle" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="700">📁 Extract → wipe-extension/</text>
+    <text x="18" y="138" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Giải nén ra 1 thư mục cố</text>
+    <text x="18" y="158" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">định (bên trong có sẵn file</text>
+    <text x="18" y="178" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">manifest.json).</text>
+  </g>
+
+  <!-- Step 3 -->
+  <g transform="translate(590, 68)">
+    <rect width="256" height="222" rx="14" fill="#111827" stroke="#334155" stroke-width="1.5"/>
+    <circle cx="36" cy="36" r="18" fill="#1E293B" stroke="#34D399"/>
+    <text x="36" y="42" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="900">3</text>
+    <text x="64" y="41" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">Bật Developer Mode</text>
+    <rect x="18" y="68" width="220" height="44" rx="10" fill="#1E293B" stroke="#475569"/>
+    <text x="128" y="95" text-anchor="middle" fill="#38BDF8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="700">chrome://extensions</text>
+    <text x="18" y="138" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Mở trang quản lý tiện ích,</text>
+    <text x="18" y="158" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">gạt công tắc Developer mode</text>
+    <text x="18" y="178" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="700">ở góc trên bên phải sang BẬT.</text>
+  </g>
+
+  <!-- Step 4 -->
+  <g transform="translate(870, 68)">
+    <rect width="260" height="222" rx="14" fill="#111827" stroke="#F59E0B" stroke-width="1.5"/>
+    <circle cx="36" cy="36" r="18" fill="#F59E0B"/>
+    <text x="36" y="42" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="900">4</text>
+    <text x="64" y="41" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">Load Unpacked</text>
+    <rect x="18" y="68" width="224" height="44" rx="10" fill="#F59E0B"/>
+    <text x="130" y="95" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="900">📂 Chọn thư mục vừa giải nén</text>
+    <text x="18" y="138" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Bấm Load unpacked → chọn</text>
+    <text x="18" y="158" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">thư mục chứa manifest.json →</text>
+    <text x="18" y="178" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="700">Ghim icon &amp; dán API Key dùng ngay!</text>
+  </g>
+</svg>

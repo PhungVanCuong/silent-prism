@@ -1,0 +1,15 @@
+{
+  "version": "2.1.0",
+  "versionCode": 210,
+  "releaseDate": "2026-12-29",
+  "repo": "PhungVanCuong/silent-prism",
+  "author": "Phùng Văn Cường",
+  "email": "cuongphung1810@gmail.com",
+  "highlights": [
+    "Hợp nhất Universal Multi-AI Key Pool (chạy song song 18+ hãng AI & Key Proxy mua ngoài, tự nhận diện tiền tố, failover 0ms)",
+    "Khử đè chữ 100%, sửa triệt để lỗi \\N/\\n, SmartBubbleInteriorSnap khớp sát bóng thoại tròn & tỷ lệ cỡ chữ theo pixel gốc",
+    "Chặn quảng cáo 6 nhóm chuẩn AdGuard (xóa tham số utm_*/fbclid/gclid, Element Picker & Nhật ký lọc cho cả Extension + Android APK)",
+    "Audio Chị Google song ngữ 1.0x–3.0x đọc chuẩn viết tắt (EXP, Lv., HP, MP, CEO) & tự chuyển giọng tên riêng đa ngôn ngữ",
+    "Thanh Toolbar Android 1 hàng chuẩn Fumetto không che tìm kiếm + Hệ thống tự động báo & tải cập nhật phiên bản ngay trong APK"
+  ]
+}

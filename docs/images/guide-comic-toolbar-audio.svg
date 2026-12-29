@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 510" width="1160" height="510">
+  <rect width="1160" height="510" rx="18" fill="#0B0F19"/>
+  <rect x="2" y="2" width="1156" height="506" rx="16" fill="none" stroke="#1E293B" stroke-width="2"/>
+  <text x="580" y="38" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="20" font-weight="800">🎛 Chú Thích Thanh Công Cụ Nổi &amp; Bảng Audio Chị Google Song Ngữ (Tương Phản Chuẩn WCAG AAA)</text>
+
+  <!-- AUDIO PANEL MOCK (TOP RIGHT) -->
+  <g transform="translate(650, 62)">
+    <rect width="460" height="226" rx="16" fill="#0F172A" stroke="#EAB308" stroke-width="2"/>
+    <text x="18" y="30" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="14" font-weight="800">🔊 Audio Chị Google Song Ngữ (1x–3x)</text>
+    <rect x="416" y="12" width="28" height="24" rx="6" fill="#1E293B" stroke="#475569"/>
+    <text x="430" y="28" text-anchor="middle" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">✕</text>
+
+    <!-- Mode select + Camera toggle -->
+    <rect x="18" y="46" width="256" height="34" rx="8" fill="#1E293B" stroke="#475569"/>
+    <text x="32" y="68" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="600">Tiếng Việt (Chị Google) ▾</text>
+    <rect x="284" y="46" width="158" height="34" rx="8" fill="#F59E0B" stroke="#FDE047"/>
+    <text x="363" y="68" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">🎥 Lia khung: Bật</text>
+
+    <!-- Direction row (high contrast!) -->
+    <text x="18" y="106" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12">Hướng đọc</text>
+    <rect x="94" y="88" width="110" height="28" rx="7" fill="#065F46" stroke="#34D399"/>
+    <text x="149" y="106" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">Auto</text>
+    <rect x="212" y="88" width="110" height="28" rx="7" fill="#1E293B" stroke="#475569"/>
+    <text x="267" y="106" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">T→P</text>
+    <rect x="330" y="88" width="112" height="28" rx="7" fill="#1E293B" stroke="#475569"/>
+    <text x="386" y="106" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">P→T</text>
+
+    <!-- Transport buttons -->
+    <rect x="18" y="126" width="44" height="34" rx="8" fill="#1E293B" stroke="#475569"/>
+    <text x="40" y="148" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="700">⏮</text>
+    <rect x="70" y="126" width="96" height="34" rx="8" fill="#065F46" stroke="#34D399"/>
+    <text x="118" y="148" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="800">▶ Phát</text>
+    <rect x="174" y="126" width="44" height="34" rx="8" fill="#1E293B" stroke="#475569"/>
+    <text x="196" y="148" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="700">⏭</text>
+    <rect x="226" y="126" width="44" height="34" rx="8" fill="#991B1B" stroke="#F87171"/>
+    <text x="248" y="148" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="800">⏹</text>
+    <text x="442" y="148" text-anchor="end" fill="#FEF08A" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5" font-weight="700">303 câu</text>
+
+    <!-- Speed presets (all crisp #F8FAFC on #1E293B; active #09090B on #F59E0B!) -->
+    <g transform="translate(18, 174)">
+      <rect width="66" height="30" rx="7" fill="#1E293B" stroke="#475569"/><text x="33" y="20" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">1x</text>
+      <rect x="72" width="66" height="30" rx="7" fill="#1E293B" stroke="#475569"/><text x="105" y="20" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">1.25x</text>
+      <rect x="144" width="66" height="30" rx="7" fill="#F59E0B" stroke="#FDE047"/><text x="177" y="20" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">1.5x</text>
+      <rect x="216" width="66" height="30" rx="7" fill="#1E293B" stroke="#475569"/><text x="249" y="20" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">2x</text>
+      <rect x="288" width="66" height="30" rx="7" fill="#1E293B" stroke="#475569"/><text x="321" y="20" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">2.5x</text>
+      <rect x="360" width="64" height="30" rx="7" fill="#1E293B" stroke="#475569"/><text x="392" y="20" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">3x</text>
+    </g>
+  </g>
+
+  <!-- LEFT LEGEND BOX FOR AUDIO -->
+  <g transform="translate(42, 68)">
+    <rect width="576" height="216" rx="14" fill="#111827" stroke="#334155" stroke-width="1.5"/>
+    <text x="20" y="32" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">📌 Ý Nghĩa Các Điều Khiển Audio &amp; Thanh Công Cụ</text>
+    <text x="20" y="62" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">• <tspan fill="#FDE047" font-weight="700">Chế độ đọc (4 kiểu):</tspan> Tiếng Việt / Gốc→Việt / Việt→Gốc / Chỉ gốc</text>
+    <text x="20" y="88" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">• <tspan fill="#34D399" font-weight="700">Hướng đọc (Auto / T→P / P→T):</tspan> Manhwa đọc T→P, Manga Nhật đọc P→T</text>
+    <text x="20" y="114" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">• <tspan fill="#F59E0B" font-weight="700">🎥 Lia khung 60fps:</tspan> Tự cuộn êm mượt theo khung vàng ô thoại đang đọc</text>
+    <text x="20" y="140" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">• <tspan fill="#38BDF8" font-weight="700">▶ Dịch tiếp:</tspan> Quét dịch nốt toàn bộ ảnh còn sót (bỏ qua 100% ảnh đã xong)</text>
+    <text x="20" y="166" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">• <tspan fill="#FDE047" font-weight="700">📸 Quét màn hình:</tspan> Chụp nét cao vùng đang xem để dịch bù trang khóa Canvas</text>
+    <text x="20" y="192" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">• <tspan fill="#FCA5A5" font-weight="700">⚠ Ảnh lỗi:</tspan> Nhảy thẳng tới ảnh lỗi #N &amp; chỉ dịch lại đúng ảnh lỗi đó</text>
+  </g>
+
+  <!-- FLOATING DOCK BAR MOCK (BOTTOM) -->
+  <g transform="translate(42, 320)">
+    <rect width="1076" height="58" rx="29" fill="#0B1411" stroke="#EAB308" stroke-width="1.8"/>
+    <text x="24" y="34" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="16">⠿</text>
+    <rect x="44" y="13" width="84" height="32" rx="16" fill="#065F46" stroke="#34D399"/><text x="86" y="33" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">Đang bật</text>
+    <rect x="136" y="13" width="38" height="32" rx="16" fill="#1E293B" stroke="#475569"/><text x="155" y="33" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">👁</text>
+    <rect x="182" y="13" width="80" height="32" rx="16" fill="#1E293B" stroke="#475569"/><text x="222" y="33" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">Auto ▾</text>
+    <rect x="270" y="13" width="96" height="32" rx="16" fill="#064E3B" stroke="#34D399"/><text x="318" y="33" text-anchor="middle" fill="#ECFDF5" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">▶ Dịch tiếp</text>
+    <rect x="374" y="13" width="128" height="32" rx="16" fill="#422006" stroke="#FACC15"/><text x="438" y="33" text-anchor="middle" fill="#FEF08A" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">📸 Quét màn hình</text>
+    <rect x="510" y="13" width="82" height="32" rx="16" fill="#9A3412" stroke="#FB923C"/><text x="551" y="33" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5" font-weight="800">⚠ 1 lỗi ▾</text>
+    <rect x="600" y="13" width="44" height="32" rx="16" fill="#1E293B" stroke="#475569"/><text x="622" y="33" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="700">NV</text>
+    <rect x="652" y="13" width="64" height="32" rx="16" fill="#F59E0B" stroke="#FDE047"/><text x="684" y="33" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">🔊 1.5x</text>
+    <rect x="724" y="14" width="174" height="30" rx="15" fill="#1E293B" stroke="#EAB308"/><text x="811" y="33" text-anchor="middle" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11" font-weight="700">⚡ 4 Keys (3 AI) • 8 luồng</text>
+    <text x="974" y="33" text-anchor="middle" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">Đã dịch 42/42 ✓</text>
+    <rect x="1034" y="13" width="30" height="32" rx="15" fill="#1E293B" stroke="#475569"/><text x="1049" y="33" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">—</text>
+  </g>
+
+  <!-- Callout labels underneath dock -->
+  <g fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5" font-weight="700">
+    <text x="86" y="404" text-anchor="middle">Bật/Tắt</text>
+    <text x="155" y="404" text-anchor="middle">Soi gốc</text>
+    <text x="222" y="404" text-anchor="middle">4 kiểu chữ</text>
+    <text x="318" y="404" text-anchor="middle">Dịch nốt sót</text>
+    <text x="438" y="404" text-anchor="middle">Chụp dịch bù</text>
+    <text x="551" y="404" text-anchor="middle">Định vị lỗi</text>
+    <text x="622" y="404" text-anchor="middle">Xưng hô</text>
+    <text x="684" y="404" text-anchor="middle">Mở Audio</text>
+    <text x="811" y="404" text-anchor="middle">Trạng thái Multi-AI Pool</text>
+    <text x="974" y="404" text-anchor="middle">Tiến độ chương</text>
+  </g>
+  <text x="580" y="468" text-anchor="middle" fill="#CBD5E1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13">🛡 Kèm Khiên AdGuard 6 nhóm + Nút "🎯 Chọn chặn phần tử" ngay trong Popup Extension &amp; Menu ⋮ trên Android</text>
+</svg>

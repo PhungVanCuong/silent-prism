@@ -1,4 +1,6 @@
-# FUMETTO_UI_SPEC.md — Đặc Tả Giao Diện Android Chuẩn Fumetto (Material 3 Touch-First)
+# FUMETTO_UI_SPEC.md — Đặc Tả Giao Diện Android Chuẩn Fumetto (v2.1.0 · Material 3 Touch-First)
+
+> Tài liệu tổng quan dự án & link tải chính thức xem tại [README.md gốc](../README.md) và [README-ANDROID.md](./README-ANDROID.md).
 
 ## 1. Khảo sát tham chiếu (`https://fumetto.pages.dev/vi/app/#android` & `fumetto-0.1.0-202612281814.apk`)
 - **Triết lý thiết kế Fumetto**:

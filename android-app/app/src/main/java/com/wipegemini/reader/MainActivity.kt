@@ -12,7 +12,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.wipegemini.reader.databinding.ActivityMainBinding
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
@@ -47,6 +49,15 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             selectStartTab(intent?.getStringExtra(EXTRA_START_TAB))
+        }
+
+        // Background GitHub SemVer Auto-Updater (throttled to 6h, never blocks startup!)
+        lifecycleScope.launch {
+            val info = GitHubUpdateManager.checkForUpdates(this@MainActivity, force = false)
+            refreshUpdateBadge(info)
+            if (info.hasUpdate && !GitHubUpdateManager.isVersionSkipped(this@MainActivity, info.latestVersion)) {
+                GitHubUpdateManager.showUpdateDialog(this@MainActivity, info)
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -86,6 +97,18 @@ class MainActivity : AppCompatActivity() {
 
     fun switchToSettings() {
         binding.bottomNav.selectedItemId = R.id.nav_settings
+    }
+
+    fun refreshUpdateBadge(info: AppUpdateInfo?) {
+        if (info?.hasUpdate == true) {
+            val badge = binding.bottomNav.getOrCreateBadge(R.id.nav_settings)
+            badge.isVisible = true
+            badge.backgroundColor = ContextCompat.getColor(this, R.color.accent_danger)
+        } else {
+            binding.bottomNav.removeBadge(R.id.nav_settings)
+        }
+        val homeFrag = supportFragmentManager.findFragmentByTag("home") as? HomeFragment
+        homeFrag?.refreshUpdateBanner(info)
     }
 
     fun applyThemeMode(mode: String) {

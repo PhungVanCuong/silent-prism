@@ -1,3 +1,7 @@
+export const APP_VERSION = "2.1.0";
+export const APP_VERSION_CODE = 210;
+export const GITHUB_REPO = "PhungVanCuong/silent-prism";
+
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export const AI_STUDIO_API_KEYS_URL = "https://aistudio.google.com/app/api-keys";

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Wipe Gemini Free — Dịch Truyện Tranh Siêu Tốc & Audio Chị Google",
   "short_name": "Wipe Gemini",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Chuyên dịch truyện tranh (Manga, Manhwa, Manhua, Webtoon, Comic) siêu tốc tuần tự từ trên xuống dưới bằng Gemini API miễn phí + Audio Chị Google song ngữ 1x–3x + Camera lia mượt. 100% Zero-Footprint trên web thường.",
   "icons": {
     "16": "icons/icon16.png",
@@ -83,7 +83,9 @@
         "assets/fonts/*.woff2",
         "icons/*.png"
       ],
-      "matches": ["<all_urls>"]
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ],
   "content_security_policy": {

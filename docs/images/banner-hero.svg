@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070B12"/>
+      <stop offset="50%" stop-color="#0D1726"/>
+      <stop offset="100%" stop-color="#091C19"/>
+    </linearGradient>
+    <linearGradient id="em" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="amb" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#FDE047"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="18%" cy="22%" r="45%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="85%" cy="78%" r="45%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="420" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="22" fill="url(#glow1)"/>
+  <rect width="1200" height="420" rx="22" fill="url(#glow2)"/>
+  <rect x="2" y="2" width="1196" height="416" rx="20" fill="none" stroke="#1E3A34" stroke-width="2"/>
+
+  <!-- Top Badges -->
+  <rect x="52" y="42" width="102" height="30" rx="15" fill="#065F46" stroke="#34D399" stroke-width="1.2"/>
+  <text x="103" y="62" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13.5" font-weight="800">v2.1.0</text>
+
+  <rect x="166" y="42" width="214" height="30" rx="15" fill="#1E293B" stroke="#475569" stroke-width="1.2"/>
+  <text x="273" y="62" text-anchor="middle" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="700">100% MIỄN PHÍ • KHÔNG ĐĂNG NHẬP</text>
+
+  <rect x="392" y="42" width="248" height="30" rx="15" fill="#1E293B" stroke="#10B981" stroke-width="1.2"/>
+  <text x="516" y="62" text-anchor="middle" fill="#A7F3D0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="13" font-weight="700">CHROME EXTENSION PC + ANDROID APK</text>
+
+  <!-- Main Title -->
+  <text x="52" y="138" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="48" font-weight="900" letter-spacing="-0.5">Wipe Gemini Reader</text>
+  <text x="52" y="180" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="22" font-weight="700">Dịch Truyện Tranh Siêu Tốc 18+ AI Song Song • Wipe Giữ Viền • Audio Chị Google 1x–3x</text>
+  <text x="52" y="212" fill="#CBD5E1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15.5">Manga • Manhwa • Manhua • Webtoon • Comic — Chạy trực tiếp bằng API Key của bạn (BYOK), chặn QC AdGuard 6 nhóm</text>
+
+  <!-- 4 Pillar Cards -->
+  <g transform="translate(52, 246)">
+    <rect width="260" height="122" rx="14" fill="#111827" stroke="#23354F" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">⚡ 18+ AI Key Pool</text>
+    <text x="18" y="60" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Gemini, Groq, OpenRouter,</text>
+    <text x="18" y="80" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">ChatGPT, Claude, Proxy...</text>
+    <text x="18" y="102" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5">Chạy song song • Failover 0ms</text>
+  </g>
+
+  <g transform="translate(328, 246)">
+    <rect width="260" height="122" rx="14" fill="#111827" stroke="#23354F" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">🎨 Wipe Giữ Viền 1:1</text>
+    <text x="18" y="60" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Khử đè chữ 100% + ctx.clip</text>
+    <text x="18" y="80" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Khóa nguyên từ tiếng Việt</text>
+    <text x="18" y="102" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5">Nền đen chữ vàng #FFE600</text>
+  </g>
+
+  <g transform="translate(604, 246)">
+    <rect width="260" height="122" rx="14" fill="#111827" stroke="#23354F" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#38BDF8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">🔊 Audio Chị Google</text>
+    <text x="18" y="60" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Song ngữ 4 chế độ • 1x–3x</text>
+    <text x="18" y="80" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Chọn hướng T→P / P→T</text>
+    <text x="18" y="102" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5">Camera lia mượt 60fps</text>
+  </g>
+
+  <g transform="translate(880, 246)">
+    <rect width="268" height="122" rx="14" fill="#111827" stroke="#23354F" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#F472B6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="800">🛡 AdGuard + Auto-Update</text>
+    <text x="18" y="60" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Chặn QC 6 nhóm &amp; xóa UTM</text>
+    <text x="18" y="80" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12.5">Toolbar Android 1 hàng Fumetto</text>
+    <text x="18" y="102" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5">APK tự báo cập nhật GitHub</text>
+  </g>
+
+  <!-- Right decorative mini preview badge -->
+  <g transform="translate(880, 38)">
+    <rect width="268" height="176" rx="16" fill="#0F172A" stroke="#334155" stroke-width="1.5"/>
+    <rect x="14" y="14" width="240" height="32" rx="16" fill="#1E293B"/>
+    <text x="28" y="35" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5">🔍 mangaplus.shueisha.co.jp</text>
+    <rect x="196" y="19" width="52" height="22" rx="11" fill="#065F46"/>
+    <text x="222" y="34" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="800">🛡 14</text>
+    <rect x="14" y="58" width="114" height="50" rx="10" fill="url(#em)"/>
+    <text x="71" y="80" text-anchor="middle" fill="#052E16" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="900">CHROME PC</text>
+    <text x="71" y="97" text-anchor="middle" fill="#052E16" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">Extension .ZIP</text>
+    <rect x="140" y="58" width="114" height="50" rx="10" fill="url(#amb)"/>
+    <text x="197" y="80" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="900">ANDROID APP</text>
+    <text x="197" y="97" text-anchor="middle" fill="#09090B" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">Cài thẳng .APK</text>
+    <rect x="14" y="120" width="240" height="40" rx="10" fill="#1E293B" stroke="#475569"/>
+    <text x="134" y="144" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5" font-weight="700">github.com/PhungVanCuong/silent-prism</text>
+  </g>
+</svg>

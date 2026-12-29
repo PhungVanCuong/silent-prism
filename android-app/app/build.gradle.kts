@@ -33,9 +33,10 @@ android {
         applicationId = "com.wipegemini.reader"
         minSdk = 24
         targetSdk = 35
-        versionCode = 200
-        versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.0.0"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 210
+        versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "GITHUB_REPO", "\"PhungVanCuong/silent-prism\"")
     }
 
     signingConfigs {

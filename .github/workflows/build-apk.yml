@@ -1,4 +1,4 @@
-name: Build Android APK & Release
+name: Build & Release Chrome Extension + Android APK
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Tag phiên bản tùy chọn (ví dụ: v2.0.1)"
+        description: "Tag phiên bản tùy chọn (mặc định đọc từ version.json, ví dụ: v2.1.0)"
         required: false
         type: string
 
@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
+  release-extension-and-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -30,6 +30,41 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Read Single Source of Truth (version.json) & Sync Version
+        id: meta
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          INPUT_TAG: ${{ github.event.inputs.version_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node scripts/sync-version.mjs
+          BASE_VER=$(node -p "require('./version.json').version")
+          VER_CODE=$(node -p "require('./version.json').versionCode")
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "$REF_NAME" == v* ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v${BASE_VER}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "keystore_path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Sync extension assets & build content-bundle.js
         run: node scripts/sync-to-android.mjs
@@ -46,6 +81,31 @@ jobs:
       - name: Run Universal v3 9-group test suite
         run: node tests/v3-universal-upgrade.test.mjs
 
+      - name: Run Release, SemVer Auto-Updater & Markdown Integrity tests
+        run: node tests/release-and-updater.test.mjs
+
+      - name: Package Chrome Extension (.ZIP — clean, zero dev junk)
+        id: ext
+        run: |
+          mkdir -p dist-release/ext-stage
+          cp -r wipe-gemini-free-extension/manifest.json dist-release/ext-stage/
+          cp -r wipe-gemini-free-extension/src dist-release/ext-stage/
+          cp -r wipe-gemini-free-extension/assets dist-release/ext-stage/
+          cp -r wipe-gemini-free-extension/icons dist-release/ext-stage/
+          cp -r wipe-gemini-free-extension/rules dist-release/ext-stage/
+          VER="${{ steps.meta.outputs.version }}"
+          (cd dist-release/ext-stage && zip -r "../chrome-extension-v${VER}.zip" .)
+          cp "dist-release/chrome-extension-v${VER}.zip" "dist-release/chrome-extension-latest.zip"
+          rm -rf dist-release/ext-stage
+          SIZE_ZIP=$(stat -c%s "dist-release/chrome-extension-latest.zip")
+          echo "Packaged Chrome Extension ZIP (${SIZE_ZIP} bytes)"
+          if [ "$SIZE_ZIP" -le 50000 ]; then
+            echo "ERROR: Extension ZIP too small (${SIZE_ZIP} bytes)!"
+            exit 1
+          fi
+          echo "latest=dist-release/chrome-extension-latest.zip" >> "$GITHUB_OUTPUT"
+          echo "versioned=dist-release/chrome-extension-v${VER}.zip" >> "$GITHUB_OUTPUT"
+
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
@@ -57,39 +117,6 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Resolve version & optional Release Keystore
-        id: meta
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          INPUT_TAG: ${{ github.event.inputs.version_tag }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          elif [[ "$REF_NAME" == v* ]]; then
-            TAG="$REF_NAME"
-          else
-            TAG="v2.0.${GITHUB_RUN_NUMBER}"
-          fi
-          VER="${TAG#v}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            echo "keystore_path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
-            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
-            echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
-            echo "Using Release Keystore signing (assembleRelease)."
-          else
-            echo "keystore_path=" >> "$GITHUB_OUTPUT"
-            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
-            echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
-            echo "No Release Keystore secret found — building standard signed Debug APK (assembleDebug)."
-          fi
-
       - name: Build Android APK
         working-directory: ./android-app
         env:
@@ -98,12 +125,15 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle "${{ steps.meta.outputs.build_task }}" -PappVersionName="${{ steps.meta.outputs.version }}" --no-daemon --stacktrace
+          gradle "${{ steps.meta.outputs.build_task }}" \
+            -PappVersionName="${{ steps.meta.outputs.version }}" \
+            -PappVersionCode="${{ steps.meta.outputs.version_code }}" \
+            --no-daemon --stacktrace
 
-      - name: Rename APK & verify size > 1MB
+      - name: Rename Android APK & verify size > 1MB
         id: apk
         run: |
-          mkdir -p dist-apk
+          mkdir -p dist-release
           if [ "${{ steps.meta.outputs.has_keystore }}" = "true" ]; then
             SRC_APK=$(find android-app/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
@@ -125,50 +155,59 @@ jobs:
           fi
 
           VER="${{ steps.meta.outputs.version }}"
-          cp "$SRC_APK" "dist-apk/wipe-gemini-android-latest.apk"
-          cp "$SRC_APK" "dist-apk/wipe-gemini-v${VER}.apk"
-          ls -lh dist-apk/
-          echo "latest=dist-apk/wipe-gemini-android-latest.apk" >> "$GITHUB_OUTPUT"
-          echo "versioned=dist-apk/wipe-gemini-v${VER}.apk" >> "$GITHUB_OUTPUT"
+          cp "$SRC_APK" "dist-release/android-app-latest.apk"
+          cp "$SRC_APK" "dist-release/android-app-v${VER}.apk"
+          ls -lh dist-release/
+          echo "latest=dist-release/android-app-latest.apk" >> "$GITHUB_OUTPUT"
+          echo "versioned=dist-release/android-app-v${VER}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK to GitHub Actions Artifacts (backup)
+      - name: Generate Release Notes from version.json
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = JSON.parse(fs.readFileSync("version.json", "utf8"));
+            const tag = process.env.TAG;
+            const bullets = (v.highlights || []).map((h) => "- " + h).join("\n");
+            const body = [
+              "## 🎉 Phiên bản `" + tag + "` — Chrome Extension (PC) & Android APK",
+              "",
+              "### ✨ Điểm mới nổi bật",
+              bullets,
+              "",
+              "### 📥 Tải nhanh 1 chạm",
+              "- 💻 **Chrome Extension (PC):** tải file `chrome-extension-latest.zip` (hoặc `chrome-extension-" + tag + ".zip`) → giải nén → nạp vào `chrome://extensions` (`Load unpacked`).",
+              "- 📱 **Android App (`.APK`):** bấm thẳng vào file `android-app-latest.apk` (hoặc `android-app-" + tag + ".apk`) để tải & cài trực tiếp trên điện thoại Android 7.0+ (không cần giải nén `.zip`).",
+              "",
+              "---",
+              "- Build CI: `#" + process.env.RUN_NUM + "` · Commit: `" + process.env.SHA.slice(0, 7) + "` · Tác giả: **Phùng Văn Cường** (`cuongphung1810@gmail.com`)"
+            ].join("\n");
+            fs.writeFileSync("dist-release/RELEASE_NOTES.md", body, "utf8");
+          '
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          RUN_NUM: ${{ github.run_number }}
+          SHA: ${{ github.sha }}
+
+      - name: Upload Artifacts (Extension ZIP + Android APK backup)
         uses: actions/upload-artifact@v4
         with:
-          name: wipe-gemini-android-apk
-          path: dist-apk/*.apk
+          name: wipe-gemini-release-${{ steps.meta.outputs.tag }}
+          path: |
+            dist-release/*.zip
+            dist-release/*.apk
           retention-days: 30
 
-      - name: Publish directly to GitHub Release (latest)
+      - name: Publish Dual Release (SemVer tag v<VERSION> with make_latest=true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: "Android APK — Bản Mới Nhất (Build #${{ github.run_number }})"
-          body: |
-            📱 **Hướng dẫn tải & cài đặt trực tiếp trên điện thoại Android (KHÔNG cần giải nén `.zip`):**
-
-            1. Bấm thẳng vào file **`wipe-gemini-android-latest.apk`** ở mục **Assets** bên dưới để tải về điện thoại.
-            2. Chạm mở file `.apk` vừa tải -> nếu Android hỏi quyền, bật **Cho phép cài đặt ứng dụng không rõ nguồn gốc** -> bấm **Cài đặt**.
-            3. Mở ứng dụng, vào tab **Cài đặt → API Keys & Model** để dán Gemini API Key miễn phí từ Google AI Studio.
-
-            - Phiên bản build: `v${{ steps.meta.outputs.version }}` (Build `#${{ github.run_number }}`)
-            - Chế độ ký: `${{ steps.meta.outputs.build_task }}`
-            - Commit: `${{ github.sha }}`
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "${{ steps.meta.outputs.tag }} — Chrome Extension & Android APK"
+          body_path: dist-release/RELEASE_NOTES.md
           draft: false
           prerelease: false
           make_latest: "true"
           files: |
+            ${{ steps.ext.outputs.latest }}
+            ${{ steps.ext.outputs.versioned }}
             ${{ steps.apk.outputs.latest }}
             ${{ steps.apk.outputs.versioned }}
-
-      - name: Publish versioned GitHub Release (when tag pushed or manual version_tag)
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.version_tag != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Wipe Gemini Android ${{ steps.meta.outputs.tag }}"
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-          files: |
-            ${{ steps.apk.outputs.versioned }}
-            ${{ steps.apk.outputs.latest }}

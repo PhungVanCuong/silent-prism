@@ -1,242 +1,375 @@
-# Wipe Gemini Free v2.0.0 — Dịch Truyện Tranh Siêu Tốc & Audio Chị Google (Android APK + Chrome Extension)
+<div align="center">
 
-[![Android APK](https://img.shields.io/badge/Android-T%E1%BA%A3i%20APK%20M%E1%BB%9Bi%20Nh%E1%BA%A5t-10B981?logo=android&logoColor=white)](https://github.com/PhungVanCuong/silent-prism/releases/latest)
-[![Build APK CI](https://github.com/PhungVanCuong/silent-prism/actions/workflows/build-apk.yml/badge.svg)](https://github.com/PhungVanCuong/silent-prism/actions)
-[![Chrome Extension MV3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-FACC15?logo=googlechrome&logoColor=090D16)](./wipe-gemini-free-extension)
-[![Free BYOK](https://img.shields.io/badge/Chi%20ph%C3%AD-100%25%20Mi%E1%BB%85n%20ph%C3%AD%20(BYOK)-059669)](https://aistudio.google.com/app/api-keys)
+![Wipe Gemini Free — Chrome Extension & Android APK](./docs/images/banner-hero.svg)
 
-Kho mã nguồn chính thức của **Wipe Gemini Free** — công cụ **100% miễn phí, không giới hạn, không cần đăng nhập / tài khoản**, hỗ trợ **Kho API Key Đa Hãng AI Hợp Nhất (18+ nền tảng Chat AI + Key mua ngoài Proxy chạy song song cùng lúc)**:
+# Wipe Gemini Free — Dịch Truyện Tranh AI Siêu Tốc (PC Extension + Android APK)
 
-- **Universal Multi-AI Parallel Key Pool (18+ Hãng AI + Proxy):** Dán bất kỳ API Key nào (**Google Gemini**, **Groq**, **OpenRouter**, **GitHub Models**, **Zhipu GLM**, **SiliconFlow**, **Mistral**, **Qwen**, **Together**, **Cohere**, **ChatGPT/OpenAI**, **Claude**, **DeepSeek**, **Grok**, **Perplexity**, **Fireworks**, **Ollama**, hoặc **Key mua ngoài OneAPI/NewAPI Proxy**). Tự nhận diện tiền tố, kiểm tra số dư/hạn mức trực tiếp, chạy song song tất cả Key Vision cùng lúc (`tối đa 14 luồng`) và đổi Key/Hãng `0ms` khi chạm giới hạn.
-- **Dịch ảnh truyện tranh siêu tốc (Manga, Manhwa, Manhua, Webtoon, Comic):** Tuần tự từ trên xuống dưới, **SSE Streaming hiện chữ tức thì từng ô thoại (< 50ms)**, chống đè chữ 100% (`AntiOverlapRenderEngine` + `ctx.clip()`), khóa nguyên từ tiếng Việt, xóa sạch ký tự `\N`/`\n` thừa, **`SmartBubbleInteriorSnap`** không tràn khung bóng tròn, tỷ lệ chữ theo pixel chữ gốc, **Smart Token-Saver** giảm ~45% token đầu ra.
-- **Chặn quảng cáo chuẩn AdGuard 6 nhóm (Extension + Android APK):** 6 công tắc độc lập (`Base Ads`, `ABPVN Việt Nam`, `Privacy + xóa utm_*/fbclid/gclid`, `Annoyances + Anti-Adblock`, `Pop-under + intent://`, `User Rules`), **Element Picker** bấm chọn chặn phần tử và **Nhật ký lọc (Filtering Log)**, bảo toàn 100% CDN ảnh truyện & 18+ API AI.
-- **Audio "Chị Google" song ngữ đa ngôn ngữ (`1.0x – 3.0x`)** đọc chuẩn viết tắt (`EXP`, `Lv.`, `HP`, `MP`, `CEO`, `OK`) + tự chuyển giọng tên riêng nước ngoài (`Toyota`, `Suzuki`, Nhật/Hàn/Trung/Anh) kết hợp **Camera lia mượt 60fps**.
-- **Giao diện Android chuẩn Fumetto 1 hàng gọn đẹp (không cần tài khoản):** Thanh công cụ 1 hàng duy nhất nằm cố định phía trên WebView (tuyệt đối không che ô tìm kiếm Google), Omnibox chạm 1 lần bung gọn, menu `⋮` đầy đủ, 4 tab (Khám phá / Thư viện Lịch sử & Yêu thích / Kho AI / Cài đặt) và độ tương phản chuẩn WCAG AAA (`>= 7:1`).
-- **Strict Opt-In tuyệt đối (Zero-Footprint):** khi chưa chủ động bật **Dịch truyện**, không hiện bất kỳ icon, popup dịch bôi đen chữ hay thanh nổi nào trên web thường.
-- Dùng chung **1 lõi duy nhất (Single Source of Truth)** cho cả **App Android (`.apk`)** và **Chrome Extension (Manifest V3)**.
+**100% Miễn phí (BYOK) • Không cần tài khoản • Chạy song song 18 nền tảng AI • Khử đè chữ 100% • Chặn quảng cáo chuẩn AdGuard • Audio Chị Google 1x–3x**
 
----
+[![Phiên bản mới nhất](https://img.shields.io/github/v/release/PhungVanCuong/silent-prism?label=Phi%C3%AAn%20b%E1%BA%A3n&color=10b981&style=for-the-badge)](https://github.com/PhungVanCuong/silent-prism/releases/latest)
+[![Lượt tải](https://img.shields.io/github/downloads/PhungVanCuong/silent-prism/total?label=L%C6%B0%E1%BB%A3t%20t%E1%BA%A3i&color=3b82f6&style=for-the-badge)](https://github.com/PhungVanCuong/silent-prism/releases)
+[![CI Build](https://img.shields.io/github/actions/workflow/status/PhungVanCuong/silent-prism/build-apk.yml?label=CI%20Build&style=for-the-badge)](https://github.com/PhungVanCuong/silent-prism/actions/workflows/build-apk.yml)
+[![Nền tảng](https://img.shields.io/badge/N%E1%BB%81n%20t%E1%BA%A3ng-Chrome%20MV3%20%7C%20Android%207.0%2B-facc15?style=for-the-badge)](#tải-xuống-ngay-1-chạm)
+[![Giấy phép MIT](https://img.shields.io/badge/Gi%E1%BA%A5y%20ph%C3%A9p-MIT-8b5cf6?style=for-the-badge)](./LICENSE)
 
-## 📥 Tải Về Trực Tiếp & Link Quan Trọng
-
-| Nền tảng / Tài nguyên | Đường dẫn tải trực tiếp | Ghi chú |
-| --- | --- | --- |
-| 📱 **App Android — File `.APK` mới nhất** | [**Tải thẳng `wipe-gemini-android-latest.apk` (7.24 MB)**](https://github.com/PhungVanCuong/silent-prism/releases/download/latest/wipe-gemini-android-latest.apk) | Bấm trực tiếp trên điện thoại Android, **không cần giải nén `.zip`** |
-| 📦 **Trang GitHub Releases (Bản mới nhất)** | https://github.com/PhungVanCuong/silent-prism/releases/latest | Xem ghi chú bản phát hành & chọn tải bản `.apk` mới nhất |
-| 🗂 **Tất cả phiên bản (Releases)** | https://github.com/PhungVanCuong/silent-prism/releases | Lịch sử các bản phát hành (gồm `wipe-gemini-v2.0.1.apk`, …) |
-| 💻 **Chrome Extension (PC — MV3)** | [Thư mục `wipe-gemini-free-extension/`](./wipe-gemini-free-extension) | Hoặc tải ZIP repo: https://github.com/PhungVanCuong/silent-prism/archive/refs/heads/main.zip |
-| 🔑 **Lấy Gemini API Key miễn phí** | https://aistudio.google.com/app/api-keys | Hỗ trợ cả định dạng mới (`AQ.…`) và cũ (`AIza…`) |
-| 🛡 **Cloudflare 1.1.1.1 WARP** | https://one.one.one.one/ | Dùng khi nhà mạng chặn MangaDex, Bato, ComicK |
-| ⚙ **GitHub Actions (Theo dõi build APK)** | https://github.com/PhungVanCuong/silent-prism/actions | Xem trạng thái CI/CD & tải Artifacts `.apk` dự phòng (lưu 30 ngày) |
-| 📖 **Hướng dẫn chi tiết Android** | [`android-app/README-ANDROID.md`](./android-app/README-ANDROID.md) | Ký `release.keystore`, cập nhật đè không mất dữ liệu |
-| 📖 **Hướng dẫn chi tiết Extension** | [`wipe-gemini-free-extension/README.md`](./wipe-gemini-free-extension/README.md) | Chi tiết lõi Extension PC |
-| 🔍 **Tài liệu phân tích `morluto/rea`** | [`wipe-gemini-free-extension/ANALYSIS.md`](./wipe-gemini-free-extension/ANALYSIS.md) | Đặc tả UI/UX & kiến trúc ban đầu |
+</div>
 
 ---
 
-## 📲 Cách Tải & Cài Đặt Trên Điện Thoại Android (`.APK`)
+## Tải Xuống Ngay (1 Chạm)
 
-> Hỗ trợ **Android 7.0 (API 24) trở lên** — không cần giải nén `.zip`, không cần máy tính hay Android Studio.
+> Hai đường dẫn bên dưới **luôn trỏ thẳng tới bản phát hành mới nhất** được tự động build & kiểm thử trên GitHub Actions — không cần giải nén nhầm mã nguồn, không cần cài Android Studio.
 
-1. Mở trình duyệt trên điện thoại Android, bấm thẳng link tải trực tiếp:
-   - [**`wipe-gemini-android-latest.apk`**](https://github.com/PhungVanCuong/silent-prism/releases/download/latest/wipe-gemini-android-latest.apk)
-   - *(Hoặc vào https://github.com/PhungVanCuong/silent-prism/releases/latest → kéo xuống mục **Assets** → bấm vào `wipe-gemini-android-latest.apk`.)*
-2. Đợi tải xong → chạm mở file `.apk` trong thanh thông báo hoặc mục **Tệp đã tải xuống (Downloads)**.
-3. Nếu điện thoại hiển thị cảnh báo bảo mật, chọn **Cài đặt (Settings)** → bật **Cho phép từ nguồn này (Allow from this source)** → quay lại bấm **Cài đặt (Install)**.
-4. Nếu Google Play Protect hỏi kiểm tra ứng dụng tự build, chọn **Vẫn cài đặt (Install anyway)**.
-5. Mở ứng dụng **Wipe Gemini** → vào tab **Cài đặt → API Keys & Model** (hoặc bấm nút **`🔑 Thêm API Key miễn phí ngay`** ở tab Khám phá) để dán Key miễn phí.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>💻 Chrome Extension (PC — Chrome / Edge / Brave / Cốc Cốc)</h3>
+      <p>
+        <a href="https://github.com/PhungVanCuong/silent-prism/releases/latest/download/chrome-extension-latest.zip">
+          <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_T%E1%BA%A2I_CHROME_EXTENSION_(.ZIP)-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Tải Chrome Extension ZIP" />
+        </a>
+      </p>
+      <ul>
+        <li><strong>File tải trực tiếp:</strong> <a href="https://github.com/PhungVanCuong/silent-prism/releases/latest/download/chrome-extension-latest.zip"><code>chrome-extension-latest.zip</code></a></li>
+        <li><strong>Tương thích:</strong> Chrome, Microsoft Edge, Brave, Cốc Cốc (Manifest V3).</li>
+        <li><strong>Cài trong 30 giây:</strong> Giải nén file <code>.zip</code> → Mở <code>chrome://extensions</code> → Bật <strong>Developer mode</strong> → Chọn <strong>Load unpacked</strong> trỏ vào thư mục vừa giải nén.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>📱 Ứng Dụng Android (<code>.APK</code> — Cài Trực Tiếp)</h3>
+      <p>
+        <a href="https://github.com/PhungVanCuong/silent-prism/releases/latest/download/android-app-latest.apk">
+          <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_T%E1%BA%A2I_%E1%BB%A8NG_D%E1%BB%A4NG_ANDROID_(.APK)-f59e0b?style=for-the-badge&logo=android&logoColor=black" alt="Tải Android APK" />
+        </a>
+      </p>
+      <ul>
+        <li><strong>File tải trực tiếp:</strong> <a href="https://github.com/PhungVanCuong/silent-prism/releases/latest/download/android-app-latest.apk"><code>android-app-latest.apk</code></a></li>
+        <li><strong>Yêu cầu:</strong> Android 7.0+ (cài trực tiếp, không cần giải nén <code>.zip</code>, không cần tài khoản).</li>
+        <li><strong>Tự động cập nhật:</strong> App tích hợp sẵn bộ kiểm tra phiên bản từ GitHub Releases — khi có bản mới chỉ cần chạm 1 lần để tải & cài đè ngay trong app.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-### Cách dùng nhanh trên Android bằng 1 tay
-- **Tab Khám phá:** thanh nhập URL/tìm kiếm bo tròn, thẻ kiểm tra số API Key, lọc nhanh & lưới **16 nền tảng truyện & tiểu thuyết**, thẻ mở nhanh **1.1.1.1 WARP / Private DNS**.
-- **Tab Thư viện:** xem lại lịch sử **Đọc tiếp gần đây** và danh sách **Yêu thích (Bookmark)**.
-- **Tab Cài đặt:** đầy đủ tùy chọn Extension tối ưu mobile 1 cột, dán hàng loạt API Key, bảng trạng thái `Key × Model`, **Live Preview 8 ô phối màu (2×4)**, xuất/nhập JSON qua Android SAF, xóa Cache, và nút **`🔄 Kiểm tra bản APK mới trên GitHub`**.
-- **Khi đọc truyện:**
-  - Thanh công cụ trên tự ẩn khi cuộn đọc (Home, Back/Forward, Reload, Bookmark `★`, nút **Dịch truyện**, chuyển **Mobile / Desktop UA**, Cài đặt nhanh) + tích hợp **chặn quảng cáo & popunder rác**.
-  - Khi bấm **Dịch truyện**, chỉ hiện **1 viên thuốc nổi nhỏ gọn hít mép** (kéo thả tự do, tự hít mép trái/phải, hiện tiến độ `14/28` hoặc `⚠ 1`).
-  - **Chạm 1 lần vào viên thuốc nổi** để mở **Bảng Trượt Đáy (Bottom Sheet)**:
-    - **Hàng 1:** `Tắt/Bật Dịch`, `👁 Soi gốc`, `▶ Dịch tiếp`, `📸 Quét` (chụp WebView Native vượt khóa Canvas).
-    - **Hàng 2:** Chuyển tức thì 4 chế độ `Auto` | `Wipe` | `Cổ điển` | `Gọn` (0 API call).
-    - **Hàng 3:** Trình phát **Audio Chị Google** (`⏮`, `▶/⏸`, `⏭`, `⏹`), chế độ (`Việt` / `Gốc → Việt` / `Việt → Gốc` / `Chỉ gốc`), hướng đọc (`Auto` / `T→P` / `P→T`), thanh trượt **`1.0x – 3.0x`** + nút nhanh `1x`, `1.5x`, `2x`, `2.5x`, `3x`.
-    - **Hàng 4:** `👤 Hồ sơ NV`, `⚠ X lỗi` (xem chi tiết + nhảy tới ảnh lỗi + dịch lại đúng ảnh lỗi), `🎨 Đổi màu` (0 API call).
-- **Phím Back Android:** Đóng Bottom Sheet → lùi lịch sử WebView → quay về Home → bấm Back 2 lần mới thoát app.
-
----
-
-## 💻 Cách Cài Đặt Chrome Extension Trên PC (Chrome / Edge / Brave / Cốc Cốc)
-
-1. Tải mã nguồn về máy:
-   - Cách nhanh (ZIP): https://github.com/PhungVanCuong/silent-prism/archive/refs/heads/main.zip → giải nén ra thư mục cố định trên máy.
-   - Hoặc bằng Git:
-     ```bash
-     git clone https://github.com/PhungVanCuong/silent-prism.git
-     ```
-2. Mở trình duyệt và truy cập:
-   - Chrome: `chrome://extensions`
-   - Edge: `edge://extensions`
-   - Brave: `brave://extensions`
-   - Cốc Cốc: `coccoc://extensions`
-3. Bật công tắc **Developer mode (Chế độ dành cho nhà phát triển)** ở góc trên phải.
-4. Bấm **Load unpacked (Tải tiện ích đã giải nén)** → chọn đúng thư mục **`wipe-gemini-free-extension`** (thư mục chứa file `manifest.json`).
-5. Ghim biểu tượng **Wipe Gemini** lên thanh công cụ trình duyệt → mở trang truyện → bấm **Dịch Ảnh Truyện**.
-6. *(Khi cập nhật code mới)*: vào `chrome://extensions` → bấm **Reload ↻** ở thẻ **Wipe Gemini Free** rồi F5 lại tab truyện.
+> **Trang phát hành đầy đủ (kèm bản gắn số phiên bản & Changelog):** [GitHub Releases — PhungVanCuong/silent-prism](https://github.com/PhungVanCuong/silent-prism/releases/latest) · **Lịch sử cập nhật:** [CHANGELOG.md](./CHANGELOG.md)
 
 ---
 
-## 🔑 Hướng Dẫn Lấy Gemini API Key Miễn Phí (Tối Đa Tốc Độ)
+## Mục Lục
 
-1. Truy cập Google AI Studio: https://aistudio.google.com/app/api-keys
-2. Đăng nhập tài khoản Google → bấm **Create API key** → copy mã key.
-3. **Mẹo nhân tốc độ song song & tránh lỗi `429`:**
-   - Nên tạo **2–5 API Key ở các Google Cloud Project khác nhau** (vì nhiều Key cùng 1 Project sẽ dùng chung hạn mức RPM/RPD).
-   - Hỗ trợ trọn vẹn cả định dạng Key mới (`AQ.…`) và cũ (`AIza…`).
-4. Mở **Cài đặt → API Keys & Model** → dán toàn bộ vào ô **Dán nhanh nhiều API Key cùng lúc (Bulk Paste)** → bấm **+ Thêm hàng loạt Key** → bấm **🧪 Test tất cả Key cùng lúc**.
-5. *(Khuyên dùng)* Bật **Ma trận Key × Model 0ms** và **Chế độ Turbo Fast-Scan Manhwa/Manhua** (mặc định đều đã bật).
-
----
-
-## ✨ Tính Năng Nổi Bật (Có Đầy Đủ Trên Cả Android & PC)
-
-### 1. Ma Trận Cân Bằng Tải `API Key × Model` & Failover 0ms (`apiKeyPool.js`)
-- Chạy song song đa Key (`totalConcurrency = min(12, max(2, healthyKeys * perKeyConcurrency))`, mặc định `2` luồng/Key).
-- **Chuyển Key & đổi Model tức thì 0ms**: khi `(Key A, Model 1)` dính RPM `429`, tự nhảy ngay sang `(Key B, Model 1)` hoặc `(Key rảnh, Model Flash dự phòng)` — xóa bỏ tình trạng chờ cứng 15–18 giây.
-- Tự đồng bộ danh sách model động từ `GET /v1beta/models`, tự nâng cấp model cũ đã ngừng hỗ trợ sang `gemini-3.5-flash-lite`, tự fallback khi gặp HTTP `404`.
-- Phát hiện và cảnh báo thông minh khi nhiều Key dùng chung 1 Google Cloud Project (Shared-Quota Warning).
-
-### 2. Chẩn Đoán Lỗi Chính Xác 100% (`errorDiagnostics.js`)
-- Phân tích sâu JSON `error.details[]` của Google API thành 9 mã lỗi rõ ràng: `QUOTA_DAILY_EXHAUSTED` (dừng ngay, không chờ 18s), `TOKEN_LIMIT_EXCEEDED`, `RATE_LIMIT_RPM`, `REQUEST_SEND_FAILED`, `AUTH_KEY_INVALID`, `MODEL_NOT_FOUND`, `BAD_REQUEST_400` (tự retry bằng Minimal Safe Payload), `SERVICE_UNAVAILABLE`, `SAFETY_BLOCKED`.
-- Hiển thị **Fatal Alert Banner** + ngăn kéo xem/copy log chi tiết khi toàn bộ Key cạn hạn mức.
-- **Error Inspector & Surgical Retry**: liệt kê đúng `Ảnh #N`, lý do, lát bị lỗi → bấm nhảy thẳng tới ảnh lỗi và **chỉ dịch lại đúng ảnh lỗi** (không đụng tới ảnh đã xong).
-
-### 3. Động Cơ Dịch Truyện Siêu Tốc & Chất Lượng Scanlation
-- **Tuần tự nghiêm ngặt từ trên xuống dưới (`Index 0 → N-1`)**, tự kích nạp ảnh lazy-load (`loading="eager"`, `data-src`, `data-original`, `data-srcset`) — không cần cuộn xuống trước.
-- **Turbo Manhwa/Manhua Multi-Slice Batching**: gộp thông minh 3–4 lát ảnh dọc vào 1 request (tiết kiệm 70–75% request/phút).
-- **Cắt lát có vùng gối** (`height > 1500px`, lát `1300px`, overlap `200px`, khử trùng IoU `> 0.45`) chống sót bóng thoại.
-- **SSE Streaming NDJSON**: nhận xong ô thoại nào → tẩy chữ cũ và vẽ ngay ô đó trong `< 50ms`, không chờ hết cả tấm ảnh.
-- **Khóa cứng tọa độ 1:1 & chống lệch `object-fit: contain`**, **khóa nguyên từ tiếng Việt** (tuyệt đối cấm bẻ `kh/ô/ng`, `ĐÚ/NG`), font nhúng sẵn (**Baloo 2 ExtraBold**, **Nunito**, **Mali**).
-- **2-Pass Wipe & No-Box SFX**: tẩy sạch 100% chữ gốc (gồm flood-fill lòng bóng tròn & quét mở rộng dòng liền kề trên lề trắng); **chữ SFX nổi trực tiếp trên tranh chỉ vẽ chữ có viền tương phản cao, KHÔNG vẽ hộp nền mờ che nhân vật**.
-- **Chống treo hàng đợi**: Watchdog tự phát hiện & cứu ảnh kẹt, nút **`▶ Dịch tiếp`**, nút **`📸 Quét màn hình`** (chụp tab/WebView vượt khóa Canvas/DRM nhẹ), hỗ trợ chuyển chap SPA mượt.
-
-### 4. Hệ Thống Phối Màu & Tương Phản Tự Động (`colorContrastEngine.js`)
-- Đo trực tiếp 3 vùng pixel thật (`innerCore`, `outerRing`, `gradientStrips`):
-  - Nền trắng/kem → chữ đen `#111111` (tương phản `>= 15:1`).
-  - Nền đen tuyền/tối → chữ vàng `#FFE600` (hoặc `#FFD166` / `#38BDF8`) viền đen `#090D16`.
-  - Bóng viền gai đen nhưng ruột trắng (`isSpikyWhiteCore`) → giữ nguyên viền gai đen, tẩy ruột trắng, vẽ chữ đen `#111111`.
-  - Nền vàng/be/cam → phát hiện trùng tông màu & ép chữ tối rõ nét.
-  - Khung RPG tối, nền pastel hồng, gradient trắng→đen, giữ màu nhấn gốc (`fg`) khi đủ tương phản WCAG.
-- **4 chế độ đổi tức thì 0 API call**: `Auto` / `Wipe` / `Cổ điển` / `Gọn` + **Live Preview 8 ô** trong Cài đặt.
-
-### 5. Audio "Chị Google" Song Ngữ (`1.0x – 3.0x`) & Camera Lia Mượt 60fps
-- **Tầng 1:** MP3 giọng Chị Google thật (`translate.google.com/translate_tts`), pre-fetch sẵn 2–3 câu kế tiếp chuyển câu `0ms`, phát giữ nguyên tông (`preservesPitch` / `PlaybackParams` `pitch = 1.0f` trên Android).
-- **Tầng 2 (Fallback tự động):** `android.speech.tts.TextToSpeech` (Android) / `window.speechSynthesis` (PC) khi offline.
-- **4 chế độ đọc:** Tiếng Việt / Song ngữ `Gốc → Việt` / `Việt → Gốc` / Chỉ ngôn ngữ gốc + nhận diện pha trộn Việt–Anh.
-- **3 hướng đọc:** `Auto` / `T→P` (Manhwa/Webtoon) / `P→T` (Manga Nhật).
-- **Smooth Camera Controller (`EaseInOutCubic`):** tự lia mượt đưa ô đang đọc vào vùng ~40% màn hình, bỏ qua micro-scroll `< 60px`, tự dừng ngay khi người dùng cuộn tay.
+1. [Tổng Quan & Triết Lý Thiết Kế](#1-tổng-quan--triết-lý-thiết-kế)
+2. [Hệ Sinh Thái Tính Năng Cốt Lõi](#2-hệ-sinh-thái-tính-năng-cốt-lõi)
+3. [Bảng 18 Nền Tảng AI Hỗ Trợ (Free / Trả Phí / Proxy)](#3-bảng-18-nền-tảng-ai-hỗ-trợ-free--trả-phí--proxy)
+4. [Hướng Dẫn Cài Đặt & Sử Dụng Chi Tiết Từ A–Z](#4-hướng-dẫn-cài-đặt--sử-dụng-chi-tiết-từ-az)
+5. [Phím Tắt PC & Cử Chỉ Một Tay Android](#5-phím-tắt-pc--cử-chỉ-một-tay-android)
+6. [Câu Hỏi Thường Gặp & Xử Lý Lỗi Nhanh](#6-câu-hỏi-thường-gặp--xử-lý-lỗi-nhanh)
+7. [Kiến Trúc Dự Án, Kiểm Thử & Tự Động Phát Hành](#7-kiến-trúc-dự-án-kiểm-thử--tự-động-phát-hành)
+8. [Giấy Phép, Bảo Mật & Tác Giả](#8-giấy-phép-bảo-mật--tác-giả)
 
 ---
 
-## 🌐 16 Nền Tảng Hỗ Trợ Sẵn (Trong App Android)
+## 1. Tổng Quan & Triết Lý Thiết Kế
 
-| Manga / Manhwa / Manhua / Comic | | Tiểu thuyết (Novel) |
-| --- | --- | --- |
-| 1. **MANGA Plus** | 7. **ComicK** | 13. **Qidian** |
-| 2. **Shonen Jump+** | 8. **Rawkuma** | 14. **Syosetu** |
-| 3. **MangaDex** *(hỗ trợ 1.1.1.1 WARP)* | 9. **Naver Webtoon** | 15. **69Shuba** |
-| 4. **WEBTOON** | 10. **KakaoPage** | 16. **NovelUpdates** |
-| 5. **Bato.to** | 11. **Asura Scans** | |
-| 6. **Pixiv Comic** | 12. **LuaComic** | *(+ dán bất kỳ link truyện nào khác)* |
+**Wipe Gemini Free** là bộ công cụ chuyên biệt **100% cho đọc & dịch truyện tranh** (Manga Nhật, Manhwa Hàn, Manhua Trung, Webtoon cuộn dọc, Comic Âu Mỹ) trên cả **PC (Chrome Extension MV3)** và **điện thoại Android (`.APK`)** từ cùng một lõi mã nguồn duy nhất (Single Source of Truth).
+
+- **100% Miễn phí · BYOK (Bring Your Own Key):** Không thu phí, không nạp xu, không paywall, không bắt đăng nhập tài khoản.
+- **Lưu trữ cục bộ & Riêng tư tuyệt đối:** Toàn bộ API Key, lịch sử đọc, tủ truyện và hồ sơ nhân vật nằm hoàn toàn trên thiết bị của bạn — không đi qua máy chủ trung gian. Xem chi tiết tại [SECURITY.md](./SECURITY.md).
+- **Strict Opt-In Zero-Footprint trên trình duyệt PC:** Dự án **chuyên 100% dịch truyện tranh** (đã loại bỏ hoàn toàn chế độ dịch văn bản bôi đen/web thường). Khi bạn lướt Facebook, Google, YouTube hay đọc báo mà chưa chủ động bấm **Dịch Ảnh Truyện**, Extension không chèn bất kỳ icon nổi, popup hay trình lắng nghe chuột nào lên trang web.
+
+<div align="center">
+
+![So sánh Trước và Sau khi dịch truyện với Wipe Gemini Free](./docs/images/demo-before-after.svg)
+
+</div>
 
 ---
 
-## 📁 Cấu Trúc Thư Mục Dự Án
+## 2. Hệ Sinh Thái Tính Năng Cốt Lõi
+
+### 2.1. Động Cơ Dịch Truyện Tranh Siêu Tốc & Khử Đè Chữ 100%
+- **Dịch tuần tự nghiêm ngặt từ trên xuống dưới (`Index 0 → N-1`):** Tự động sắp xếp toàn bộ trang truyện theo tọa độ dọc, kích nạp ngay ảnh Lazy-Load (`loading="eager"`, `data-src`, `data-original`, `data-lazy-src`…) để dịch trọn chương mà **không cần bạn phải cuộn chuột xuống trước**.
+- **Hiển thị tức thì từng bóng thoại (`< 50ms` SSE Streaming):** Luồng NDJSON đọc xong câu nào là xóa chữ gốc và vẽ chữ dịch ngay vào đúng bóng thoại đó, không chờ dịch xong cả trang.
+- **Turbo Manhwa & Cắt Lát Chống Sót Thoại:** Tự động cắt lát ảnh Webtoon/Manhwa cao (`> 1500px`) theo lát `1300px` với vùng gối `200px` (chống đứt chữ ở mép cắt) và gộp thông minh tới 4 lát/request giúp giảm mạnh số lần gọi API.
+- **Khử đè chữ 100% (`antiOverlapEngine.js`):**
+  - Quy tắc cứng **1 ảnh = duy nhất 1 Canvas** gắn trực tiếp vào container của ảnh (khóa cứng 1:1 không trôi/lệch khi cuộn 60–120fps, tính chuẩn vùng ảnh thực khi trang dùng `object-fit: contain`).
+  - **Atomic Redraw 2 Pass:** Khử trùng hộp trùng lặp theo `IoU >= 0.30` hoặc `containment >= 0.45`, tự cắt ranh giới chống tràn hộp kề nhau (`resolveBoxCollisions`), Pass 1 vẽ nền tẩy → Pass 2 vẽ chữ có `ctx.clip()` tuyệt đối trong khung.
+- **Căn chính xác tâm bóng thoại & khóa nguyên từ tiếng Việt:**
+  - `SmartBubbleInteriorSnap` bám sát lòng bóng thoại tròn/oval và tự giữ viền đen/gai nhọn của bóng thoại gốc.
+  - Tự cân tỷ lệ cỡ chữ theo kích thước pixel chữ gốc (`proportionalScale`), khóa nguyên từ tiếng Việt (tuyệt đối không bẻ gãy giữa từ như `kh / ô / ng`), và làm sạch triệt để chuỗi ký tự lỗi `\N`, `\n`, HTML entities (`textSanitizer.js`).
+  - **Không vẽ hộp nền mờ che tranh cho SFX:** Chữ hiệu ứng âm thanh nổi trực tiếp trên tranh chỉ vẽ chữ sắc nét kèm viền tương phản cao, bảo toàn 100% nét vẽ nhân vật.
+- **Chế độ Tiết Kiệm Token (`Token-Saver`):** Tối ưu nén độ phân giải và prompt giúp giảm tới **40–60% token**, đồng thời vẫn khóa ngữ cảnh và xưng hô nhân vật (`NV`) xuyên suốt bộ truyện.
+- **Công cụ chủ động ngay trên thanh nổi:**
+  - Nút **`▶ Dịch tiếp`**: Quét lại trang, dịch tiếp phần còn thiếu hoặc dịch lại ngay các ảnh báo lỗi.
+  - Nút **`📸 Quét màn hình`**: Chụp trực tiếp khung hiển thị hiện tại (`captureVisibleTab` trên PC / `PixelCopy` Native trên Android) để dịch cả các trang khóa Canvas hoặc bảo vệ DRM hiển thị.
+  - **Khung vàng định vị (`#FACC15`)**: Báo nổi ô thoại đang dịch hoặc đang đọc Audio.
+
+### 2.2. Hệ Thống Phối Màu & Tương Phản Tự Động (`AdaptiveColorEngine`)
+- Tự phân tích **3 vùng pixel thực** của mỗi bóng thoại (`innerCore`, `outerRing`, `gradientStrips`):
+  - **Bóng thoại nền sáng / trắng:** Chữ đen sắc nét `#111111` (không bao giờ lẫn màu nền).
+  - **Bóng thoại nền đen / tối:** Tự chuyển chữ vàng nổi bật `#FFE600` kèm viền đen `#09090B` (vẽ `Stroke-Behind-Fill` giúp dấu tiếng Việt không bao giờ bị bết dính).
+  - **Bóng viền gai đen ruột trắng & khung hệ thống RPG:** Giữ nguyên viền gai, xóa sạch lòng trắng hoặc phủ gọn đúng tông nền hộp.
+- **4 chế độ hiển thị chuyển tức thì `0 API call`:** `Auto` · `Wipe` · `Cổ điển` · `Gọn` — kèm **Live Preview 8 mẫu bóng thoại** ngay trong trang Cài đặt.
+
+### 2.3. Kho Đa Nền Tảng AI Hợp Nhất (`UniversalKeyPoolManager`)
+- **1 Pool duy nhất cho 18 hãng AI + Key Proxy mua ngoài:** Dán hàng loạt nhiều API Key thuộc nhiều hãng AI khác nhau vào chung một danh sách — hệ thống tự nhận diện hãng theo tiền tố (`AQ.`, `AIza`, `gsk_`, `sk-or-v1-`, `sk-ant-`, `xai-`, `pplx-`, `ghp_`, `fw_`, `sk-`…) và cho tất cả chạy **song song luân phiên**.
+- **Chuyển Key & Đổi Model tức thì `0ms`:** Khi một Key chạm giới hạn tốc độ RPM (HTTP 429), hệ thống tự đẩy sang Key rảnh khác hoặc Model dự phòng khác ngay lập tức — **không ngồi chờ cứng 15–18 giây**.
+- **Chẩn đoán lỗi chuẩn 9 mã (`errorDiagnostics.js`):** Phân biệt rõ `QUOTA_DAILY_EXHAUSTED` (hết lượt ngày — dừng báo ngay, không treo chờ vô ích), `TOKEN_LIMIT_EXCEEDED`, `RATE_LIMIT_RPM`, `AUTH_KEY_INVALID`, `BAD_REQUEST_400` (tự động thử lại bằng Minimal Safe Payload), `SAFETY_BLOCKED`, `REQUEST_SEND_FAILED`.
+- **Phát hiện Shared-Project Keys:** Cảnh báo sớm khi nhiều Gemini Key cùng tạo trong 1 Google Cloud Project bị dùng chung hạn mức.
+- **Thống kê & Kiểm tra hạn mức trực tiếp:** Đếm ảnh đã dịch, token đầu vào/ra, chi phí ước tính theo từng hãng AI + kiểm tra trực tiếp số dư trên OpenRouter, DeepSeek, Proxy OneAPI/NewAPI.
+
+### 2.4. Audio "Chị Google" Song Ngữ Đa Ngôn Ngữ (`1.0x – 3.0x`) & Camera Lia Mượt 60fps
+- **Giọng Chị Google thật (`translate_tts`) + Fallback thông minh:** Pre-fetch trước 2–3 bóng thoại kế tiếp giúp chuyển câu `0ms`, bật `preservesPitch = true` giữ giọng trong trẻo kể cả khi tăng tốc `2x–3x`; tự động chuyển sang giọng trình duyệt / Android TTS khi mất mạng.
+- **4 chế độ đọc:** `Tiếng Việt` · `Song ngữ: Gốc → Việt` · `Song ngữ: Việt → Gốc` · `Chỉ ngôn ngữ gốc`.
+- **Chọn hướng đọc chuẩn thể loại:** `Auto` · `T→P` (Manhwa/Comic) · `P→T` (Manga Nhật).
+- **Phát âm chuẩn từ viết tắt & tên riêng đa ngôn ngữ:** Tự chuẩn hóa `EXP`, `Lv.`, `HP`, `MP`, `CEO`, `OK`… và tự tách phân đoạn giọng khi câu pha trộn tên riêng tiếng Anh/Nhật/Hàn/Trung.
+- **Camera Lia Mượt 60fps (`SmoothCameraController`):** Tự cuộn êm (`EaseInOutCubic`) theo từng ô đang đọc và tự dừng ngay khi bạn chạm tay cuộn màn hình.
+
+### 2.5. Chặn Quảng Cáo 6 Nhóm Chuẩn AdGuard (Extension PC + Android APK)
+- **6 bộ lọc bật/tắt độc lập:**
+  1. `Quảng cáo cơ bản (Base)` — mạng quảng cáo banner, script quảng cáo toàn cầu.
+  2. `Bộ lọc Việt Nam` — quảng cáo, banner, nhà cái trên các trang đọc truyện Việt.
+  3. `Quyền riêng tư & Theo dõi` — chặn tracker + **tự động cắt sạch tham số theo dõi trên URL** (`utm_*`, `fbclid`, `gclid`, `ttclid`…).
+  4. `Phiền toái (Annoyances)` — ẩn popup cookie, bong bóng chat, hộp đăng ký nhận tin.
+  5. `Chặn Pop-under & Chuyển hướng ép buộc` — chặn mở tab quảng cáo ngầm (`window.open`) và tự nhảy trang rác khi chạm màn hình đọc truyện.
+  6. `Bảo vệ vùng truyện (Safe Allowlist)` — bảo vệ tuyệt đối ảnh chương truyện, CDN ảnh truyện (`mangaplus`, `mangadex`, `webtoons`…) không bị chặn nhầm.
+- **Công cụ nâng cao:** **Element Picker** (chọn trực tiếp khối quảng cáo trên trang để ẩn vĩnh viễn), **Whitelist theo từng website**, bộ đếm thời gian thực `🛡` và **Nhật ký lọc (Filtering Log)**.
+
+### 2.6. Trình Đọc Android Chuẩn Fumetto & Tự Động Cập Nhật Từ GitHub
+- **Thanh Toolbar 1 hàng cố định tách lớp tuyệt đối với WebView:** Đặt trên `ConstraintLayout` tách biệt phía trên WebView — **không bao giờ che ô tìm kiếm Google hay tiêu đề trang truyện**. Hỗ trợ Toàn màn hình (`⛶`), Khóa xoay, Lọc đêm bảo vệ mắt, 3 chủ đề (`Dark` / `AMOLED` / `Light`).
+- **4 tab đáy thao tác một tay:** `Khám phá` (16 nền tảng truyện + thẻ mở nhanh `1.1.1.1 WARP / Private DNS`) · `Thư viện` (Đọc tiếp + Yêu thích cục bộ) · `Nền tảng AI` · `Cài đặt`.
+- **Hệ thống tự động báo cập nhật phiên bản (`GitHubUpdateManager.kt`):**
+  - Tự kiểm tra phiên bản mới từ GitHub Releases khi khởi động (giãn nhịp 6 giờ/lần) và kiểm tra thủ công bất cứ lúc nào trong **Cài đặt**.
+  - Hiển thị số phiên bản đang cài (`v2.1.0`), badge đỏ trên thanh điều hướng và thẻ `🚀 Có bản mới` trên trang **Khám phá**.
+  - Hộp thoại Material 3 hiển thị rõ `vHiệnTại → vMớiNhất`, dung lượng file `.apk`, nội dung Changelog, nút **Bỏ qua bản này** và nút **Tải & Cài đặt ngay** qua `DownloadManager` + `FileProvider`.
+
+---
+
+## 3. Bảng 18 Nền Tảng AI Hỗ Trợ (Free / Trả Phí / Proxy)
+
+> Mọi Key từ danh sách bên dưới đều có thể dán chung vào **Universal Key Pool** để chạy song song và tự chuyển dự phòng `0ms`.
+
+| # | Nền tảng AI | Phân loại | Khả năng dịch ảnh | Model mặc định | Lấy API Key | Xem hạn mức / Chi phí |
+| :-: | :--- | :--- | :--- | :--- | :---: | :---: |
+| 1 | **Google Gemini** | 🆓 Miễn phí (có gói trả phí) | Vision trực tiếp | `gemini-3.5-flash-lite` | [Lấy Key ↗](https://aistudio.google.com/app/api-keys) | [Usage ↗](https://aistudio.google.com/usage) |
+| 2 | **Groq** | 🆓 Miễn phí (giới hạn phút/ngày) | Vision trực tiếp | `meta-llama/llama-4-scout-17b-16e-instruct` | [Lấy Key ↗](https://console.groq.com/keys) | [Usage ↗](https://console.groq.com/dashboard/usage) |
+| 3 | **GitHub Models** | 🆓 Miễn phí (PAT GitHub) | Vision trực tiếp | `gpt-4o-mini` | [Lấy Token ↗](https://github.com/settings/tokens) | [Models ↗](https://github.com/marketplace/models) |
+| 4 | **Ollama / LM Studio** | 🆓 Miễn phí 100% (Offline) | Vision trực tiếp (Local) | `qwen2.5vl:7b` | [Cài Ollama ↗](https://ollama.com/) | [Thư viện ↗](https://ollama.com/library) |
+| 5 | **OpenRouter** | 🆓 Model `:free` / 💳 Trả phí | Vision trực tiếp + Check số dư | `qwen/qwen2.5-vl-72b-instruct:free` | [Lấy Key ↗](https://openrouter.ai/keys) | [Activity ↗](https://openrouter.ai/activity) |
+| 6 | **Zhipu GLM (BigModel)** | 🆓 `glm-4v-flash` / 💳 Trả phí | Vision trực tiếp (mạnh Hoa/Nhật/Hàn) | `glm-4v-flash` | [Lấy Key ↗](https://open.bigmodel.cn/usercenter/apikeys) | [Finance ↗](https://open.bigmodel.cn/finance/overview) |
+| 7 | **SiliconFlow** | 🆓 Credit thử / 💳 Trả phí | Vision trực tiếp | `Qwen/Qwen2.5-VL-72B-Instruct` | [Lấy Key ↗](https://cloud.siliconflow.cn/account/ak) | [Billing ↗](https://cloud.siliconflow.cn/expensebill) |
+| 8 | **Mistral AI** | 🆓 Gói Experiment / 💳 Trả phí | Vision trực tiếp | `pixtral-12b-2409` | [Lấy Key ↗](https://console.mistral.ai/api-keys) | [Usage ↗](https://console.mistral.ai/usage) |
+| 9 | **Qwen (Alibaba)** | 🆓 Free Quota mới / 💳 Trả phí | Vision trực tiếp (mạnh Manhua) | `qwen2.5-vl-72b-instruct` | [Lấy Key ↗](https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key) | [Usage ↗](https://modelstudio.console.alibabacloud.com/?tab=dashboard#/usage) |
+| 10 | **Together AI** | 🆓 Model Free / 💳 Trả phí | Vision trực tiếp | `meta-llama/Llama-Vision-Free` | [Lấy Key ↗](https://api.together.xyz/settings/api-keys) | [Billing ↗](https://api.together.xyz/settings/billing) |
+| 11 | **Cohere (Aya Vision)** | 🆓 Trial Free / 💳 Trả phí | Vision trực tiếp | `c4ai-aya-vision-8b` | [Lấy Key ↗](https://dashboard.cohere.com/api-keys) | [Billing ↗](https://dashboard.cohere.com/billing) |
+| 12 | **ChatGPT (OpenAI)** | 💳 Trả phí | Vision trực tiếp | `gpt-4.1-mini` | [Lấy Key ↗](https://platform.openai.com/api-keys) | [Usage ↗](https://platform.openai.com/usage) |
+| 13 | **Claude (Anthropic)** | 💳 Trả phí | Vision trực tiếp | `claude-3-5-haiku-latest` | [Lấy Key ↗](https://console.anthropic.com/settings/keys) | [Usage ↗](https://console.anthropic.com/settings/usage) |
+| 14 | **DeepSeek** | 💳 Trả phí (giá rẻ) | Dịch 2 bước (OCR → DeepSeek) + Check số dư | `deepseek-chat` | [Lấy Key ↗](https://platform.deepseek.com/api_keys) | [Usage ↗](https://platform.deepseek.com/usage) |
+| 15 | **Grok (xAI)** | 💳 Trả phí | Vision trực tiếp | `grok-2-vision-latest` | [Lấy Key ↗](https://console.x.ai/) | [Usage ↗](https://console.x.ai/team/default/billing/usage) |
+| 16 | **Perplexity** | 💳 Trả phí | Dịch 2 bước (OCR → Sonar) | `sonar` | [Lấy Key ↗](https://www.perplexity.ai/settings/api) | [API ↗](https://www.perplexity.ai/settings/api) |
+| 17 | **Fireworks AI** | 💳 Trả phí | Vision trực tiếp | `qwen2p5-vl-32b-instruct` | [Lấy Key ↗](https://fireworks.ai/account/api-keys) | [Billing ↗](https://fireworks.ai/account/billing) |
+| 18 | **Custom / Key Proxy** | ⚙ Key mua ngoài (OneAPI/NewAPI) | Vision trực tiếp + Check số dư Proxy | Tùy chọn | Tùy nhà cung cấp | Kiểm tra ngay trong App |
+
+---
+
+## 4. Hướng Dẫn Cài Đặt & Sử Dụng Chi Tiết Từ A–Z
+
+### 4.1. Cài Đặt Chrome Extension Trên Máy Tính (PC)
+
+<div align="center">
+
+![Hướng dẫn cài đặt Chrome Extension trên PC](./docs/images/guide-extension-install.svg)
+
+</div>
+
+1. Tải gói mới nhất: [`chrome-extension-latest.zip`](https://github.com/PhungVanCuong/silent-prism/releases/latest/download/chrome-extension-latest.zip) và giải nén ra một thư mục cố định (ví dụ `D:\wipe-gemini-extension`).
+2. Trên Chrome / Edge / Brave / Cốc Cốc, truy cập `chrome://extensions` (hoặc `edge://extensions`).
+3. Bật công tắc **Developer mode (Chế độ cho nhà phát triển)** ở góc trên bên phải.
+4. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục vừa giải nén (chứa tệp `manifest.json`).
+5. Bấm biểu tượng mảnh ghép trên thanh trình duyệt → **Ghim (Pin)** **Wipe Gemini Free** để bật dịch truyện nhanh chỉ với 1 click.
+
+> **Khi cập nhật bản Extension mới:** Tải lại `chrome-extension-latest.zip`, giải nén đè vào đúng thư mục cũ rồi bấm nút **Reload (↻)** trong `chrome://extensions` — toàn bộ API Key và cấu hình vẫn được giữ nguyên.
+
+---
+
+### 4.2. Cài Đặt & Tự Động Cập Nhật App Android (`.APK`)
+
+<div align="center">
+
+![Hướng dẫn cài đặt file APK trên điện thoại Android](./docs/images/guide-android-install.svg)
+
+</div>
+
+1. Trên điện thoại Android, chạm nút tải trực tiếp: [`android-app-latest.apk`](https://github.com/PhungVanCuong/silent-prism/releases/latest/download/android-app-latest.apk).
+2. Mở file `.apk` vừa tải trong thanh thông báo hoặc mục **Tệp đã tải xuống**.
+3. Nếu Android hiển thị yêu cầu lần đầu, bật **Cho phép từ nguồn này (Install unknown apps)** rồi bấm **Cài đặt**.
+4. **Cập nhật phiên bản mới về sau:** Không cần tự lên GitHub tìm link — khi có bản phát hành mới, App tự hiện thẻ thông báo **`🚀 Có bản mới`** ở trang **Khám phá** và chấm đỏ ở tab **Cài đặt**. Bạn chỉ cần chạm **Tải & Cài đặt ngay** để tải `.apk` và cài đè trực tiếp.
+
+<div align="center">
+
+![Giao diện ứng dụng Android chuẩn Fumetto](./docs/images/guide-android-fumetto-ui.svg)
+
+</div>
+
+---
+
+### 4.3. Thiết Lập Kho Đa API Key Miễn Phí (Universal Key Pool)
+
+<div align="center">
+
+![Hướng dẫn cấu hình Universal Multi-AI Key Pool](./docs/images/guide-multi-ai-setup.svg)
+
+</div>
+
+1. Mở **Cài đặt (⚙)** trong Extension PC hoặc tab **Nền tảng AI** trên App Android.
+2. Lấy ít nhất 1 API Key miễn phí — khuyên dùng **Google Gemini** tại [Google AI Studio](https://aistudio.google.com/app/api-keys) (hỗ trợ cả định dạng mới `AQ.` và cũ `AIza`) hoặc thêm song song Key miễn phí từ **Groq** (`gsk_`), **OpenRouter** (`sk-or-v1-`), **Zhipu GLM** (`glm-4v-flash`), **GitHub Models**.
+3. Dán **mỗi dòng 1 API Key** (có thể trộn nhiều hãng AI cùng lúc) vào ô **Dán nhanh nhiều Key** → bấm **+ Thêm vào Pool**.
+4. Bấm **Test toàn bộ Key** để xác minh Key xanh khỏe mạnh và tự động nạp danh sách Model khả dụng.
+
+> **Mẹo tăng tốc tối đa miễn phí:** Nếu tạo nhiều Gemini Key, hãy tạo mỗi Key ở **1 Google Cloud Project riêng** (hoặc kết hợp thêm 1 Key Groq + 1 Key OpenRouter `:free`) để tăng số luồng dịch song song mà không bị dùng chung hạn mức.
+
+---
+
+### 4.4. Dịch Truyện Tranh, Chặn Quảng Cáo & Nghe Audio Chị Google
+
+<div align="center">
+
+![Hướng dẫn sử dụng thanh nổi dịch truyện, chặn quảng cáo và Audio Chị Google](./docs/images/guide-comic-toolbar-audio.svg)
+
+</div>
+
+1. **Mở trang truyện:** Chọn nhanh 1 trong **16 nền tảng** (`MANGA Plus`, `MangaDex`, `WEBTOON`, `Shonen Jump+`, `Bato.to`, `ComicK`, `Rawkuma`, `Asura Scans`, `Naver Webtoon`, `KakaoPage`, `Qidian`, `Pixiv Comic`…) hoặc truy cập bất kỳ web đọc truyện nào.
+2. **Bật dịch:** Bấm **Dịch Ảnh Truyện** trong Popup (PC) hoặc nút **Dịch truyện** trên thanh Toolbar (Android). Thanh công cụ nổi / Viên thuốc nổi sẽ hiển thị tiến độ trực tiếp (`14/28 ảnh`).
+3. **Chỉnh nhanh trong lúc đọc:**
+   - Bấm **👁 Soi gốc** (hoặc giữ phím `Alt` trên PC) để tạm ẩn lớp dịch xem tranh gốc.
+   - Đổi tức thì `Auto / Wipe / Cổ điển / Gọn` không tốn thêm API.
+   - Bấm **`▶ Dịch tiếp`** nếu vừa tải thêm ảnh/chuyển chương; bấm **`📸 Quét màn hình`** nếu trang khóa trích xuất Canvas.
+   - Bấm **`NV`** để khóa tên nhân vật và xưng hô (`ta/ngươi`, `anh/em`, `tôi/cậu`…) cho cả bộ truyện.
+4. **Nghe Audio Chị Google:** Bấm biểu tượng loa (`🔊`) → chọn chế độ (`Tiếng Việt` / `Song ngữ`), chọn hướng đọc (`T→P` cho Manhwa hoặc `P→T` cho Manga), kéo tốc độ `1.0x – 3.0x` và bật **Lia khung 60fps** để nghe rảnh tay.
+5. **Chặn quảng cáo:** Bấm nút khiên **`🛡`** để bật/tắt 6 nhóm lọc AdGuard, kích hoạt **Element Picker** chọn ẩn phần tử quảng cáo, thêm ngoại lệ **Whitelist** hoặc xem **Nhật ký lọc**.
+
+---
+
+## 5. Phím Tắt PC & Cử Chỉ Một Tay Android
+
+| Thao tác | Trên PC (Chrome Extension) | Trên Android (`.APK`) |
+| :--- | :--- | :--- |
+| **Bật / Tắt dịch truyện** | `Alt + C` (hoặc bấm trong Popup) | Nút **Dịch truyện** trên thanh Toolbar |
+| **Soi ảnh gốc tức thì** | Giữ phím **`Alt`** hoặc bấm nút `👁` | Chạm viên thuốc nổi → **`👁 Soi gốc`** |
+| **Dịch tiếp / Dịch bù lỗi** | Nút **`▶ Dịch tiếp`** trên thanh nổi | Viên thuốc nổi → **`▶ Dịch tiếp`** |
+| **Quét chụp màn hình** | Nút **`📸 Quét`** trên thanh nổi | Viên thuốc nổi → **`📸 Quét`** |
+| **Bật / Tắt toàn màn hình** | `F11` (trình duyệt) | Nút **`⛶`** trên Toolbar; chạm giữa màn hình để hiện lại |
+| **Chặn quảng cáo / Chọn phần tử** | Biểu tượng **`🛡`** trong Popup / Options | Biểu tượng **`🛡`** ngay trên thanh địa chỉ |
+| **Nghe Audio Chị Google** | Nút **`🔊`** trên thanh nổi | Viên thuốc nổi → hàng điều khiển **Audio `1x–3x`** |
+| **Di chuyển thanh nổi** | Kéo thả đầu thanh nổi sang góc bất kỳ | Kéo thả viên thuốc nổi, tự hít gọn mép trái/phải |
+
+---
+
+## 6. Câu Hỏi Thường Gặp & Xử Lý Lỗi Nhanh
+
+<details>
+<summary><strong>1. Tại sao báo <code>QUOTA_DAILY_EXHAUSTED</code> (Hết lượt ngày) hoặc <code>RATE_LIMIT_RPM</code>?</strong></summary>
+
+- **RPM (lượt/phút):** Gói Free của Gemini/Groq giới hạn số ảnh gửi mỗi phút. Hãy dán thêm 2–3 Key (từ các Google Cloud Project khác nhau hoặc kết hợp Gemini + Groq + OpenRouter `:free`) và bật **Tự đổi Model dự phòng** + **Chế độ Tiết kiệm Token**.
+- **RPD (hết lượt ngày):** Khi 100% Key trong Pool đã cạn lượt ngày, Extension dừng ngay và báo rõ nguyên nhân (không treo chờ vô tận). Bạn chỉ cần thêm Key khác hoặc chuyển sang hãng AI khác đang còn hạn mức.
+
+</details>
+
+<details>
+<summary><strong>2. Tại sao tôi dán nhiều Gemini Key nhưng vẫn nhanh hết lượt?</strong></summary>
+
+Google AI Studio áp dụng hạn mức miễn phí **theo Google Cloud Project**. Nếu bạn tạo 5 Key trong cùng 1 Project, chúng dùng chung 1 hạn mức duy nhất. Hãy tạo mỗi Key trong **1 Project riêng biệt** hoặc trộn thêm Key của **Groq / OpenRouter / Zhipu GLM / GitHub Models**.
+
+</details>
+
+<details>
+<summary><strong>3. Một số trang truyện (MangaPlus, trang khóa Canvas) bị lỗi tải ảnh thì xử lý thế nào?</strong></summary>
+
+Hệ thống đã hỗ trợ đọc trực tiếp từ `<img>`/`<canvas>`/`blob:` trong trang trước khi fallback qua Service Worker/OkHttp. Với các trang khóa cứng đọc pixel ở tầng trình duyệt, chỉ cần bấm nút **`📸 Quét màn hình`** để chụp và dịch trực tiếp khung hình đang xem.
+
+</details>
+
+<details>
+<summary><strong>4. Không vào được MangaDex / Bato.to trên điện thoại do nhà mạng chặn?</strong></summary>
+
+Tại cuối tab **Khám phá** trong App Android có sẵn thẻ **`Mở nhanh 1.1.1.1 WARP / Private DNS`** giúp bật `one.one.one.one` hoặc ứng dụng Cloudflare 1.1.1.1 để truy cập bình thường.
+
+</details>
+
+<details>
+<summary><strong>5. Android báo "Không thể cài đặt bản cập nhật vì xung đột chữ ký"?</strong></summary>
+
+Điều này chỉ xảy ra nếu bạn cài đè bản `.apk` ký bằng khóa Debug lên bản ký bằng khóa Release (hoặc ngược lại). Cách xử lý: vào **Cài đặt → Sao lưu JSON** để xuất lại API Key và tủ truyện, gỡ bản cũ rồi cài bản `.apk` mới và nhập lại file JSON.
+
+</details>
+
+---
+
+## 7. Kiến Trúc Dự Án, Kiểm Thử & Tự Động Phát Hành
+
+### Cấu trúc thư mục chính
 
 ```text
 silent-prism/
-├── wipe-gemini-free-extension/   # Nguồn chuẩn Chrome Extension (MV3) — Single Source of Truth
-│   ├── manifest.json
-│   ├── assets/fonts/             # Font Việt nhúng sẵn (Baloo 2, Nunito, Mali)
-│   ├── icons/                    # Icon Extension 16/32/48/128
-│   ├── src/
-│   │   ├── background/           # service-worker.js (Key×Model Pool, SSE, TTS, anti-hotlink)
-│   │   ├── content/              # comic-engine.js, floating-dock.js, image-fetcher.js
-│   │   ├── options/              # Trang Cài đặt đầy đủ + Live Preview 8 ô
-│   │   ├── popup/                # Popup gọn của Chrome Extension
-│   │   └── shared/               # apiKeyPool, errorDiagnostics, colorContrastEngine, tts-engine...
-│   └── tests/run-tests.mjs       # 40 bài kiểm thử tự động Extension
-├── android-app/                  # Dự án Android (Kotlin + Material 3 + OkHttp + WebView)
-│   ├── README-ANDROID.md         # Hướng dẫn chi tiết riêng cho Android
-│   ├── build.gradle.kts          # AGP 8.7.3 + Kotlin 2.0.21
-│   ├── settings.gradle.kts
-│   └── app/
-│       ├── build.gradle.kts      # minSdk 24, targetSdk 35, compileSdk 35, Java 17
-│       └── src/main/
-│           ├── assets/ext/       # Extension synced + android-chrome-shim.js + mobile-overrides.css
-│           ├── java/com/wipegemini/reader/
-│           └── res/              # Adaptive icon vector, layouts, dark glass theme
+├── version.json                         # Nguồn phiên bản duy nhất (SemVer, versionCode, repo)
+├── README.md                            # Tài liệu chính (2 nút tải ngay trên đầu + hướng dẫn)
+├── CHANGELOG.md                         # Lịch sử thay đổi theo chuẩn SemVer
+├── SECURITY.md                          # Chính sách bảo mật Local-First BYOK
+├── LICENSE                              # Giấy phép MIT
+├── docs/images/                         # 7 sơ đồ minh họa SVG chất lượng cao cho README
+├── wipe-gemini-free-extension/          # Mã nguồn Chrome Extension Manifest V3 (PC + lõi chung)
+│   ├── manifest.json                    # Đồng bộ version tự động từ version.json
+│   ├── src/background/                  # Service Worker, SSE Streaming, Multi-AI, AdBlock DNR
+│   ├── src/content/                     # Comic Engine, AntiOverlap, Canvas Wiper, Dock, AdBlock
+│   ├── src/shared/                      # 18 AI Registry, UniversalKeyPool, AdaptiveColor, TTS, SemVer
+│   ├── src/popup/ & src/options/        # Giao diện điều khiển Popup & Cài đặt đầy đủ
+│   └── tests/run-tests.mjs              # 40 bài test tự động lõi Extension
+├── android-app/                         # Ứng dụng Android (Kotlin, Material 3, OkHttp, WebView)
+│   ├── app/build.gradle.kts             # Đồng bộ versionName, versionCode, BuildConfig.GITHUB_REPO
+│   ├── app/src/main/java/.../
+│   │   ├── GitHubUpdateManager.kt       # Tự động kiểm tra, thông báo & tải cài .apk từ GitHub
+│   │   ├── AdBlockEngine.kt             # Chặn quảng cáo 6 nhóm chuẩn AdGuard ở tầng Native
+│   │   ├── NativeAiClient.kt            # Gọi API & SSE Streaming đa luồng ngoài UI Thread
+│   │   └── ReaderActivity.kt            # Trình đọc Fumetto Toolbar 1 hàng + Quét màn hình
+│   └── app/src/main/assets/ext/         # Đồng bộ tự động từ Extension qua sync-to-android.mjs
 ├── scripts/
-│   └── sync-to-android.mjs       # Đồng bộ Extension -> Android assets & đóng gói content-bundle.js
-├── tests/
-│   └── android-shim.test.mjs     # 8 bài kiểm thử Android Chrome API Shim
-├── .github/workflows/
-│   └── build-apk.yml             # Tự động test, build .apk & phát hành lên GitHub Releases
-├── push-and-build.bat            # Script Windows 1 chạm: đồng bộ + quét key + push + build APK
-├── push-github.bat / .sh         # Script push GitHub kèm quét bảo mật
-├── build-apk.bat / .sh           # Script build APK trực tiếp trên máy cục bộ (nếu có Gradle)
-└── .gitignore                    # Chặn tools/rea/, keystore, build output, .env
+│   ├── sync-version.mjs                 # Đồng bộ version.json → Extension + Android Gradle
+│   ├── sync-to-android.mjs              # Đồng bộ lõi Extension + build content-bundle.js
+│   └── generate-readme-assets.mjs       # Sinh bộ 7 ảnh hướng dẫn SVG trong docs/images/
+├── tests/                               # Bộ kiểm thử tích hợp (Shim, Master, Universal v3, Release)
+└── .github/workflows/build-apk.yml      # CI/CD tự test, build & phát hành Extension .zip + APK
 ```
 
----
+### Chạy đồng bộ & toàn bộ bộ kiểm thử cục bộ
 
-## 🛠 Dành Cho Lập Trình Viên: Kiểm Thử, Build & Tự Động Phát Hành
-
-### Chạy đồng bộ & kiểm thử tự động
 ```bash
-# Đồng bộ Extension -> android-app/app/src/main/assets/ext/ & build content-bundle.js
+# 1. Đồng bộ phiên bản & mã nguồn sang Android
+node scripts/sync-version.mjs
 node scripts/sync-to-android.mjs
 
-# Chạy toàn bộ 40 test của Chrome Extension
+# 2. Chạy đầy đủ 5 bộ kiểm thử tự động (71+ test cases)
 npm --prefix wipe-gemini-free-extension test
-
-# Chạy toàn bộ 8 test của Android Chrome Shim
 node tests/android-shim.test.mjs
+node tests/master-upgrade.test.mjs
+node tests/v3-universal-upgrade.test.mjs
+node tests/release-and-updater.test.mjs
 ```
 
-### Đẩy code & tự động xuất `.APK` mới lên GitHub Releases
-- **Trên Windows:** nháy đúp chạy **`push-and-build.bat`** (tự đồng bộ → quét chống lộ API Key `AIza`/`AQ.` → `git add` → `git commit` → `git push -u origin main` → kích hoạt GitHub Actions).
-- **Hoặc bằng Git CLI:**
-  ```bash
-  node scripts/sync-to-android.mjs
-  git add .
-  git commit -m "feat: update Wipe Gemini"
-  git push origin main
-  ```
-- Quy trình [`.github/workflows/build-apk.yml`](./.github/workflows/build-apk.yml) tự chạy khi push nhánh `main`/`master`, tạo tag `v*`, hoặc bấm **Run workflow** trên GitHub Actions:
-  - Chạy đủ `40/40` test Extension + `8/8` test Android Shim.
-  - Dùng Temurin JDK 17 + Gradle `8.11.1` (không cần `gradle-wrapper.jar`).
-  - Tự chọn `assembleRelease` nếu đã cấu hình GitHub Secrets ký số (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), ngược lại chạy `assembleDebug` (cài đặt trực tiếp ngay trên mọi máy Android).
-  - Kiểm tra kích thước `.apk > 1MB`, rồi phát hành **trực tiếp file `.apk` nguyên bản** lên GitHub Releases (`latest`) + lưu backup ở Actions Artifacts.
+### Quy trình phát hành phiên bản mới (tự động báo cập nhật tới toàn bộ máy Android)
 
-### Build `.APK` cục bộ trên máy tính (tùy chọn)
-Yêu cầu cài sẵn JDK 17, Android SDK (`platforms;android-35`) và `gradle` trên `PATH`:
-- Windows: `build-apk.bat`
-- macOS / Linux: `./build-apk.sh`
-- Output: `./dist-apk/wipe-gemini-latest.apk`
+1. Cập nhật `version` (ví dụ `"2.2.0"`), tăng `versionCode` (`220`) và `highlights` trong [`version.json`](./version.json).
+2. Cập nhật ghi chú trong [`CHANGELOG.md`](./CHANGELOG.md).
+3. Chạy `node scripts/sync-to-android.mjs` (hoặc nhấp đúp `push-and-build.bat` trên Windows) rồi `git push origin main`.
+4. GitHub Actions tự chạy toàn bộ kiểm thử, đóng gói `chrome-extension-latest.zip` + `android-app-latest.apk` và xuất bản GitHub Release tag `v<VERSION>` (`make_latest: true`). Toàn bộ ứng dụng Android đang cài bản cũ sẽ tự động nhận thông báo cập nhật ngay!
+
+### Tài liệu bổ sung theo từng nền tảng
+- Chi tiết Chrome Extension: [wipe-gemini-free-extension/README.md](./wipe-gemini-free-extension/README.md)
+- Chi tiết build & ký số Android APK: [android-app/README-ANDROID.md](./android-app/README-ANDROID.md)
+- Đặc tả UI Fumetto Android: [android-app/FUMETTO_UI_SPEC.md](./android-app/FUMETTO_UI_SPEC.md)
 
 ---
 
-## ❓ Câu Hỏi Thường Gặp (FAQ & Xử Lý Lỗi)
+## 8. Giấy Phép, Bảo Mật & Tác Giả
 
-| Vấn đề | Nguyên nhân & Cách xử lý nhanh |
-| --- | --- |
-| **Báo `QUOTA_DAILY_EXHAUSTED` hoặc `429`** | Key đã chạm giới hạn phút (RPM) hoặc giới hạn ngày (RPD). Hãy thêm 2–5 Key từ **các Google Cloud Project khác nhau** tại https://aistudio.google.com/app/api-keys và bật **Ma trận Key × Model 0ms**. |
-| **Không truy cập được MangaDex / Bato / ComicK** | Thường do nhà mạng chặn DNS. Trên Android bấm thẻ **`Mở nhanh 1.1.1.1 WARP / Private DNS`** trong tab Khám phá, đặt Private DNS `one.one.one.one` hoặc bật app **1.1.1.1 WARP**. |
-| **Trang truyện khóa Canvas / ảnh báo không đọc được** | Bấm nút **`📸 Quét màn hình`** (trong Bottom Sheet trên Android hoặc thanh nổi trên PC) để chụp trực tiếp vùng đang xem (`PixelCopy` / `captureVisibleTab`). |
-| **Lướt web thường không thấy nút dịch** | Đúng thiết kế **Strict Opt-In (Zero-Footprint)**. App/Extension chỉ hoạt động trên trang bạn chủ động bấm bật **Dịch truyện**. |
-| **Cài đè bản `.APK` mới báo xung đột chữ ký** | Khi chưa thiết lập `release.keystore` trong GitHub Secrets, các bản build ký bằng Debug Keystore tạm của từng lần chạy runner. Gỡ bản cũ rồi cài bản mới, hoặc cấu hình cố định 4 Secrets `release.keystore` (xem [`android-app/README-ANDROID.md`](./android-app/README-ANDROID.md)). |
-
----
-
-## 🔒 Bảo Mật & Quyền Riêng Tư
-
-- **100% Client-side (BYOK)**: Không có máy chủ trung gian, không thu thập telemetry, không yêu cầu đăng nhập tài khoản.
-- **API Key chỉ lưu cục bộ** trên thiết bị của bạn (`chrome.storage.local` trên PC / `SharedPreferences` riêng của app trên Android) và gửi trực tiếp qua header `x-goog-api-key` tới endpoint chính thức `generativelanguage.googleapis.com`.
-- **Không bao giờ commit** API Key cá nhân, `.env`, `*.keystore`, `*.jks`, `keystore.properties`, `local.properties` hay `tools/rea/` (đã chặn đầy đủ trong [`.gitignore`](./.gitignore)).
+- **Giấy phép:** Phát hành theo giấy phép mã nguồn mở [MIT License](./LICENSE).
+- **Bảo mật:** Đọc đầy đủ chính sách lưu trữ cục bộ & xử lý lỗ hổng tại [SECURITY.md](./SECURITY.md).
+- **Tác giả & Liên hệ:** **Phùng Văn Cường** · `cuongphung1810@gmail.com` · [github.com/PhungVanCuong/silent-prism](https://github.com/PhungVanCuong/silent-prism)

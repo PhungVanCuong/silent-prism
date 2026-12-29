@@ -1,4 +1,5 @@
 import {
+  APP_VERSION,
   LANGUAGES,
   TARGET_LANGUAGES,
   COMIC_STYLE_PRESETS,
@@ -307,6 +308,8 @@ async function init() {
 
   const res = await sendMessageSafe({ type: "GET_SETTINGS" });
   settings = res.settings;
+  const verBadge = document.querySelector(".badge-byok");
+  if (verBadge && APP_VERSION) verBadge.textContent = `v${APP_VERSION} • FREE BYOK`;
   applyTheme(settings.theme);
   updateStatusHeader(res.keyPoolStatus || [], res.poolMetrics || null);
 

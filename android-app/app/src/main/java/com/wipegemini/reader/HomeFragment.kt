@@ -16,10 +16,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wipegemini.reader.databinding.FragmentHomeBinding
+import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
 class HomeFragment : Fragment() {
@@ -83,11 +85,55 @@ class HomeFragment : Fragment() {
         binding.btnKeyCta.setOnClickListener(openAiHub)
 
         binding.cardWarpHelper.setOnClickListener { showWarpDnsDialog() }
+
+        binding.tvHomeVersionPill.text = "v${BuildConfig.VERSION_NAME}"
+        binding.tvHomeVersionPill.setOnClickListener { triggerManualUpdateCheck() }
+        val openUpdateDialog = View.OnClickListener {
+            val latest = GitHubUpdateManager.lastResult
+            if (latest?.hasUpdate == true) {
+                GitHubUpdateManager.showUpdateDialog(requireActivity(), latest)
+            } else {
+                triggerManualUpdateCheck()
+            }
+        }
+        binding.cardUpdateAvailable.setOnClickListener(openUpdateDialog)
+        binding.btnUpdateNowHome.setOnClickListener(openUpdateDialog)
     }
 
     override fun onResume() {
         super.onResume()
         refreshKeyBanner()
+        refreshUpdateBanner(GitHubUpdateManager.lastResult)
+    }
+
+    fun refreshUpdateBanner(info: AppUpdateInfo?) {
+        val b = _binding ?: return
+        b.tvHomeVersionPill.text = "v${BuildConfig.VERSION_NAME}"
+        if (info?.hasUpdate == true) {
+            b.cardUpdateAvailable.visibility = View.VISIBLE
+            b.tvUpdateBannerText.text = "🚀 Có bản mới ${info.latestTag} (hiện tại v${info.currentVersion})"
+        } else {
+            b.cardUpdateAvailable.visibility = View.GONE
+        }
+    }
+
+    private fun triggerManualUpdateCheck() {
+        val act = activity ?: return
+        lifecycleScope.launch {
+            val info = GitHubUpdateManager.checkForUpdates(act, force = true)
+            (act as? MainActivity)?.refreshUpdateBadge(info)
+            if (info.hasUpdate) {
+                GitHubUpdateManager.showUpdateDialog(act, info)
+            } else if (!info.error.isNullOrBlank()) {
+                android.widget.Toast.makeText(act, info.error, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(
+                    act,
+                    "✓ Đang dùng phiên bản mới nhất (v${info.currentVersion})",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private fun refreshKeyBanner() {
@@ -95,7 +141,7 @@ class HomeFragment : Fragment() {
         val count = store.getApiKeyCount()
         val provider = store.getActiveProviderId().uppercase()
         if (count == 0) {
-            binding.tvKeyStatusTitle.text = "Chưa có API Key (14+ nền tảng AI)"
+            binding.tvKeyStatusTitle.text = "Chưa có API Key (18 nền tảng AI)"
             binding.tvKeyStatusSub.text = "Bấm chọn Gemini / Groq / OpenRouter miễn phí để dịch siêu tốc."
             binding.btnKeyCta.text = getString(R.string.add_key_cta)
             binding.btnKeyCta.setTextColor(ContextCompat.getColor(requireContext(), R.color.accent_yellow))

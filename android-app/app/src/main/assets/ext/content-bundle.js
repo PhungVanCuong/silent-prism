@@ -5163,6 +5163,10 @@ exports.ComicVisionEngine = ComicVisionEngine;
 
 },
 "src/shared/constants.js": function(exports, __require) {
+const APP_VERSION = "2.1.0";
+const APP_VERSION_CODE = 210;
+const GITHUB_REPO = "PhungVanCuong/silent-prism";
+
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 const AI_STUDIO_API_KEYS_URL = "https://aistudio.google.com/app/api-keys";
@@ -5499,6 +5503,9 @@ function getComicStyleHint(styleId) {
   return (COMIC_STYLE_PRESETS.find((s) => s.id === styleId) || COMIC_STYLE_PRESETS[0]).promptHint;
 }
 
+exports.APP_VERSION = APP_VERSION;
+exports.APP_VERSION_CODE = APP_VERSION_CODE;
+exports.GITHUB_REPO = GITHUB_REPO;
 exports.GEMINI_API_BASE = GEMINI_API_BASE;
 exports.AI_STUDIO_API_KEYS_URL = AI_STUDIO_API_KEYS_URL;
 exports.AI_STUDIO_LINK_LABEL = AI_STUDIO_LINK_LABEL;
