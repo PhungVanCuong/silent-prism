@@ -1,6 +1,6 @@
 import { DEFAULT_MODEL, getEffectiveModel, stripModelPrefix } from "../shared/constants.js";
 import { buildComicCacheKey } from "../shared/hash.js";
-import { ApiKeyPoolManager } from "../shared/apiKeyPool.js";
+import { ApiKeyPoolManager, clampSafeRuntimeConcurrency } from "../shared/apiKeyPool.js";
 import { PriorityConcurrencyQueue } from "../shared/queue.js";
 import { buildGoogleTtsUrl } from "../shared/tts-engine.js";
 import {
@@ -233,7 +233,9 @@ function safePostMessage(port, state, payload) {
 }
 
 function syncDynamicConcurrency() {
-  const next = Math.max(keyPool.getTotalConcurrency(), universalPool.getTotalConcurrency());
+  const isMobile = typeof globalThis !== "undefined" && Boolean(globalThis.AndroidBridge);
+  const raw = Math.max(keyPool.getTotalConcurrency(), universalPool.getTotalConcurrency());
+  const next = clampSafeRuntimeConcurrency(raw, { isMobile, allowAdvanced: false });
   apiQueue.setConcurrency(next);
 }
 
@@ -658,6 +660,10 @@ chrome.runtime.onConnect.addListener((port) => {
     if (msg?.type !== "STREAM_COMIC_SLICE") return;
 
     let imageBase64 = msg.base64Data;
+    const nativeImageUrl = msg.nativeImageUrl || "";
+    const nativePageUrl = msg.pageUrl || "";
+    const nativeMaxWidth = Number(msg.maxWidth) || 720;
+    const nativeQuality = Number(msg.quality) || 0.68;
     msg.base64Data = null;
 
     (async () => {
@@ -685,18 +691,43 @@ chrome.runtime.onConnect.addListener((port) => {
             queueSignal.addEventListener("abort", onQAbort, { once: true });
             portAbortController.signal.addEventListener("abort", onPAbort, { once: true });
 
-            const b64 = imageBase64;
+            let b64 = imageBase64;
+            let resolvedMime = msg.mimeType || "image/jpeg";
+            let resolvedWidth = msg.width ?? null;
+            let resolvedHeight = msg.height ?? null;
             imageBase64 = null;
             const imgId = msg.imgId || currentRequestId;
+
+            // ZERO-HEAVY-IPC ANDROID PATH:
+            // When Reader WebView passes only `nativeImageUrl` (< 300 bytes), ask Kotlin OkHttp
+            // to download + BitmapFactory.inSampleSize downscale directly on Dispatchers.IO and return
+            // a tiny `__NATIVE_IMG_REF__:<id>` token (< 40 bytes) — ZERO multi-MB Base64 crosses IPC!
+            if (!b64 && nativeImageUrl && typeof globalThis.__androidPrepareNativeImage === "function") {
+              const prep = await globalThis.__androidPrepareNativeImage({
+                url: nativeImageUrl,
+                referrer: nativePageUrl,
+                maxWidth: nativeMaxWidth,
+                quality: Math.round(Math.max(50, Math.min(85, nativeQuality * 100))),
+                signal: combined.signal
+              });
+              if (prep?.ok && prep.ref) {
+                b64 = prep.ref;
+                resolvedMime = prep.mimeType || "image/jpeg";
+                resolvedWidth = prep.width || resolvedWidth;
+                resolvedHeight = prep.height || resolvedHeight;
+              } else {
+                throw new Error(prep?.error || "Không thể tải & nén ảnh trên luồng nền Android.");
+              }
+            }
 
             try {
               const tracker = await getUsageTracker();
               const streamParams = {
                 model: activeModel,
                 base64Data: b64,
-                mimeType: msg.mimeType || "image/jpeg",
-                width: msg.width ?? null,
-                height: msg.height ?? null,
+                mimeType: resolvedMime,
+                width: resolvedWidth,
+                height: resolvedHeight,
                 sourceLang: msg.sourceLang || settings.sourceLang,
                 targetLang: msg.targetLang || settings.targetLang,
                 comicStyle: msg.comicStyle || settings.comicStyle,

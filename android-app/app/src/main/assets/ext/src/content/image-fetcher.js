@@ -1,8 +1,45 @@
 import { computeSlices, computeScaledDimensions } from "../shared/slicing.js";
 import { sendMessageSafe } from "../shared/runtime-bridge.js";
+import { isMobileRuntime, SAFE_CONCURRENCY_LIMITS } from "../shared/performanceEngine.js";
 
-const MAX_IPC_SLICE_BYTES = 240 * 1024;
+const MAX_IPC_SLICE_BYTES = 180 * 1024;
 const MAX_IPC_BASE64_CHARS = Math.floor((MAX_IPC_SLICE_BYTES * 4) / 3);
+
+// Encoding Concurrency Gate: max 1 concurrent encode on Android Mobile, max 2 on PC
+let _activeEncodes = 0;
+const _encodeWaiters = [];
+
+function getMaxConcurrentEncodes() {
+  return isMobileRuntime() ? SAFE_CONCURRENCY_LIMITS.mobile.maxEncode : SAFE_CONCURRENCY_LIMITS.pc.maxEncode;
+}
+
+export async function withEncodeSlot(fn) {
+  const limit = getMaxConcurrentEncodes();
+  if (_activeEncodes >= limit) {
+    await new Promise((resolve) => _encodeWaiters.push(resolve));
+  }
+  _activeEncodes++;
+  try {
+    return await fn();
+  } finally {
+    _activeEncodes = Math.max(0, _activeEncodes - 1);
+    const next = _encodeWaiters.shift();
+    if (next) next();
+  }
+}
+
+/**
+ * Immediately frees GPU backing store on temporary `<canvas>` / `OffscreenCanvas` buffers.
+ */
+export function releaseCanvasMemory(canvas) {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // ignore
+  }
+}
 
 const canvasIdMap = new WeakMap();
 let canvasSeq = 1;
@@ -51,42 +88,14 @@ export function resolveImageSource(el) {
 }
 
 /**
- * Proactively activates ALL below-the-fold lazy-loaded comic images immediately
- * when Comic Translation starts — so the user NEVER has to scroll down to trigger loading!
+ * STRICT ZERO-DOM-MUTATION Passive URL Inspector (replaces old eager lazy-loader).
+ * NEVER modifies `img.src`, `img.srcset`, `img.loading`, `img.decoding`, or `img.crossOrigin`
+ * on live DOM `<img>` tags — preventing browser image reload storms & HTTP pool starvation!
+ * Simply returns the best resolved candidate URL (read-only).
  */
 export function eagerActivateLazyImage(el) {
-  if (!el || el.tagName !== "IMG") return;
-  try {
-    if (el.loading === "lazy") el.loading = "eager";
-    if (el.getAttribute?.("loading") === "lazy") el.setAttribute("loading", "eager");
-    if (el.decoding === "async") el.decoding = "sync";
-
-    const lazySrcset = el.getAttribute?.("data-srcset");
-    if (lazySrcset && !el.getAttribute?.("srcset")) {
-      el.setAttribute("srcset", lazySrcset);
-    }
-
-    const lazySrc =
-      el.getAttribute?.("data-original") ||
-      el.getAttribute?.("data-src") ||
-      el.getAttribute?.("data-lazy-src") ||
-      el.getAttribute?.("data-url") ||
-      el.getAttribute?.("data-cdn") ||
-      (lazySrcset ? parseBestSrcset(lazySrcset) : "");
-
-    const cur = String(el.getAttribute?.("src") || "").trim();
-    if (
-      lazySrc &&
-      (!cur ||
-        cur.startsWith("data:image/gif") ||
-        cur.startsWith("data:image/svg") ||
-        /placeholder|loading|blank|spacer/i.test(cur))
-    ) {
-      el.src = lazySrc;
-    }
-  } catch {
-    // non-fatal
-  }
+  if (!el || el.tagName !== "IMG") return "";
+  return resolveImageSource(el);
 }
 
 function parseBestSrcset(srcset) {
@@ -183,74 +192,94 @@ function probeUntaintedDrawable(source, width, height) {
     throw new Error(`Ảnh quá nhỏ (${width}x${height}).`);
   }
   const probe = createDrawCanvas(1, 1);
-  const pctx = probe.getContext("2d");
-  pctx.drawImage(source, 0, 0, Math.max(1, width), Math.max(1, height), 0, 0, 1, 1);
-  probe.toDataURL("image/jpeg", 0.5);
-  return true;
-}
-
-function convertCanvasToGrayscale(canvas) {
   try {
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const d = imgData.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-      d[i] = lum;
-      d[i + 1] = lum;
-      d[i + 2] = lum;
-    }
-    ctx.putImageData(imgData, 0, 0);
-  } catch {
-    // ignore
+    const pctx = probe.getContext("2d");
+    pctx.drawImage(source, 0, 0, Math.max(1, width), Math.max(1, height), 0, 0, 1, 1);
+    probe.toDataURL("image/jpeg", 0.5);
+    return true;
+  } finally {
+    releaseCanvasMemory(probe);
   }
 }
 
 function encodeCanvasAtQuality(canvas, mime, quality) {
-  if (mime === "image/webp") {
-    try {
-      const webp = canvas.toDataURL("image/webp", quality);
-      if (webp.startsWith("data:image/webp")) {
-        const idx = webp.indexOf(",");
-        return { dataUrl: webp, mimeType: "image/webp", base64Data: idx !== -1 ? webp.slice(idx + 1) : webp };
-      }
-    } catch {
-      // Fallback to JPEG
-    }
-  }
-  const jpeg = canvas.toDataURL("image/jpeg", quality);
+  const jpeg = canvas.toDataURL(mime === "image/webp" ? "image/webp" : "image/jpeg", quality);
   const idx = jpeg.indexOf(",");
-  return { dataUrl: jpeg, mimeType: "image/jpeg", base64Data: idx !== -1 ? jpeg.slice(idx + 1) : jpeg };
-}
-
-function encodeOptimizedSlice(canvas, { isColor, quality, maxBase64Chars = MAX_IPC_BASE64_CHARS }) {
-  const mime = "image/jpeg";
-  if (!isColor) convertCanvasToGrayscale(canvas);
-
-  const startQ = isColor
-    ? Math.min(0.76, Math.max(0.62, quality ?? 0.7))
-    : Math.min(0.74, Math.max(0.6, quality ?? 0.72));
-
-  const qualitySteps = [startQ, Math.min(startQ, 0.66), 0.6];
-  let best = null;
-  for (const q of qualitySteps) {
-    best = encodeCanvasAtQuality(canvas, mime, q);
-    if (best.base64Data.length <= maxBase64Chars) {
-      return best;
-    }
-  }
-
-  const shrunk = createDrawCanvas(Math.round(canvas.width * 0.84), Math.round(canvas.height * 0.84));
-  const sctx = shrunk.getContext("2d");
-  sctx.fillStyle = "#ffffff";
-  sctx.fillRect(0, 0, shrunk.width, shrunk.height);
-  sctx.drawImage(canvas, 0, 0, shrunk.width, shrunk.height);
-  return encodeCanvasAtQuality(shrunk, mime, 0.62);
+  const actualMime = jpeg.startsWith("data:image/webp") ? "image/webp" : "image/jpeg";
+  return { dataUrl: jpeg, mimeType: actualMime, base64Data: idx !== -1 ? jpeg.slice(idx + 1) : jpeg };
 }
 
 /**
- * Content-Script-First -> Background Fallback image extractor.
- * Works immediately even for off-screen lazy HTTP images without requiring scrolling!
+ * Non-blocking async canvas encoder (`OffscreenCanvas.convertToBlob` / `canvas.toBlob`)
+ * to keep UI Main Thread < 8ms/frame while compressing comic images.
+ */
+async function encodeCanvasAsync(canvas, quality = 0.68) {
+  if (typeof canvas.convertToBlob === "function") {
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
+    const dataUrl = await blobToDataUrl(blob);
+    const idx = dataUrl.indexOf(",");
+    return { dataUrl, mimeType: "image/jpeg", base64Data: idx !== -1 ? dataUrl.slice(idx + 1) : dataUrl };
+  }
+  if (typeof canvas.toBlob === "function") {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob) {
+      const dataUrl = await blobToDataUrl(blob);
+      const idx = dataUrl.indexOf(",");
+      return { dataUrl, mimeType: "image/jpeg", base64Data: idx !== -1 ? dataUrl.slice(idx + 1) : dataUrl };
+    }
+  }
+  return encodeCanvasAtQuality(canvas, "image/jpeg", quality);
+}
+
+function encodeOptimizedSlice(canvas, { quality, maxBase64Chars = MAX_IPC_BASE64_CHARS }) {
+  const mime = "image/jpeg";
+  const startQ = Math.min(0.74, Math.max(0.58, quality ?? 0.68));
+  const best = encodeCanvasAtQuality(canvas, mime, startQ);
+  if (best.base64Data.length <= maxBase64Chars) {
+    return best;
+  }
+
+  const second = encodeCanvasAtQuality(canvas, mime, 0.58);
+  if (second.base64Data.length <= maxBase64Chars) {
+    return second;
+  }
+
+  const shrunk = createDrawCanvas(Math.round(canvas.width * 0.82), Math.round(canvas.height * 0.82));
+  try {
+    const sctx = shrunk.getContext("2d");
+    sctx.fillStyle = "#ffffff";
+    sctx.fillRect(0, 0, shrunk.width, shrunk.height);
+    sctx.drawImage(canvas, 0, 0, shrunk.width, shrunk.height);
+    return encodeCanvasAtQuality(shrunk, mime, 0.6);
+  } finally {
+    releaseCanvasMemory(shrunk);
+  }
+}
+
+async function encodeOptimizedSliceAsync(canvas, { quality, maxBase64Chars = MAX_IPC_BASE64_CHARS }) {
+  const startQ = Math.min(0.74, Math.max(0.58, quality ?? 0.68));
+  const best = await encodeCanvasAsync(canvas, startQ);
+  if (best.base64Data.length <= maxBase64Chars) return best;
+
+  const second = await encodeCanvasAsync(canvas, 0.58);
+  if (second.base64Data.length <= maxBase64Chars) return second;
+
+  const shrunk = createDrawCanvas(Math.round(canvas.width * 0.82), Math.round(canvas.height * 0.82));
+  try {
+    const sctx = shrunk.getContext("2d");
+    sctx.fillStyle = "#ffffff";
+    sctx.fillRect(0, 0, shrunk.width, shrunk.height);
+    sctx.drawImage(canvas, 0, 0, shrunk.width, shrunk.height);
+    return await encodeCanvasAsync(shrunk, 0.6);
+  } finally {
+    releaseCanvasMemory(shrunk);
+  }
+}
+
+/**
+ * Passive Content-Script-First -> Background Fallback image extractor.
+ * ZERO DOM mutation (`img.src` / `img.crossOrigin` are NEVER touched!).
+ * NEVER races against an unloaded DOM `<img>` (waits until browser finishes loading it).
  */
 export async function acquireUntaintedImage(el, imageUrl, deps = {}) {
   const sendMessage = deps.sendMessage || ((m) => sendMessageSafe(m, { retries: 3, timeoutMs: 25000 }));
@@ -261,13 +290,13 @@ export async function acquireUntaintedImage(el, imageUrl, deps = {}) {
   const isHttp = /^https?:\/\//i.test(imageUrl);
 
   if (el?.tagName === "IMG") {
-    eagerActivateLazyImage(el);
     if (!el.complete || el.naturalWidth === 0) {
-      try {
-        await waitForImageReady(el, isHttp ? 1800 : 8000);
-      } catch (err) {
-        if (!isHttp) throw err;
+      if (!deps.allowUnloadedHttpFetch) {
+        const err = new Error("Ảnh đang được trình duyệt tải tự nhiên (bỏ qua tranh mạng).");
+        err.code = "IMAGE_NOT_LOADED";
+        throw err;
       }
+      await waitForImageReady(el, isHttp ? 2500 : 8000);
     }
   }
 
@@ -335,6 +364,30 @@ export async function acquireUntaintedImage(el, imageUrl, deps = {}) {
   }
 
   if (isHttp) {
+    // ZERO-HEAVY-IPC FAST PATH ON ANDROID APK:
+    // For single-frame comic images on Android WebView, NEVER round-trip multi-MB Base64
+    // between Kotlin -> Background WebView -> Reader WebView -> Background WebView -> Kotlin!
+    // Pass ONLY the lightweight URL (< 300 bytes) so Kotlin OkHttp downloads & downscales directly on Dispatchers.IO!
+    const natW = el?.naturalWidth || 0;
+    const natH = el?.naturalHeight || 0;
+    if (
+      deps.allowNativeDirectUrl !== false &&
+      typeof globalThis !== "undefined" &&
+      globalThis.AndroidBridge &&
+      natW >= 100 &&
+      natH >= 100 &&
+      natH <= 1400
+    ) {
+      return {
+        source: null,
+        width: natW,
+        height: natH,
+        nativeDirectUrl: imageUrl,
+        method: "android-native-direct-url",
+        cleanup: () => {}
+      };
+    }
+
     const swRes = await sendMessage({
       type: "FETCH_IMAGE_DATA_URL",
       imageUrl,
@@ -347,7 +400,9 @@ export async function acquireUntaintedImage(el, imageUrl, deps = {}) {
         width: img.naturalWidth || img.width,
         height: img.naturalHeight || img.height,
         method: "sw-fetch-fallback",
-        cleanup: () => {}
+        cleanup: () => {
+          try { img.src = ""; } catch { /* ignore */ }
+        }
       };
     }
     const reason = swRes?.error || (sawSecurityError ? "SecurityError (cross-origin)" : "Failed to fetch");
@@ -422,23 +477,27 @@ export async function captureElementViaVisibleTab(el, deps = {}) {
     height: sh,
     cropNorm,
     method: "capture-visible-tab",
-    cleanup: () => {}
+    cleanup: () => releaseCanvasMemory(canvas)
   };
 }
 
 /**
- * Samples a fast 64x64 RGBA buffer for Conservative Fast-Skip variance inspection.
+ * Samples a fast 64x64 RGBA buffer for Conservative Fast-Skip variance inspection
+ * and immediately zeroes out the temporary canvas buffer.
  */
 export function sampleFastSkipThumbnail(source, width, height) {
+  if (!source) return null;
+  const sw = 64;
+  const sh = Math.max(32, Math.min(96, Math.round((height / Math.max(1, width)) * 64)));
+  const c = createDrawCanvas(sw, sh);
   try {
-    const sw = 64;
-    const sh = Math.max(32, Math.min(96, Math.round((height / Math.max(1, width)) * 64)));
-    const c = createDrawCanvas(sw, sh);
     const ctx = c.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(source, 0, 0, sw, sh);
     return { rgba: ctx.getImageData(0, 0, sw, sh).data, width: sw, height: sh };
   } catch {
     return null;
+  } finally {
+    releaseCanvasMemory(c);
   }
 }
 
@@ -447,10 +506,11 @@ export function sampleFastSkipThumbnail(source, width, height) {
  * colored Manhwa/Webtoon returns true (Auto -> Cổ điển).
  */
 export function detectColorComic(source, width, height) {
+  if (!source) return false;
+  const sampleW = 64;
+  const sampleH = Math.max(32, Math.min(96, Math.round((height / Math.max(1, width)) * 64)));
+  const canvas = createDrawCanvas(sampleW, sampleH);
   try {
-    const sampleW = 64;
-    const sampleH = Math.max(32, Math.min(96, Math.round((height / Math.max(1, width)) * 64)));
-    const canvas = createDrawCanvas(sampleW, sampleH);
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(source, 0, 0, sampleW, sampleH);
     const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
@@ -467,32 +527,33 @@ export function detectColorComic(source, width, height) {
     return totalPixels > 0 && saturatedPixels / totalPixels > 0.07;
   } catch {
     return false;
+  } finally {
+    releaseCanvasMemory(canvas);
   }
 }
 
+function resolveTargetEncodeProfile(width, height, settings = {}, options = {}) {
+  const mobile = isMobileRuntime();
+  const profile = mobile ? SAFE_CONCURRENCY_LIMITS.mobile : SAFE_CONCURRENCY_LIMITS.pc;
+  const isSpread = width / Math.max(1, height) > 1.15;
+  const highResMax = Number(options.highResMaxWidth) || 0;
+  const userMax = highResMax || Number(settings.maxImageWidth) || profile.maxWidth;
+  const baseCap = highResMax
+    ? Math.max(880, Math.min(1150, highResMax))
+    : Math.max(540, Math.min(isSpread ? profile.maxWidth + 120 : profile.maxWidth, userMax));
+  const quality = highResMax
+    ? 0.78
+    : Math.max(0.58, Math.min(0.74, Number(settings.jpegQuality) ? Math.min(0.7, Number(settings.jpegQuality)) : profile.jpegQuality));
+  return { maxWidth: baseCap, quality };
+}
+
 /**
- * Ultra-fast aspect-exact compression & slicing (ZERO extra padding or aspect distortion!):
- * - Manga B&W: max width 900px, Grayscale JPEG 0.72 (keeps standard 1100x1600 manga pages intact!)
- * - Manhwa/Manhua Color: Turbo Fast-Scan width 768–860px (default 820px), JPEG 0.70 (~40–65KB/slice),
- *   slices tall strips (> 1400px & vertical ratio >= 1.65) into 1200px segments with 140px overlap!
+ * Lightweight aspect-exact compression & slicing (synchronous helper kept for unit tests).
+ * Immediately releases every temporary `<canvas>` (`width = 0; height = 0`) after encoding.
  */
 export function buildCompressedSlices(source, width, height, settings = {}, options = {}) {
-  const isSpread = width / Math.max(1, height) > 1.15;
   const isLikelyColor = detectColorComic(source, width, height);
-  const highResMax = Number(options.highResMaxWidth) || 0;
-  const userMax = highResMax || Number(settings.maxImageWidth) || 860;
-  const maxWidth = highResMax
-    ? Math.max(960, Math.min(1280, highResMax))
-    : isLikelyColor
-      ? Math.max(720, Math.min(860, isSpread ? 960 : Math.min(userMax, 840)))
-      : Math.max(640, Math.min(1200, isSpread ? Math.max(1024, userMax) : Math.max(860, userMax)));
-
-  const quality = highResMax
-    ? 0.82
-    : isLikelyColor
-      ? Math.max(0.62, Math.min(0.84, Number(settings.jpegQuality) ? Math.min(0.72, Number(settings.jpegQuality)) : 0.7))
-      : Math.min(0.74, Math.max(0.6, Number(settings.jpegQuality) ? Math.min(0.72, Number(settings.jpegQuality)) : 0.72));
-
+  const { maxWidth, quality } = resolveTargetEncodeProfile(width, height, settings, options);
   const sliceRects = computeSlices(width, height);
   const scaled = computeScaledDimensions(width, height, maxWidth);
 
@@ -500,54 +561,96 @@ export function buildCompressedSlices(source, width, height, settings = {}, opti
     const outW = Math.max(1, Math.round(rect.imageWidth * scaled.scale));
     const outH = Math.max(1, Math.round(rect.height * scaled.scale));
     const canvas = createDrawCanvas(outW, outH);
-    const ctx = canvas.getContext("2d", { willReadFrequently: !isLikelyColor });
-    // Draw 1:1 exact slice rectangle with ZERO margin/padding so coordinates stay 100% aligned!
-    ctx.drawImage(source, 0, rect.y, rect.imageWidth, rect.height, 0, 0, outW, outH);
-    const encoded = encodeOptimizedSlice(canvas, { isColor: isLikelyColor, quality });
-    return {
-      slice: rect,
-      width: outW,
-      height: outH,
-      mimeType: encoded.mimeType,
-      base64Data: encoded.base64Data
-    };
+    try {
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.drawImage(source, 0, rect.y, rect.imageWidth, rect.height, 0, 0, outW, outH);
+      const encoded = encodeOptimizedSlice(canvas, { quality });
+      return {
+        slice: rect,
+        width: outW,
+        height: outH,
+        mimeType: encoded.mimeType,
+        base64Data: encoded.base64Data
+      };
+    } finally {
+      releaseCanvasMemory(canvas);
+    }
   });
 
   return { slices, isLikelyColor };
 }
 
 /**
+ * Async non-blocking encoder guarded by `withEncodeSlot` (max 1 Mobile / max 2 PC)
+ * using `canvas.toBlob` / `OffscreenCanvas.convertToBlob` + immediate VRAM release.
+ */
+export async function buildCompressedSlicesAsync(source, width, height, settings = {}, options = {}) {
+  return withEncodeSlot(async () => {
+    const isLikelyColor = detectColorComic(source, width, height);
+    const { maxWidth, quality } = resolveTargetEncodeProfile(width, height, settings, options);
+    const sliceRects = computeSlices(width, height);
+    const scaled = computeScaledDimensions(width, height, maxWidth);
+
+    const slices = [];
+    for (const rect of sliceRects) {
+      const outW = Math.max(1, Math.round(rect.imageWidth * scaled.scale));
+      const outH = Math.max(1, Math.round(rect.height * scaled.scale));
+      const canvas = createDrawCanvas(outW, outH);
+      try {
+        const ctx = canvas.getContext("2d", { alpha: false });
+        ctx.drawImage(source, 0, rect.y, rect.imageWidth, rect.height, 0, 0, outW, outH);
+        const encoded = await encodeOptimizedSliceAsync(canvas, { quality });
+        slices.push({
+          slice: rect,
+          width: outW,
+          height: outH,
+          mimeType: encoded.mimeType,
+          base64Data: encoded.base64Data
+        });
+      } finally {
+        releaseCanvasMemory(canvas);
+      }
+    }
+
+    return { slices, isLikelyColor };
+  });
+}
+
+/**
  * Turbo Fast-Scan Multi-Panel Batch Renderer (Manhwa / Manhua):
- * Stitches 3–4 consecutive vertical panels into a single compact JPEG (~768–840px wide, q=0.70)
- * separated by crisp 4px dark dividers matching `batch.segments[i].yOffset` down to the exact pixel!
+ * Stitches 3–4 consecutive vertical panels into a single compact JPEG (~720–800px wide, q=0.68)
+ * and releases temporary GPU canvas immediately.
  */
 export function renderTurboManhwaBatch(batch, sourceMap, settings = {}) {
   const canvas = createDrawCanvas(batch.stitchedWidth, batch.stitchedHeight);
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#0f172a";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  try {
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  let anyColor = false;
-  for (const seg of batch.segments) {
-    const srcObj = sourceMap.get(seg.imgId);
-    if (!srcObj?.source) continue;
-    ctx.drawImage(srcObj.source, 0, 0, seg.origWidth, seg.origHeight, 0, seg.yOffset, seg.width, seg.height);
-    if (srcObj.isLikelyColor) anyColor = true;
+    let anyColor = false;
+    for (const seg of batch.segments) {
+      const srcObj = sourceMap.get(seg.imgId);
+      if (!srcObj?.source) continue;
+      ctx.drawImage(srcObj.source, 0, 0, seg.origWidth, seg.origHeight, 0, seg.yOffset, seg.width, seg.height);
+      if (srcObj.isLikelyColor) anyColor = true;
+    }
+
+    const maxChars = Math.floor(((batch.segments.length >= 3 ? 280 : 200) * 1024 * 4) / 3);
+    const quality = Math.max(0.58, Math.min(0.72, Number(settings.jpegQuality) || 0.68));
+    const encoded = encodeOptimizedSlice(canvas, {
+      quality,
+      maxBase64Chars: maxChars
+    });
+
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      mimeType: encoded.mimeType,
+      base64Data: encoded.base64Data,
+      isLikelyColor: anyColor
+    };
+  } finally {
+    releaseCanvasMemory(canvas);
   }
-
-  const maxChars = Math.floor(((batch.segments.length >= 3 ? 320 : 240) * 1024 * 4) / 3);
-  const quality = Math.max(0.62, Math.min(0.76, Number(settings.jpegQuality) || 0.7));
-  const encoded = encodeOptimizedSlice(canvas, {
-    isColor: anyColor,
-    quality,
-    maxBase64Chars: maxChars
-  });
-
-  return {
-    width: canvas.width,
-    height: canvas.height,
-    mimeType: encoded.mimeType,
-    base64Data: encoded.base64Data,
-    isLikelyColor: anyColor
-  };
 }

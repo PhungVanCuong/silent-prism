@@ -12,9 +12,11 @@ import { classifyGeminiError, ERROR_CODES } from "./errorDiagnostics.js";
 import { GeminiSseStreamDecoder } from "./stream-parser.js";
 
 const VALID_IMAGE_MIMES = new Set(["image/jpeg", "image/webp", "image/png"]);
+export const NATIVE_IMG_REF_PREFIX = "__NATIVE_IMG_REF__:";
 
 export function stripBase64DataUrlPrefix(value) {
   const s = String(value || "").trim();
+  if (s.startsWith(NATIVE_IMG_REF_PREFIX)) return s;
   const idx = s.indexOf(";base64,");
   if (s.startsWith("data:") && idx !== -1) {
     return s.slice(idx + 8).trim();
@@ -24,6 +26,10 @@ export function stripBase64DataUrlPrefix(value) {
 
 export function detectMimeTypeFromBase64(rawBase64, declaredMime = "image/jpeg") {
   const raw = String(rawBase64 || "").trim();
+  if (raw.startsWith(NATIVE_IMG_REF_PREFIX)) {
+    const decl = String(declaredMime || "image/jpeg").toLowerCase().trim();
+    return VALID_IMAGE_MIMES.has(decl) ? decl : "image/jpeg";
+  }
   if (raw.startsWith("data:")) {
     const m = raw.match(/^data:(image\/(?:jpeg|jpg|webp|png));base64,/i);
     if (m?.[1]) {
@@ -45,6 +51,9 @@ export function detectMimeTypeFromBase64(rawBase64, declaredMime = "image/jpeg")
  */
 export function validateImagePayload({ base64Data, mimeType = "image/jpeg", width = null, height = null }) {
   const cleanBase64 = stripBase64DataUrlPrefix(base64Data);
+  if (cleanBase64.startsWith(NATIVE_IMG_REF_PREFIX) && cleanBase64.length > NATIVE_IMG_REF_PREFIX.length) {
+    return { cleanBase64, mimeType: detectMimeTypeFromBase64(cleanBase64, mimeType) };
+  }
   if (!cleanBase64 || cleanBase64.length < 200) {
     const err = new Error("Dữ liệu ảnh trống hoặc không hợp lệ trước khi gửi lên Gemini (base64 < 200 ký tự).");
     err.code = "INVALID_IMAGE_PAYLOAD";

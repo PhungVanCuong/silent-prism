@@ -13,10 +13,49 @@
  *  4) `FpsLatencyHud` — Optional lightweight FPS + translation latency overlay toggled in About.
  */
 
-export const DEFAULT_VIRTUALIZER_MARGIN = "250% 0px 250% 0px";
-export const DEFAULT_VIRTUALIZER_BAND_MULTIPLIER = 3;
+export const DEFAULT_VIRTUALIZER_MARGIN = "120% 0px 180% 0px";
+export const DEFAULT_VIRTUALIZER_BAND_MULTIPLIER = 2;
 export const DEFAULT_ACTIVE_SCROLL_DEFER_MS = 120;
 export const DEFAULT_FRAME_SLICE_BUDGET_MS = 4;
+
+export const SAFE_CONCURRENCY_LIMITS = Object.freeze({
+  mobile: Object.freeze({
+    defaultAi: 2,
+    maxAi: 3,
+    maxEncode: 1,
+    maxCanvases: 4,
+    maxDpr: 1.5,
+    maxWidth: 720,
+    jpegQuality: 0.68
+  }),
+  pc: Object.freeze({
+    defaultAi: 4,
+    maxAi: 6,
+    maxEncode: 2,
+    maxCanvases: 6,
+    maxDpr: 1.75,
+    maxWidth: 800,
+    jpegQuality: 0.68
+  })
+});
+
+export function isMobileRuntime() {
+  if (typeof globalThis !== "undefined" && globalThis.AndroidBridge) return true;
+  if (typeof navigator !== "undefined" && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "")) {
+    return true;
+  }
+  return false;
+}
+
+export function getSafeRuntimeConcurrency(requested, options = {}) {
+  const mobile = typeof options.isMobile === "boolean" ? options.isMobile : isMobileRuntime();
+  const profile = mobile ? SAFE_CONCURRENCY_LIMITS.mobile : SAFE_CONCURRENCY_LIMITS.pc;
+  const allowAdvanced = Boolean(options.allowAdvanced);
+  const hardMax = allowAdvanced ? profile.maxAi : profile.defaultAi;
+  const numeric = Number(requested);
+  if (!Number.isFinite(numeric) || numeric <= 0) return profile.defaultAi;
+  return Math.max(1, Math.min(hardMax, Math.round(numeric)));
+}
 
 /**
  * Runs a list of micro-work items yielding back to the browser whenever elapsed >= 4ms
@@ -202,12 +241,17 @@ export class OffscreenImageWorkerBridge {
 export class CanvasVirtualizer {
   constructor(options = {}) {
     this._bandMultiplier = Math.max(1, Number(options.bandMultiplier) || DEFAULT_VIRTUALIZER_BAND_MULTIPLIER);
-    this._rootMargin = options.rootMargin || DEFAULT_VIRTUALIZER_MARGIN;
-    this._entries = new Map(); // id -> { id, el, canvas, getItems, onRestore, virtualized, lastByteSize }
+    this._rootMargin = options.rootMargin || (options.bandMultiplier === 3 ? "250% 0px 250% 0px" : DEFAULT_VIRTUALIZER_MARGIN);
+    const defaultCap = isMobileRuntime()
+      ? SAFE_CONCURRENCY_LIMITS.mobile.maxCanvases
+      : SAFE_CONCURRENCY_LIMITS.pc.maxCanvases;
+    this._maxActiveCanvases = Math.max(1, Number(options.maxActiveCanvases) || defaultCap);
+    this._entries = new Map(); // id -> { id, el, canvas, getItems, onRestore, virtualized, lastByteSize, lastActiveAt }
     this._observer = null;
     this._reclaimedCount = 0;
     this._restoredCount = 0;
     this._savedBytes = 0;
+    this._activeSeq = 1;
 
     if (options.useIntersectionObserver !== false && typeof IntersectionObserver !== "undefined") {
       this._observer = new IntersectionObserver(
@@ -223,6 +267,7 @@ export class CanvasVirtualizer {
               this._reclaimEntry(entry);
             }
           }
+          this.enforceActiveCanvasCap();
         },
         { rootMargin: this._rootMargin }
       );
@@ -237,6 +282,10 @@ export class CanvasVirtualizer {
     return this._bandMultiplier;
   }
 
+  get maxActiveCanvases() {
+    return this._maxActiveCanvases;
+  }
+
   register({ id, el, canvas, getItems, onRestore }) {
     if (!id || !canvas) return;
     const entry = {
@@ -245,8 +294,9 @@ export class CanvasVirtualizer {
       canvas,
       getItems: typeof getItems === "function" ? getItems : () => [],
       onRestore: typeof onRestore === "function" ? onRestore : () => {},
-      virtualized: false,
-      lastByteSize: 0
+      virtualized: !(Number(canvas.width) > 0 && Number(canvas.height) > 0),
+      lastByteSize: 0,
+      lastActiveAt: this._activeSeq++
     };
     this._entries.set(id, entry);
     if (el && this._observer) {
@@ -257,6 +307,62 @@ export class CanvasVirtualizer {
         // non-DOM test element
       }
     }
+    this.enforceActiveCanvasCap();
+  }
+
+  /**
+   * Called whenever an overlay canvas allocates GPU pixel backing so the hard VRAM cap
+   * (`<= 4` Mobile / `<= 6` PC) is ALWAYS enforced in O(N) without waiting for scroll!
+   */
+  markActive(id) {
+    const entry = this._entries.get(id);
+    if (!entry) return;
+    entry.virtualized = false;
+    entry.lastActiveAt = this._activeSeq++;
+    this.enforceActiveCanvasCap(null, null, id);
+  }
+
+  enforceActiveCanvasCap(viewportCenterY = null, getRectFn = null, protectedId = null) {
+    const active = [];
+    for (const e of this._entries.values()) {
+      if (!e.virtualized) active.push(e);
+    }
+    if (active.length <= this._maxActiveCanvases) return 0;
+
+    // Sort candidates so farthest from current viewport (or oldest LRU) is reclaimed FIRST!
+    const scored = active
+      .filter((e) => e.id !== protectedId)
+      .map((e) => {
+        let dist = 0;
+        if (Number.isFinite(viewportCenterY)) {
+          const rect =
+            typeof getRectFn === "function"
+              ? getRectFn(e)
+              : e.el?.getBoundingClientRect
+                ? (() => {
+                    const r = e.el.getBoundingClientRect();
+                    const sy = typeof window !== "undefined" ? window.scrollY || 0 : 0;
+                    return { top: r.top + sy, bottom: r.bottom + sy };
+                  })()
+                : null;
+          if (rect) {
+            dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenterY);
+          }
+        }
+        return { entry: e, dist };
+      })
+      .sort((a, b) => b.dist - a.dist || a.entry.lastActiveAt - b.entry.lastActiveAt);
+
+    let reclaimed = 0;
+    let remaining = active.length;
+    for (const item of scored) {
+      if (remaining <= this._maxActiveCanvases) break;
+      if (this._reclaimEntry(item.entry)) {
+        reclaimed++;
+        remaining--;
+      }
+    }
+    return reclaimed;
   }
 
   unregister(id) {
@@ -269,14 +375,19 @@ export class CanvasVirtualizer {
         // ignore
       }
     }
+    if (entry.canvas) {
+      entry.canvas.width = 0;
+      entry.canvas.height = 0;
+    }
     this._entries.delete(id);
   }
 
   _reclaimEntry(entry) {
-    if (!entry || entry.virtualized) return false;
+    if (!entry) return false;
     const c = entry.canvas;
     if (!c) return false;
     const prevBytes = (Number(c.width) || 0) * (Number(c.height) || 0) * 4;
+    if (entry.virtualized && prevBytes === 0) return false;
     if (prevBytes > 0) {
       entry.lastByteSize = prevBytes;
       this._savedBytes += prevBytes;
@@ -289,7 +400,9 @@ export class CanvasVirtualizer {
   }
 
   _restoreEntry(entry) {
-    if (!entry || !entry.virtualized) return false;
+    if (!entry) return false;
+    entry.lastActiveAt = this._activeSeq++;
+    if (!entry.virtualized) return false;
     entry.virtualized = false;
     if (entry.lastByteSize > 0) {
       this._savedBytes = Math.max(0, this._savedBytes - entry.lastByteSize);
@@ -305,17 +418,18 @@ export class CanvasVirtualizer {
 
   /**
    * Deterministic viewport evaluation (works in both browser scroll-settle & Node.js tests):
-   * Images whose distance from `[viewportTop, viewportTop + viewportHeight]` exceeds
-   * `bandMultiplier * viewportHeight` (default 3x) have their canvas buffer reclaimed to 0×0,
-   * while `items[]` JSON stays 100% intact for instant restore when scrolling back!
+   * Images outside `bandMultiplier * viewportHeight` OR exceeding `maxActiveCanvases`
+   * have their GPU canvas buffer reclaimed to 0×0 while `items[]` JSON stays 100% intact!
    */
   evaluateViewport(viewportTop, viewportHeight, getRectFn = null) {
     const vh = Math.max(1, Number(viewportHeight) || 800);
     const minY = viewportTop - this._bandMultiplier * vh;
     const maxY = viewportTop + vh + this._bandMultiplier * vh;
+    const viewportCenterY = viewportTop + vh / 2;
 
     let reclaimedNow = 0;
     let restoredNow = 0;
+    const inBandList = [];
 
     for (const entry of this._entries.values()) {
       const rect =
@@ -332,11 +446,25 @@ export class CanvasVirtualizer {
 
       const inBand = rect.bottom >= minY && rect.top <= maxY;
       if (inBand) {
+        const dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenterY);
+        inBandList.push({ entry, dist });
+      } else {
+        if (this._reclaimEntry(entry)) reclaimedNow++;
+      }
+    }
+
+    // Keep ONLY the closest `maxActiveCanvases` entries allocated in GPU VRAM!
+    inBandList.sort((a, b) => a.dist - b.dist);
+    for (let i = 0; i < inBandList.length; i++) {
+      const { entry } = inBandList[i];
+      if (i < this._maxActiveCanvases) {
         if (this._restoreEntry(entry)) restoredNow++;
       } else {
         if (this._reclaimEntry(entry)) reclaimedNow++;
       }
     }
+
+    reclaimedNow += this.enforceActiveCanvasCap(viewportCenterY, getRectFn);
     return { reclaimedNow, restoredNow };
   }
 
@@ -355,6 +483,7 @@ export class CanvasVirtualizer {
       totalRegistered: this._entries.size,
       activeCanvasCount,
       virtualizedCount,
+      maxActiveCanvases: this._maxActiveCanvases,
       reclaimedCount: this._reclaimedCount,
       restoredCount: this._restoredCount,
       estimatedGpuSavedMb: Number((this._savedBytes / (1024 * 1024)).toFixed(2))
@@ -363,6 +492,12 @@ export class CanvasVirtualizer {
 
   clear() {
     this._observer?.disconnect();
+    for (const entry of this._entries.values()) {
+      if (entry.canvas) {
+        entry.canvas.width = 0;
+        entry.canvas.height = 0;
+      }
+    }
     this._entries.clear();
     this._savedBytes = 0;
   }
@@ -370,7 +505,7 @@ export class CanvasVirtualizer {
 
 /**
  * Checks whether a DOM MutationRecord was caused strictly by our own extension overlay UI
- * so `MutationObserver` never triggers self-inflicted scan loops while rendering bubbles!
+ * (`data-wipe-ext="1"` etc.) so `MutationObserver` NEVER triggers self-inflicted scan loops!
  */
 export function isExtensionOwnMutation(mutation) {
   const isOwnNode = (node) => {
@@ -378,15 +513,23 @@ export function isExtensionOwnMutation(mutation) {
     if (
       node.id === "wipe-gemini-dock-host" ||
       node.id === "wipe-fps-hud-host" ||
+      node.id === "wipe-gemini-radar-flash" ||
+      node.id === "wipe-adblock-picker-host" ||
+      node.id === "wipe-adblock-cosmetic-style" ||
+      node.dataset?.wipeExt === "1" ||
       node.dataset?.comicOverlay === "true" ||
       node.dataset?.wipeComicUi === "true" ||
+      node.hasAttribute?.("data-wipe-ext") ||
+      node.hasAttribute?.("data-wipe-gemini-overlay") ||
       node.hasAttribute?.("data-comic-overlay") ||
       node.hasAttribute?.("data-wipe-comic-ui")
     ) {
       return true;
     }
     return Boolean(
-      node.closest?.("[data-comic-overlay='true'], [data-wipe-comic-ui='true'], #wipe-gemini-dock-host, #wipe-fps-hud-host")
+      node.closest?.(
+        "[data-wipe-ext='1'], [data-wipe-gemini-overlay], [data-comic-overlay='true'], [data-wipe-comic-ui='true'], #wipe-gemini-dock-host, #wipe-fps-hud-host"
+      )
     );
   };
 
@@ -395,6 +538,32 @@ export function isExtensionOwnMutation(mutation) {
   const removed = mutation?.removedNodes ? [...mutation.removedNodes] : [];
   if (added.length === 0 && removed.length === 0) return false;
   return [...added, ...removed].every((n) => isOwnNode(n));
+}
+
+/**
+ * Returns true ONLY if a non-extension childList mutation actually adds an `<img>` or `<canvas>`
+ * (directly or inside an added subtree) — skips text/div/ad noise at O(1) cost!
+ */
+export function isRelevantComicMutation(mutation) {
+  if (!mutation || isExtensionOwnMutation(mutation)) return false;
+  const added = mutation.addedNodes ? [...mutation.addedNodes] : [];
+  if (added.length === 0) return false;
+  for (const node of added) {
+    if (!node || node.nodeType !== 1) continue;
+    if (
+      node.dataset?.wipeExt === "1" ||
+      node.hasAttribute?.("data-wipe-ext") ||
+      node.hasAttribute?.("data-wipe-gemini-overlay")
+    ) {
+      continue;
+    }
+    const tag = String(node.tagName || "").toUpperCase();
+    if (tag === "IMG" || tag === "CANVAS" || tag === "PICTURE") return true;
+    if (typeof node.querySelector === "function" && node.querySelector("img, canvas")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -528,30 +697,32 @@ export class RenderFrameScheduler {
     this._scheduleFlush();
   }
 
-  createFilteredMutationObserver(target, callback, debounceMs = 250) {
+  createFilteredMutationObserver(target, callback, debounceMs = 600) {
     if (typeof MutationObserver === "undefined" || !target) return null;
+    const safeDelay = Math.max(600, Number(debounceMs) || 600);
     let timer = null;
     const observer = new MutationObserver((mutations) => {
-      const relevant = mutations.some((m) => !isExtensionOwnMutation(m));
+      const relevant = mutations.some((m) => isRelevantComicMutation(m));
       if (!relevant) return;
-      clearTimeout(timer);
+      if (timer) return; // strict throttle >= 600ms
       timer = setTimeout(() => {
+        timer = null;
         if (this._isActivelyScrolling) {
           this.scheduleWhenIdle("mutation_scan", callback);
         } else {
           callback();
         }
-      }, debounceMs);
+      }, safeDelay);
     });
+    // STRICT ZERO-LOOP CONFIG: ONLY childList + subtree (NEVER attributes: true!)
     observer.observe(target, {
       childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["src", "data-src", "data-original", "data-lazy-src", "data-url", "srcset", "data-srcset"]
+      subtree: true
     });
     return {
       disconnect() {
         clearTimeout(timer);
+        timer = null;
         observer.disconnect();
       }
     };
@@ -615,6 +786,8 @@ export class FpsLatencyHud {
     const host = document.createElement("div");
     host.id = "wipe-fps-hud-host";
     host.dataset.wipeComicUi = "true";
+    host.dataset.wipeExt = "1";
+    host.setAttribute("data-wipe-ext", "1");
     host.style.cssText =
       "position:fixed;top:10px;left:10px;z-index:2147483645;pointer-events:none;font-family:ui-monospace,Consolas,monospace;";
     const shadow = host.attachShadow({ mode: "open" });

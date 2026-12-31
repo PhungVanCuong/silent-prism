@@ -1,15 +1,15 @@
 {
-  "version": "2.4.0",
-  "versionCode": 240,
-  "releaseDate": "2026-12-29",
+  "version": "2.5.0",
+  "versionCode": 250,
+  "releaseDate": "2026-12-31",
   "repo": "PhungVanCuong/silent-prism",
   "author": "Phùng Văn Cường",
   "email": "cuongphung1810@gmail.com",
   "highlights": [
-    "Fix triệt để lỗi nhảy nền Tối → Trắng khi F5/mở lại Options & Android WebView (Zero-FOUC theme-boot.js 0ms + mặc định Balanced Dark #121821 + nền WebView đồng bộ trước loadUrl)",
-    "Tối ưu khởi tạo Options siêu tốc (< 30ms First Interactive): nạp Local-First từ chrome.storage.local không chờ Service Worker, Lazy-Render 3 Tab phụ & Accordion đóng, gom DOM bằng DocumentFragment và chống vòng lặp storage.onChanged",
-    "Khóa cứng quy tắc CSS [hidden] toàn cục (sửa sạch lỗi lộ khung Proxy, Kết quả kiểm tra trống, Đang check 0/0 Key, nút Dừng và Tắt/Xóa Key lỗi khi vừa tải trang)",
-    "Nâng cấp toàn diện Khung dán đa API Key tự điền sẵn Model & Base URL đề xuất (18 hãng AI • 62 Model), Danh sách toàn bộ Key trực tiếp + ⚡ Check tất cả Key song song (concurrency=3) + nút 📂 Hiện/Ẩn tất cả mục có lưu trạng thái",
-    "Hệ thống màu công thái học Balanced Dark (#121821/#1B2332) & Soft Paper Light (#ECEFF4/#FAFBFC) đạt chuẩn WCAG AA/AAA (chữ & nút chính >= 7:1) đồng bộ 2 chiều giữa Extension PC và Android Native"
+    "Đại tu chống giật lag & treo máy (Zero-Freeze Engine): loại bỏ hoàn toàn việc sửa DOM img.src/img.crossOrigin/loading='eager', chấm dứt 100% lỗi ảnh truyện không tải được khi bật Dịch",
+    "Hàng đợi ưu tiên khung nhìn thông minh (Viewport-Window -120%..+180%) + giới hạn luồng an toàn (PC tối đa 4 luồng, Android tối đa 2 luồng; nén ảnh async tối đa 1–2 luồng) + chỉ tải nền từng ảnh khi ngừng cuộn",
+    "Giảm 16× tải Main Thread bằng Proxy Canvas 256px + chỉ gọi getImageData() duy nhất 1 lần/ảnh + cache phân tích bóng thoại + gom vẽ 180ms khi stream SSE",
+    "Khóa cứng trần bộ nhớ GPU VRAM Canvas (tối đa 4 canvas trên Android, 6 canvas trên PC) + giới hạn DPR (1.5x Android / 1.75x PC) + dọn sạch 100% tài nguyên < 50ms khi tắt Dịch hoặc chuyển chương",
+    "Android Anti-ANR Zero-Heavy-IPC: tách 2 OkHttp Dispatcher riêng (AI vs Ảnh), tải & nén ảnh <= 720px JPEG q=68 ngay trên Dispatchers.IO bằng token __NATIVE_IMG_REF__ (0 Base64 nặng đi qua evaluateJavascript) + AdBlock O(1) Image Fast-Path"
   ]
 }

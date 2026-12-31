@@ -505,6 +505,24 @@ export function parseUserAdblockRules(rules = []) {
 }
 
 /**
+ * O(1) Clean Image Extension Fast-Path check (avoids regex loops on normal comic CDN images!).
+ * Checks only the path portion before `?` or `#` with zero regex overhead.
+ */
+export function isCleanImageExtensionUrl(rawUrl) {
+  const s = String(rawUrl || "");
+  if (!s) return false;
+  let end = s.length;
+  const qIdx = s.indexOf("?");
+  if (qIdx !== -1 && qIdx < end) end = qIdx;
+  const hIdx = s.indexOf("#");
+  if (hIdx !== -1 && hIdx < end) end = hIdx;
+  const dotIdx = s.lastIndexOf(".", end - 1);
+  if (dotIdx === -1 || end - dotIdx < 4 || end - dotIdx > 6) return false;
+  const ext = s.slice(dotIdx + 1, end).toLowerCase();
+  return ext === "jpg" || ext === "jpeg" || ext === "png" || ext === "webp" || ext === "avif" || ext === "gif";
+}
+
+/**
  * Evaluates whether a network request URL should be blocked by the 6-category AdGuard engine.
  */
 export function shouldBlockNetworkUrl(
@@ -549,6 +567,11 @@ export function shouldBlockNetworkUrl(
         }
       }
     }
+  }
+
+  // O(1) Image Fast-Path: comic images on non-ad domains skip Tier 3 regex loops immediately!
+  if (isCleanImageExtensionUrl(raw)) {
+    return { blocked: false, category: "", reason: "image_fast_path" };
   }
 
   // Tier 3 safe URL patterns (honoring category flag!)

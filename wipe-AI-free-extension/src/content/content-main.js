@@ -256,7 +256,7 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
     } catch {
       // fallback interval still handles URL change
     }
-    spaPollInterval = setInterval(handleSpaUrlChange, 700);
+    spaPollInterval = setInterval(handleSpaUrlChange, 2000);
   }
 
   function detachComicListeners() {
@@ -307,6 +307,11 @@ if (!globalThis.__WIPE_GEMINI_INITIALIZED__) {
       comicEngine.stop({ removeOverlays: true });
       detachComicListeners();
       dock.destroy();
+      try {
+        globalThis.AndroidBridge?.cancelAllRequests?.();
+      } catch {
+        // ignore
+      }
     }
   }
 

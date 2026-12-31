@@ -476,7 +476,11 @@ await test("Test 7 (Architecture Spec & Android 60-120fps Pipeline): spec doc, O
     path.join(ROOT, "android-app", "app", "src", "main", "java", "com", "wipegemini", "reader", "NativeHttpClient.kt"),
     "utf8"
   );
-  assert.ok(httpKt.includes("maxRequests = 32") && httpKt.includes("maxRequestsPerHost = 12"));
+  assert.ok(
+    httpKt.includes("maxRequests = 24") &&
+      httpKt.includes("maxRequestsPerHost = 8") &&
+      httpKt.includes("imageDispatcher")
+  );
   assert.ok(httpKt.includes("ConnectionPool(") && httpKt.includes("compressImageBytesNative"));
   assert.ok(httpKt.includes("BitmapFactory.Options"));
 

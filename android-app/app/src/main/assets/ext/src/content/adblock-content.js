@@ -131,6 +131,7 @@
     if (!el) {
       el = document.createElement("style");
       el.id = id;
+      el.setAttribute("data-wipe-ext", "1");
       (document.head || document.documentElement).appendChild(el);
     }
     el.textContent = cssText;
@@ -298,6 +299,7 @@
     const host = document.createElement("div");
     host.id = PICKER_HOST_ID;
     host.setAttribute("data-wipe-gemini-overlay", "1");
+    host.setAttribute("data-wipe-ext", "1");
     host.style.cssText = "position:fixed;inset:0;z-index:2147483645;pointer-events:none;";
     const shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `

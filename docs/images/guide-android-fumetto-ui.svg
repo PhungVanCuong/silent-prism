@@ -88,7 +88,7 @@
     <text x="28" y="60" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="14" font-weight="900">Wipe Gemini</text>
     <text x="28" y="76" fill="#34D399" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10">FREE 0 XU · Không cần tài khoản</text>
     <rect x="234" y="48" width="60" height="24" rx="12" fill="#1E293B" stroke="#475569"/>
-    <text x="264" y="64" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">v2.4.0</text>
+    <text x="264" y="64" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700">v2.5.0</text>
 
     <rect x="14" y="96" width="292" height="40" rx="12" fill="#422006" stroke="#F59E0B"/>
     <text x="28" y="120" fill="#FDE047" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11.5" font-weight="800">🚀 Có bản mới v2.3.0 • Chạm cập nhật</text>
@@ -97,7 +97,7 @@
     <rect x="18" y="152" width="284" height="316" rx="18" fill="#131926" stroke="#F59E0B" stroke-width="1.8"/>
     <text x="36" y="182" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="15" font-weight="900">🎉 Đã có phiên bản mới!</text>
     <rect x="36" y="196" width="164" height="26" rx="13" fill="#065F46"/>
-    <text x="118" y="213" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">v2.4.0  →  v2.3.0</text>
+    <text x="118" y="213" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="12" font-weight="800">v2.5.0  →  v2.3.0</text>
     <text x="210" y="213" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="11">7.4 MB</text>
 
     <rect x="36" y="232" width="248" height="122" rx="10" fill="#0F172A" stroke="#334155"/>

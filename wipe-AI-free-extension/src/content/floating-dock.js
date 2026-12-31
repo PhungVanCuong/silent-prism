@@ -54,6 +54,8 @@ export class FloatingComicDock {
 
     const host = document.createElement("div");
     host.id = "wipe-gemini-dock-host";
+    host.setAttribute("data-wipe-ext", "1");
+    host.setAttribute("data-wipe-comic-ui", "true");
     const pos = settings?.dockPosition || { right: 18, bottom: 24 };
     host.style.cssText = `
       position: fixed;

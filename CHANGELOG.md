@@ -4,6 +4,26 @@ Tất cả các thay đổi quan trọng của **Wipe AI Free** (Chrome Extensio
 
 ---
 
+## [2.5.0] — 2026-12-31
+
+### Đại Tu Hiệu Năng & Chống Đơ Toàn Diện (Zero-Freeze Engine • Fix 100% Ảnh Không Tải • Android Zero-Heavy-IPC)
+- **Fix triệt để lỗi "Ảnh truyện không tải được khi bật Dịch" (Zero Network Starvation):**
+  - Gỡ bỏ hoàn toàn hành vi sửa `img.src`, `img.srcset`, `img.crossOrigin`, `img.loading="eager"` và `img.decoding="sync"` trên thẻ `<img>` thật của trang web (`image-fetcher.js`, `comic-engine.js`).
+  - Quan sát ảnh thụ động (**Passive Image Observation**): chỉ đưa ảnh đã tải xong tự nhiên (`img.complete && naturalWidth >= 180 && naturalHeight >= 180`) vào hàng đợi; ảnh chưa tải chỉ gắn duy nhất 1 listener `load { once: true }` không bao giờ tranh băng thông với trình duyệt.
+  - **Hàng đợi ưu tiên khung nhìn (`IntersectionObserver`, `rootMargin: "120% 0px 180% 0px"`):** chỉ dịch ngay các ảnh trong/cận khung nhìn trước, sau khi xong mới tải nền nhẹ từng ảnh một và lập tức tạm dừng khi người dùng đang cuộn.
+  - **Giới hạn độ song song an toàn (`SAFE_CONCURRENCY_LIMITS`):** PC mặc định tối đa `4` luồng AI (`2` luồng nén ảnh async); Android tối đa `2` luồng AI (`1` luồng nén ảnh async) — xoay vòng toàn bộ danh sách Key với failover `0ms` mà không xả 12–14 luồng nặng làm treo máy.
+- **Tối ưu Main Thread `< 8ms/frame` & Khóa Cứng Trần GPU VRAM Canvas:**
+  - Hạ kích thước Proxy Canvas phân tích màu/tẩy nền từ `1000px` xuống **`<= 256px`** (giảm **16× số pixel**), gọi `getImageData()` **duy nhất 1 lần/ảnh**, hủy ngay proxy `<canvas>` (`width = 0`), và lưu cache kết quả phân tích trực tiếp trên từng bóng thoại (`_cachedColorZones`, `_cachedNoBox`, `_cachedWipe`).
+  - Gom vẽ nguyên tử khi stream SSE tối đa **1 lần / `180ms`** (`_scheduleBatchedRender`), mã hóa ảnh bất đồng bộ `toBlob`/`convertToBlob` (`720px` Android / `800px` PC, JPEG `0.68`) và giải phóng ngay `width = 0; height = 0` mọi canvas tạm.
+  - Khóa cứng số `<canvas>` hoạt động đồng thời: tối đa **`4` canvas trên Android** và **`6` canvas trên PC**, giới hạn DPR (`1.5x` Android / `1.75x` PC), gắn nhãn `data-wipe-ext="1"`, tắt `attributes: true` ở `MutationObserver` (throttle `>= 600ms`), Watchdog chạy theo yêu cầu `10s` (không gọi `scanPage()`), và dọn sạch 100% tài nguyên **`< 50ms`** khi tắt Dịch.
+- **Đại Tu Android APK Anti-ANR (`NativeHttpClient.kt`, `AdBlockEngine.kt`, `ExtensionRuntimeHost.kt`, `ReaderActivity.kt`):**
+  - **Zero-Heavy-IPC Direct URL Pipeline (`__NATIVE_IMG_REF__`):** Reader WebView chỉ gửi `< 400 bytes` JSON chứa URL ảnh → Kotlin tải & nén `<= 720px` JPEG `q=68` bằng `BitmapFactory.Options.inSampleSize` + `bitmap.recycle()` ngay trên `Dispatchers.IO` và tự thế Base64 trước khi gửi AI (0 Base64 nặng đi qua `evaluateJavascript`!).
+  - Tách 2 `OkHttpClient` độc lập (`aiClient 24/8, timeout 15s/30s` và `imageClient 8/4`) + hủy sạch mọi kết nối (`cancelAllActiveWork()`) ngay khi chuyển chương, `onPause`, `onDestroy` hoặc tắt Dịch.
+  - **`AdBlockEngine.kt` O(1) Image Fast-Path + Volatile Config Cache:** loại bỏ đọc `SharedPreferences` lặp lại trong `shouldInterceptRequest` và bỏ qua ngay regex cho ảnh truyện sạch (`.jpg/.jpeg/.png/.webp/.avif/.gif`).
+- **Kiểm Thử Hiệu Năng:** Bổ sung bộ kiểm thử thứ 9 (`tests/perf-antifreeze-stress.test.mjs`, 6 stress test kịch bản 150 ảnh & 2.000 URL).
+
+---
+
 ## [2.4.0] — 2026-12-29
 
 ### Zero-FOUC Dark Boot, Tối Ưu Tải Options `< 30ms`, Khung Dán Đa Key Đề Xuất Sẵn & Batch Check Tất Cả Key

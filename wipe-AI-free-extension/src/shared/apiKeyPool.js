@@ -69,6 +69,20 @@ export function computeDynamicConcurrency(healthyKeysCount, perKeyConcurrency = 
   return Math.min(MAX_TOTAL_CONCURRENCY, Math.max(2, healthy * perKey));
 }
 
+/**
+ * Anti-Freeze Safe Runtime Concurrency Cap:
+ * Even when a user adds 10+ API Keys (for 0ms failover & massive daily quota),
+ * limits active simultaneous in-flight pipelines so Chrome & Android NEVER freeze!
+ *   - Android Mobile: default 2 (advanced max 3)
+ *   - Desktop PC: default 4 (advanced max 6)
+ */
+export function clampSafeRuntimeConcurrency(rawConcurrency, { isMobile = false, allowAdvanced = false } = {}) {
+  const cap = isMobile ? (allowAdvanced ? 3 : 2) : (allowAdvanced ? 6 : 4);
+  const val = Number(rawConcurrency);
+  if (!Number.isFinite(val) || val <= 0) return isMobile ? 2 : 4;
+  return Math.max(1, Math.min(cap, Math.round(val)));
+}
+
 function defaultSleep(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {

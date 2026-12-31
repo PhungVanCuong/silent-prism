@@ -302,6 +302,8 @@ class ReaderActivity : AppCompatActivity() {
                         binding.etReaderOmnibox.setText(currentUrl)
                         updateOmniboxDisplay()
                     }
+                    // Immediately abort all previous-chapter AI/image jobs for instant zero-lag navigation!
+                    runtimeHost.cancelAllActiveWork()
                     resetUiStateForNewPage()
                 }
                 injectShimOnly()
@@ -599,6 +601,7 @@ class ReaderActivity : AppCompatActivity() {
                 when (which) {
                     0 -> {
                         val changes = dataStore.updateSettingsPartial(JSONObject().put("adblockEnabled", !enabled))
+                        adBlockEngine.invalidateConfigCache()
                         runtimeHost.broadcastStorageChanged(changes)
                         updateAdBlockPill()
                         binding.webviewReader.reload()
@@ -606,6 +609,7 @@ class ReaderActivity : AppCompatActivity() {
                     1 -> {
                         if (host.isNotBlank()) {
                             dataStore.toggleAdblockWhitelist(host)
+                            adBlockEngine.invalidateConfigCache()
                             updateAdBlockPill()
                             binding.webviewReader.reload()
                         }
@@ -626,6 +630,7 @@ class ReaderActivity : AppCompatActivity() {
                             .setTitle("🛡 6 Nhóm Bộ Lọc AdGuard")
                             .setMultiChoiceItems(catLabels, checked) { _, idx, isChecked ->
                                 val changes = dataStore.setAdblockCategory(catKeys[idx], isChecked)
+                                adBlockEngine.invalidateConfigCache()
                                 runtimeHost.broadcastStorageChanged(changes)
                             }
                             .setPositiveButton("Áp dụng & Tải lại") { _, _ -> binding.webviewReader.reload() }
@@ -1106,10 +1111,12 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        runtimeHost.cancelAllActiveWork()
         CookieManager.getInstance().flush()
     }
 
     override fun onDestroy() {
+        runtimeHost.cancelAllActiveWork()
         runtimeHost.setActiveReaderWebView(null)
         runtimeHost.unregisterStorageObserver(binding.webviewReader)
         audioEngine.release()
@@ -1158,6 +1165,11 @@ class ReaderActivity : AppCompatActivity() {
         @JavascriptInterface
         fun portDisconnect(portId: String) {
             runtimeHost.routePortDisconnect(portId)
+        }
+
+        @JavascriptInterface
+        fun cancelAllRequests() {
+            runtimeHost.cancelAllActiveWork()
         }
 
         @JavascriptInterface

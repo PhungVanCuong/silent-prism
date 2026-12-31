@@ -91,15 +91,21 @@ export function hslToRgb(h, s, l) {
   ];
 }
 
+// Precomputed 256-entry WCAG 2.1 sRGB -> Linear LUT (eliminates Math.pow inside hot pixel loops!)
+const SRGB_LINEAR_LUT = new Float64Array(256);
+for (let i = 0; i < 256; i++) {
+  const s = i / 255;
+  SRGB_LINEAR_LUT[i] = s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
 /**
- * Exact WCAG 2.1 sRGB linear Relative Luminance (0..1).
+ * Exact WCAG 2.1 sRGB linear Relative Luminance (0..1) via O(1) LUT.
  */
 export function relativeLuminance(r, g, b) {
-  const linearize = (ch) => {
-    const s = Math.max(0, Math.min(255, Number(ch) || 0)) / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+  const ri = r <= 0 ? 0 : r >= 255 ? 255 : r | 0;
+  const gi = g <= 0 ? 0 : g >= 255 ? 255 : g | 0;
+  const bi = b <= 0 ? 0 : b >= 255 ? 255 : b | 0;
+  return 0.2126 * SRGB_LINEAR_LUT[ri] + 0.7152 * SRGB_LINEAR_LUT[gi] + 0.0722 * SRGB_LINEAR_LUT[bi];
 }
 
 /**
@@ -152,9 +158,9 @@ function dominantModeInRect(rgba, w, h, x0, y0, x1, y1, stepQuant = 14) {
   const sy1 = Math.max(sy0 + 1, Math.min(h, Math.ceil(y1)));
   const rw = sx1 - sx0;
   const rh = sy1 - sy0;
-  const dense = rw * rh <= 4500;
-  const stepX = dense ? 1 : Math.max(1, Math.floor(rw / 29));
-  const stepY = dense ? 1 : Math.max(1, Math.floor(rh / 29));
+  const dense = rw * rh <= 900;
+  const stepX = dense ? 1 : Math.max(1, Math.floor(rw / 18));
+  const stepY = dense ? 1 : Math.max(1, Math.floor(rh / 18));
 
   const buckets = new Map();
   let count = 0;

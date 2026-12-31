@@ -75,6 +75,14 @@ class ExtensionRuntimeHost(
         readerCaptureRef = if (webView != null) WeakReference(webView) else null
     }
 
+    /**
+     * Instant Zero-Residue Teardown helper: cancels ALL active OkHttp AI/Image calls
+     * and clears Kotlin native image cache immediately on page navigation / pause / stop.
+     */
+    fun cancelAllActiveWork() {
+        httpClient.cancelAll()
+    }
+
     fun broadcastStorageChanged(changesJson: String, exclude: WebView? = null) {
         val safeArg = JSONObject.quote(changesJson)
         val js = "window.__androidBridgeOnStorageChanged && window.__androidBridgeOnStorageChanged($safeArg);"
@@ -355,6 +363,20 @@ class ExtensionRuntimeHost(
         @JavascriptInterface
         fun cancelHttpStream(reqId: String) {
             httpClient.cancel(reqId)
+        }
+
+        @JavascriptInterface
+        fun prepareNativeImage(reqId: String, url: String, referrer: String, maxWidth: Int, quality: Int) {
+            httpClient.prepareNativeImage(reqId, url, referrer, maxWidth, quality) { ok, ref, w, h, mime, bytesSize, err ->
+                bgWebView?.let { bg ->
+                    evalCall(bg, "__androidBridgeOnNativeImageReady", reqId, ok, ref, w, h, mime, bytesSize, err)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelAllRequests() {
+            cancelAllActiveWork()
         }
 
         @JavascriptInterface

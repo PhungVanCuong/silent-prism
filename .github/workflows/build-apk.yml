@@ -90,6 +90,9 @@ jobs:
       - name: Run Multi-Key Auto-Fill, Batch Check-All, Toggle-All & Dual-Theme Contrast tests
         run: node tests/ui-keyhub-themes.test.mjs
 
+      - name: Run v2.5.0 Anti-Freeze & 150-Image Performance Stress tests
+        run: node tests/perf-antifreeze-stress.test.mjs
+
       - name: Run Release, SemVer Auto-Updater & Markdown Integrity tests
         run: node tests/release-and-updater.test.mjs
 

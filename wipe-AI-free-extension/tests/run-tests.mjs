@@ -357,7 +357,7 @@ await test("Test 2B (Zero-Skip 5000px Slicing overlap=140px, 1:1 Inverse <1px & 
   assert.equal(Math.round(containRect.offsetX), 340);
   assert.equal(Math.round(containRect.offsetY), 0);
 
-  // Eager lazy-load activation switches loading=lazy -> eager & promotes data-src -> src
+  // Zero-DOM-Mutation passive lazy inspector: returns resolved URL WITHOUT touching img.loading or img.src!
   const attrs = { loading: "lazy", "data-src": "https://cdn.manhwa.test/ch1/08.jpg", src: "" };
   const fakeImg = {
     tagName: "IMG",
@@ -366,9 +366,10 @@ await test("Test 2B (Zero-Skip 5000px Slicing overlap=140px, 1:1 Inverse <1px & 
     getAttribute: (k) => attrs[k] || null,
     setAttribute: (k, v) => { attrs[k] = v; }
   };
-  eagerActivateLazyImage(fakeImg);
-  assert.equal(fakeImg.loading, "eager");
-  assert.equal(fakeImg.src, "https://cdn.manhwa.test/ch1/08.jpg");
+  const resolvedLazyUrl = eagerActivateLazyImage(fakeImg);
+  assert.equal(resolvedLazyUrl, "https://cdn.manhwa.test/ch1/08.jpg");
+  assert.equal(fakeImg.loading, "lazy", "MUST NEVER mutate DOM img.loading");
+  assert.equal(fakeImg.src, "", "MUST NEVER mutate DOM img.src");
 
   const scaled = computeScaledDimensions(1800, 2700, 840);
   assert.equal(scaled.width, 840);

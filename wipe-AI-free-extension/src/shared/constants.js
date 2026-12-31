@@ -1,5 +1,5 @@
-export const APP_VERSION = "2.4.0";
-export const APP_VERSION_CODE = 240;
+export const APP_VERSION = "2.5.0";
+export const APP_VERSION_CODE = 250;
 export const GITHUB_REPO = "PhungVanCuong/silent-prism";
 
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";

@@ -138,22 +138,72 @@ class AdBlockEngine(
         filteringLog.clear()
     }
 
-    fun isEnabled(): Boolean = dataStore.isAdblockEnabled()
+    // Zero-Overhead Volatile Config Cache (prevents SharedPreferences & JSON reads on every image request!)
+    private data class AdBlockConfigSnapshot(
+        val enabled: Boolean,
+        val categories: Map<String, Boolean>,
+        val whitelist: List<String>,
+        val customRules: List<String>,
+        val loadedAt: Long
+    )
+
+    @Volatile
+    private var configSnapshot: AdBlockConfigSnapshot? = null
+
+    private fun getCachedConfig(): AdBlockConfigSnapshot {
+        val now = System.currentTimeMillis()
+        val snap = configSnapshot
+        if (snap != null && now - snap.loadedAt < 2500L) return snap
+        val fresh = AdBlockConfigSnapshot(
+            enabled = dataStore.isAdblockEnabled(),
+            categories = dataStore.getAdblockCategories(),
+            whitelist = dataStore.getAdblockWhitelist(),
+            customRules = dataStore.getAdblockCustomRules(),
+            loadedAt = now
+        )
+        configSnapshot = fresh
+        return fresh
+    }
+
+    fun invalidateConfigCache() {
+        configSnapshot = null
+    }
+
+    fun isEnabled(): Boolean = getCachedConfig().enabled
 
     fun isPageWhitelisted(pageUrl: String?): Boolean {
         val host = extractHost(pageUrl)
         if (host.isEmpty()) return false
-        val wl = dataStore.getAdblockWhitelist()
+        val wl = getCachedConfig().whitelist
+        if (wl.isEmpty()) return false
         return wl.any { w ->
             val cleanW = w.trim().lowercase(Locale.ROOT).removePrefix("www.")
             cleanW.isNotEmpty() && (host == cleanW || host.endsWith(".$cleanW"))
         }
     }
 
+    /**
+     * O(1) Image Extension Fast-Path: skips all Regex patterns for clean comic image URLs
+     * (`.jpg/.jpeg/.png/.webp/.avif/.gif`) once verified not on any blocked ad host!
+     */
+    private fun isCleanImageExtensionUrl(url: String): Boolean {
+        var end = url.length
+        val qIdx = url.indexOf('?')
+        if (qIdx in 0 until end) end = qIdx
+        val hIdx = url.indexOf('#')
+        if (hIdx in 0 until end) end = hIdx
+        val dotIdx = url.lastIndexOf('.', end - 1)
+        if (dotIdx == -1) return false
+        val extLen = end - dotIdx - 1
+        if (extLen !in 3..4) return false
+        val ext = url.substring(dotIdx + 1, end).lowercase(Locale.ROOT)
+        return ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp" || ext == "avif" || ext == "gif"
+    }
+
     fun stripTrackingParamsIfNeeded(rawUrl: String?): String? {
-        if (!isEnabled() || rawUrl.isNullOrBlank()) return null
-        val cats = dataStore.getAdblockCategories()
-        if (cats["privacy"] == false) return null
+        val cfg = getCachedConfig()
+        if (!cfg.enabled || rawUrl.isNullOrBlank()) return null
+        if (cfg.categories["privacy"] == false) return null
         if (!rawUrl.contains("?")) return null
 
         return try {
@@ -182,7 +232,8 @@ class AdBlockEngine(
     }
 
     fun shouldBlockRequest(url: String?, pageUrl: String?): Boolean {
-        if (!isEnabled() || url.isNullOrBlank()) return false
+        val cfg = getCachedConfig()
+        if (!cfg.enabled || url.isNullOrBlank()) return false
         if (isPageWhitelisted(pageUrl)) return false
 
         val host = extractHost(url)
@@ -191,7 +242,7 @@ class AdBlockEngine(
         // O(1) Safe allowlist check: NEVER block Comic CDNs or 18 AI APIs
         if (safeAllowTrie.matches(host)) return false
 
-        val cats = dataStore.getAdblockCategories()
+        val cats = cfg.categories
         val hasSplitTries = categoryTries.values.any { it.size > 0 }
 
         if (hasSplitTries) {
@@ -207,9 +258,8 @@ class AdBlockEngine(
         }
 
         // Category 6 (`custom`): User domain rules (skip CSS `##` rules here)
-        if (cats["custom"] != false) {
-            val custom = dataStore.getAdblockCustomRules()
-            for (rule in custom) {
+        if (cats["custom"] != false && cfg.customRules.isNotEmpty()) {
+            for (rule in cfg.customRules) {
                 val trimmed = rule.trim()
                 if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!") || trimmed.contains("##")) continue
                 val clean = trimmed.lowercase(Locale.ROOT).removePrefix("||").removeSuffix("^")
@@ -218,6 +268,11 @@ class AdBlockEngine(
                     return true
                 }
             }
+        }
+
+        // O(1) Clean Image Fast-Path: skip all Regex checks for normal comic images on non-ad domains!
+        if (isCleanImageExtensionUrl(url)) {
+            return false
         }
 
         // Tier 3 safe ad URL patterns respecting category toggles
@@ -309,7 +364,7 @@ class AdBlockEngine(
               var css=$quotedCss;
               var el=document.getElementById('wipe-coccoc-adblock-css');
               if(!css){ if(el) el.remove(); return; }
-              if(!el){ el=document.createElement('style'); el.id='wipe-coccoc-adblock-css'; (document.head||document.documentElement).appendChild(el); }
+              if(!el){ el=document.createElement('style'); el.id='wipe-coccoc-adblock-css'; el.setAttribute('data-wipe-ext','1'); (document.head||document.documentElement).appendChild(el); }
               el.textContent=css;
             })();
         """.trimIndent()

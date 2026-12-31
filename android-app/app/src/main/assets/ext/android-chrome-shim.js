@@ -36,6 +36,7 @@
   const pendingCaptures = new Map(); // reqId -> { resolve, reject }
   const pendingHttp = new Map(); // reqId -> { resolve, reject }
   const pendingStreams = new Map(); // reqId -> { controller, closed, resolveResp, opened, headersSent }
+  const pendingNativeImages = new Map(); // reqId -> { resolve, reject }
   const openPorts = new Map(); // portId -> portController
   const pendingTts = new Map(); // playId -> { onEvent }
 
@@ -750,6 +751,80 @@
       }
     }
   };
+
+  globalObj.__androidBridgeOnNativeImageReady = function (
+    reqId,
+    ok,
+    ref,
+    width,
+    height,
+    mimeType,
+    bytesSize,
+    errorMsg
+  ) {
+    const p = pendingNativeImages.get(reqId);
+    if (!p) return;
+    pendingNativeImages.delete(reqId);
+    if (ok && ref) {
+      p.resolve({
+        ok: true,
+        ref: String(ref),
+        width: Number(width) || 0,
+        height: Number(height) || 0,
+        mimeType: String(mimeType || "image/jpeg"),
+        bytesSize: Number(bytesSize) || 0
+      });
+    } else {
+      p.reject(new Error(String(errorMsg || "Không thể tải & nén ảnh trên luồng nền Android.")));
+    }
+  };
+
+  if (IS_BG_HOST) {
+    globalObj.__androidPrepareNativeImage = function ({
+      url,
+      referrer = "",
+      maxWidth = 720,
+      quality = 68,
+      signal = null
+    } = {}) {
+      const b = getBridge();
+      if (!b || typeof b.prepareNativeImage !== "function") {
+        return Promise.reject(new Error("Native prepareNativeImage unavailable"));
+      }
+      const reqId = nextId("nimg");
+      return new Promise((resolve, reject) => {
+        pendingNativeImages.set(reqId, { resolve, reject });
+        if (signal) {
+          if (signal.aborted) {
+            pendingNativeImages.delete(reqId);
+            return reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          }
+          signal.addEventListener(
+            "abort",
+            () => {
+              if (!pendingNativeImages.has(reqId)) return;
+              pendingNativeImages.delete(reqId);
+              try { b.cancelHttpRequest?.(reqId); } catch (_) {}
+              reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            },
+            { once: true }
+          );
+        }
+        try {
+          b.prepareNativeImage(
+            reqId,
+            String(url || ""),
+            String(referrer || ""),
+            Math.max(480, Math.min(960, Number(maxWidth) || 720)),
+            Math.max(55, Math.min(85, Number(quality) || 68))
+          );
+        } catch (err) {
+          pendingNativeImages.delete(reqId);
+          reject(err);
+        }
+      });
+    };
+  }
 
   function shouldRouteFetchNatively(url) {
     const u = String(url || "");
