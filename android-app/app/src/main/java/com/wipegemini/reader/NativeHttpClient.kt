@@ -152,40 +152,49 @@ class NativeHttpClient {
         maxWidth: Int,
         quality: Int
     ): CompressedNativeResult? {
+        var decoded: Bitmap? = null
+        var finalBitmap: Bitmap? = null
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
             val srcW = bounds.outWidth
             val srcH = bounds.outHeight
             if (srcW <= 0 || srcH <= 0) return null
+            // Hard Java Heap Guard: never decode a Bitmap exceeding 1500px on its longest edge!
             var sampleSize = 1
-            while (srcW / (sampleSize * 2) >= maxWidth) {
+            while ((srcW / (sampleSize * 2) >= maxWidth) || (max(srcW, srcH) / sampleSize > 1500)) {
                 sampleSize *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
-            val finalBitmap = if (decoded.width > maxWidth) {
+            decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
+            finalBitmap = if (decoded.width > maxWidth) {
                 val ratio = maxWidth.toFloat() / decoded.width.toFloat()
                 val targetH = max(1, (decoded.height * ratio).roundToInt())
-                val scaled = Bitmap.createScaledBitmap(decoded, maxWidth, targetH, true)
-                if (scaled !== decoded) decoded.recycle()
-                scaled
+                Bitmap.createScaledBitmap(decoded, maxWidth, targetH, true)
             } else {
                 decoded
             }
-            val outW = finalBitmap.width
-            val outH = finalBitmap.height
+            val bmp = finalBitmap ?: return null
+            val outW = bmp.width
+            val outH = bmp.height
             val out = ByteArrayOutputStream(rawBytes.size.coerceAtMost(120_000))
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(55, 85), out)
-            finalBitmap.recycle()
+            bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(55, 85), out)
             CompressedNativeResult(out.toByteArray(), outW, outH)
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Exception) {
             null
+        } finally {
+            try {
+                if (finalBitmap != null && finalBitmap !== decoded) {
+                    finalBitmap.recycle()
+                }
+                decoded?.recycle()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -243,42 +252,14 @@ class NativeHttpClient {
      * drastically cutting RAM & WebView bridge transfer overhead.
      */
     fun compressImageBytesNative(rawBytes: ByteArray, maxWidth: Int = 960, quality: Int = 72): ByteArray? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-            val srcW = bounds.outWidth
-            val srcH = bounds.outHeight
-            if (srcW <= 0 || srcH <= 0) return null
-            // Keep tall Manhwa strips crisp vertically while capping width cleanly
-            var sampleSize = 1
-            while (srcW / (sampleSize * 2) >= maxWidth) {
-                sampleSize *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
-            val finalBitmap = if (decoded.width > maxWidth) {
-                val ratio = maxWidth.toFloat() / decoded.width.toFloat()
-                val targetH = max(1, (decoded.height * ratio).roundToInt())
-                val scaled = Bitmap.createScaledBitmap(decoded, maxWidth, targetH, true)
-                if (scaled !== decoded) decoded.recycle()
-                scaled
-            } else {
-                decoded
-            }
-            val out = ByteArrayOutputStream(rawBytes.size.coerceAtMost(200_000))
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(55, 92), out)
-            finalBitmap.recycle()
-            out.toByteArray()
-        } catch (_: OutOfMemoryError) {
-            null
-        } catch (_: Exception) {
-            null
-        }
+        return compressImageWithDimensionsNative(rawBytes, maxWidth, quality)?.bytes
     }
 
+    /**
+     * Coalesced SSE Stream Reader (120ms UI-Thread Batching + 512 KB Buffer Cap):
+     * Batches incoming SSE lines into a single `evaluateJavascript` call every 120ms (or 16 KB)
+     * instead of flooding Android WebView's UI thread with hundreds of JS evaluations per second!
+     */
     fun executeStream(
         reqId: String,
         url: String,
@@ -303,15 +284,30 @@ class NativeHttpClient {
                         return@use
                     }
                     if (res.isSuccessful) {
+                        val batchBuf = StringBuilder(2048)
+                        var lastFlushMs = System.currentTimeMillis()
+                        var totalStreamBytes = 0
                         while (!call.isCanceled()) {
                             val line = source.readUtf8Line() ?: break
-                            onChunk("$line\n", false, "")
+                            totalStreamBytes += line.length + 1
+                            if (totalStreamBytes > MAX_SSE_STREAM_BYTES) break
+                            batchBuf.append(line).append('\n')
+                            val nowMs = System.currentTimeMillis()
+                            if (batchBuf.length >= 16_384 || (batchBuf.isNotEmpty() && nowMs - lastFlushMs >= 120L)) {
+                                onChunk(batchBuf.toString(), false, "")
+                                batchBuf.setLength(0)
+                                lastFlushMs = nowMs
+                            }
                         }
                         if (!call.isCanceled()) {
+                            if (batchBuf.isNotEmpty()) {
+                                onChunk(batchBuf.toString(), false, "")
+                                batchBuf.setLength(0)
+                            }
                             onChunk("", true, "")
                         }
                     } else {
-                        val errText = source.readUtf8()
+                        val errText = source.readUtf8().take(32_768)
                         onChunk(errText, true, "")
                     }
                 }
@@ -412,6 +408,7 @@ class NativeHttpClient {
     companion object {
         const val NATIVE_IMG_REF_PREFIX = "__NATIVE_IMG_REF__:"
         private const val MAX_NATIVE_IMAGE_CACHE_ENTRIES = 12
+        private const val MAX_SSE_STREAM_BYTES = 512 * 1024
         const val DEFAULT_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

@@ -31,7 +31,7 @@ export function normalizeStreamBubble(item, includeSfx = true) {
     return null;
   }
 
-  const box = item.b ?? item.box_2d;
+  const box = item.b ?? item.box_2d ?? item.box ?? item.bbox;
   if (!Array.isArray(box) || box.length !== 4) return null;
   const nums = box.map((n) => Number(n));
   if (nums.some((n) => !Number.isFinite(n))) return null;
@@ -74,6 +74,9 @@ export function normalizeStreamBubble(item, includeSfx = true) {
  * immediately as text deltas arrive across arbitrarily split network chunks.
  * Tolerates markdown fences, array wrappers, whitespace, and malformed lines.
  */
+const MAX_STREAM_BUFFER_BYTES = 512 * 1024;
+const MAX_SSE_LOOP_GUARD = 2000;
+
 export class IncrementalNdjsonParser {
   constructor({ includeSfx = true, onBubble = null } = {}) {
     this._includeSfx = includeSfx;
@@ -89,6 +92,10 @@ export class IncrementalNdjsonParser {
   pushText(delta) {
     if (!delta) return [];
     this._buffer += String(delta);
+    if (this._buffer.length > MAX_STREAM_BUFFER_BYTES) {
+      const keepFrom = this._buffer.indexOf("{", this._buffer.length - MAX_STREAM_BUFFER_BYTES);
+      this._buffer = keepFrom === -1 ? "" : this._buffer.slice(keepFrom);
+    }
     return this._extractCompleteObjects(false);
   }
 
@@ -186,12 +193,19 @@ export class GeminiSseStreamDecoder {
   pushChunk(chunkText) {
     if (!chunkText) return [];
     this._sseBuffer += String(chunkText).replace(/\r\n/g, "\n");
+    if (this._sseBuffer.length > MAX_STREAM_BUFFER_BYTES) {
+      const nl = this._sseBuffer.indexOf("\n\n", this._sseBuffer.length - MAX_STREAM_BUFFER_BYTES);
+      this._sseBuffer = nl === -1 ? this._sseBuffer.slice(-MAX_STREAM_BUFFER_BYTES) : this._sseBuffer.slice(nl + 2);
+    }
     const emitted = [];
 
     let sepIdx;
-    while ((sepIdx = this._sseBuffer.indexOf("\n\n")) !== -1) {
+    let guard = 0;
+    while ((sepIdx = this._sseBuffer.indexOf("\n\n")) !== -1 && ++guard < MAX_SSE_LOOP_GUARD) {
       const eventBlock = this._sseBuffer.slice(0, sepIdx);
-      this._sseBuffer = this._sseBuffer.slice(sepIdx + 2);
+      const nextStart = sepIdx + 2;
+      if (nextStart <= 0) break;
+      this._sseBuffer = this._sseBuffer.slice(nextStart);
       emitted.push(...this._processSseEvent(eventBlock));
     }
     return emitted;
@@ -235,7 +249,9 @@ export class GeminiSseStreamDecoder {
         .map((p) => p.text)
         .join("");
       if (!delta) return [];
-      this.rawText += delta;
+      if (this.rawText.length < MAX_STREAM_BUFFER_BYTES) {
+        this.rawText += delta;
+      }
       return this._ndjson.pushText(delta);
     } catch {
       return [];

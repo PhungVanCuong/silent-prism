@@ -717,8 +717,10 @@ export class ApiKeyPoolManager {
     const modelChain = this._resolveModelChain(options.primaryModel, options.fallbackModels);
     let lastError = null;
     let lastDiag = null;
+    let totalAttempts = 0;
+    const maxTotalAttempts = 6;
 
-    for (let round = 1; round <= maxRounds; round++) {
+    for (let round = 1; round <= maxRounds && totalAttempts < maxTotalAttempts; round++) {
       if (signal?.aborted) {
         const err = new Error(signal.reason || "Aborted");
         err.name = "AbortError";
@@ -726,8 +728,9 @@ export class ApiKeyPoolManager {
       }
 
       const triedPairs = new Set();
+      let hopCount = 0;
 
-      while (true) {
+      while (hopCount < 6 && totalAttempts < maxTotalAttempts) {
         if (signal?.aborted) {
           const err = new Error(signal.reason || "Aborted");
           err.name = "AbortError";
@@ -755,6 +758,12 @@ export class ApiKeyPoolManager {
         if (!slot) break;
 
         const { entry, model, pairId } = slot;
+        hopCount++;
+        totalAttempts++;
+        if (hopCount >= 4) {
+          // Anti-microtask-spin guard: yield >= 80ms after 3 consecutive 0ms error hops in one burst
+          await this._sleep(80, signal);
+        }
         const t0 = this._now();
         try {
           await this._paceSameKey(entry, signal);

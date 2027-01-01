@@ -143,9 +143,13 @@ export function wrapTextLines(text, maxWidth, fontSize, measure = defaultMeasure
   return lines.length > 0 ? lines : [String(text ?? "").trim()];
 }
 
+const REAL_CTX_MEASURE_CACHE = new Map();
+const MAX_MEASURE_CACHE_ENTRIES = 4096;
+
 /**
  * Pure Word-Level Balanced DP Line Wrapping (Zero Mid-Word Breaking!):
- * Every token stays 100% intact. Optimizes line width balance for clean comic speech bubbles.
+ * Every token stays 100% intact. Precomputes word prefix widths in O(N) so the DP
+ * inner loop uses O(1) arithmetic (ZERO O(N^2) `ctx.measureText` / HarfBuzz shaping calls!).
  */
 export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaultMeasureText) {
   const safeMax = Math.max(12, maxWidth);
@@ -161,15 +165,33 @@ export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaul
       continue;
     }
 
-    const fullStr = words.join(" ");
-    const fullWidth = measure(fullStr, fontSize);
+    const spaceW = Math.max(1, measure(" ", fontSize));
+    const wordW = new Float64Array(n);
+    const prefixW = new Float64Array(n + 1);
+    for (let t = 0; t < n; t++) {
+      const ww = measure(words[t], fontSize);
+      wordW[t] = ww;
+      prefixW[t + 1] = prefixW[t] + ww;
+    }
+
+    const fullWidth = prefixW[n] + (n - 1) * spaceW;
     if (fullWidth <= safeMax) {
-      allLines.push(fullStr);
+      allLines.push(words.join(" "));
       continue;
     }
 
-    const greedyLines = wrapTextLines(fullStr, safeMax, fontSize, measure);
-    const k = Math.max(2, greedyLines.length);
+    // Fast O(N) greedy line count using pre-measured word widths (0 extra measureText calls!)
+    let greedyCount = 1;
+    let curW = wordW[0];
+    for (let t = 1; t < n; t++) {
+      if (curW + spaceW + wordW[t] <= safeMax) {
+        curW += spaceW + wordW[t];
+      } else {
+        greedyCount++;
+        curW = wordW[t];
+      }
+    }
+    const k = Math.max(2, greedyCount);
     const idealWidth = Math.min(safeMax, fullWidth / k);
 
     const dp = new Float64Array(n + 1).fill(Infinity);
@@ -178,10 +200,8 @@ export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaul
     dp[n] = 0;
 
     for (let i = n - 1; i >= 0; i--) {
-      let lineStr = "";
       for (let j = i; j < n; j++) {
-        lineStr = j === i ? words[j] : `${lineStr} ${words[j]}`;
-        const w = measure(lineStr, fontSize);
+        const w = prefixW[j + 1] - prefixW[i] + (j - i) * spaceW;
         if (j > i && w > safeMax) break;
 
         const wordsOnLine = j - i + 1;
@@ -219,13 +239,18 @@ export function wrapTextLinesBalanced(text, maxWidth, fontSize, measure = defaul
     }
 
     let idx = 0;
-    while (idx < n) {
+    let lineGuard = 0;
+    while (idx < n && ++lineGuard <= 30) {
       const end = Math.max(idx + 1, nextBreak[idx]);
       allLines.push(words.slice(idx, end).join(" "));
       idx = end;
     }
+    if (idx < n && allLines.length > 0) {
+      allLines[allLines.length - 1] += " " + words.slice(idx).join(" ");
+    }
   }
 
+  if (allLines.length > 30) allLines.length = 30;
   return allLines.length > 0 ? allLines : [String(text ?? "").trim()];
 }
 
@@ -235,8 +260,32 @@ function makeMeasurer(ctxOrMeasure, options = {}) {
     const fontFamily = options.fontFamily || "'WipeBaloo2', 'WipeNunito', sans-serif";
     const fontWeight = options.fontWeight || "700";
     const fontStyle = options.fontStyle || "";
+    const isRealBrowserCtx =
+      typeof CanvasRenderingContext2D !== "undefined" &&
+      ctxOrMeasure instanceof CanvasRenderingContext2D;
+    let lastFontSpec = "";
+
     return (str, sz) => {
-      ctxOrMeasure.font = `${fontStyle}${fontWeight} ${sz}px ${fontFamily}`;
+      const fontSpec = `${fontStyle}${fontWeight} ${sz}px ${fontFamily}`;
+      if (isRealBrowserCtx) {
+        const cacheKey = `${fontSpec}\0${str}`;
+        const hit = REAL_CTX_MEASURE_CACHE.get(cacheKey);
+        if (hit !== undefined) return hit;
+        if (lastFontSpec !== fontSpec) {
+          ctxOrMeasure.font = fontSpec;
+          lastFontSpec = fontSpec;
+        }
+        const width = ctxOrMeasure.measureText(str).width;
+        if (REAL_CTX_MEASURE_CACHE.size >= MAX_MEASURE_CACHE_ENTRIES) {
+          REAL_CTX_MEASURE_CACHE.clear();
+        }
+        REAL_CTX_MEASURE_CACHE.set(cacheKey, width);
+        return width;
+      }
+      if (lastFontSpec !== fontSpec) {
+        ctxOrMeasure.font = fontSpec;
+        lastFontSpec = fontSpec;
+      }
       return ctxOrMeasure.measureText(str).width;
     };
   }
@@ -261,8 +310,8 @@ export function layoutVietnameseText(ctxOrMeasure, text, boxWidth, boxHeight, ta
   const preferredMin = Math.max(9, options.minFontSize ?? 10);
   const hardFloor = Math.max(8, Math.min(preferredMin, 8.5));
 
-  const rawW = Math.max(16, Number(boxWidth) || 60);
-  const rawH = Math.max(16, Number(boxHeight) || 40);
+  const rawW = Math.max(16, Math.min(4096, Number.isFinite(Number(boxWidth)) ? Number(boxWidth) : 60));
+  const rawH = Math.max(16, Math.min(4096, Number.isFinite(Number(boxHeight)) ? Number(boxHeight) : 40));
 
   if (!cleanText) {
     return {
@@ -336,24 +385,29 @@ export function layoutVietnameseText(ctxOrMeasure, text, boxWidth, boxHeight, ta
     return lines;
   };
 
-  // Binary search in [preferredMin, idealTarget] first to match original font scale naturally
+  // Hard-capped binary search (<= 12 steps, guaranteed finite bounds, zero infinite loop risk!)
   const searchRange = (loInit, hiInit, maxW) => {
-    let lo = loInit;
-    let hi = hiInit;
+    let lo = Number.isFinite(loInit) ? Math.max(hardFloor, loInit) : preferredMin;
+    let hi = Number.isFinite(hiInit) ? Math.min(96, hiInit) : preferredMin;
     let bestSize = 0;
     let bestLines = null;
-    while (lo <= hi) {
-      const mid = Math.floor((lo + hi) * 2) / 4;
+    let steps = 0;
+    while (lo <= hi && ++steps <= 12) {
+      const mid = Math.round(((lo + hi) / 2) * 4) / 4;
       const lines = trySize(mid, maxW);
       if (lines) {
         bestSize = mid;
         bestLines = lines;
-        lo = mid + 0.5;
+        const nextLo = mid + 0.5;
+        if (nextLo <= lo) break;
+        lo = nextLo;
       } else {
-        hi = mid - 0.5;
+        const nextHi = mid - 0.5;
+        if (nextHi >= hi) break;
+        hi = nextHi;
       }
     }
-    return bestLines ? { size: Math.round(bestSize * 2) / 2, lines: bestLines } : null;
+    return bestLines ? { size: Math.round(bestSize * 2) / 2, lines: bestLines.slice(0, 30) } : null;
   };
 
   let hit = searchRange(preferredMin, idealTarget, availW);

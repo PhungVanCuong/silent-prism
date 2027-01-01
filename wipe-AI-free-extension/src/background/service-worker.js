@@ -66,6 +66,40 @@ const activeAbortMap = new Map(); // requestId -> taskId
 
 let settingsPromise = null;
 let usageTrackerPromise = null;
+let usageFlushTimer = null;
+let pendingUsageSnapshot = null;
+
+function scheduleDebouncedUsageSave(snap) {
+  if (!snap) return;
+  pendingUsageSnapshot = snap;
+  if (usageFlushTimer) return;
+  usageFlushTimer = setTimeout(() => {
+    usageFlushTimer = null;
+    const toWrite = pendingUsageSnapshot;
+    pendingUsageSnapshot = null;
+    if (toWrite) {
+      saveUsageState(toWrite).catch(() => {});
+    }
+  }, 5000);
+}
+
+function sanitizePureCacheBlocks(blocks) {
+  if (!Array.isArray(blocks)) return [];
+  return blocks
+    .filter((b) => b && Array.isArray(b.box_2d) && b.box_2d.length === 4 && b.translated)
+    .map((b) => ({
+      box_2d: [Number(b.box_2d[0]) || 0, Number(b.box_2d[1]) || 0, Number(b.box_2d[2]) || 0, Number(b.box_2d[3]) || 0],
+      type: String(b.type || "speech"),
+      original: String(b.original || ""),
+      sourceLang: String(b.sourceLang || ""),
+      translated: String(b.translated || ""),
+      darkBg: Boolean(b.darkBg),
+      fontScale: Number(b.fontScale) || 2,
+      fgColor: b.fgColor || null,
+      bgColor: b.bgColor || "#ffffff",
+      textColor: b.textColor || "#111814"
+    }));
+}
 let dnrRuleCounter = 9001;
 let adblockBlockedCount = 0;
 const adblockFilterLog = [];
@@ -533,7 +567,7 @@ async function handleComicCacheSet(msg) {
       includeSfx: msg.includeSfx,
       sliceSignature: msg.sliceSignature || ""
     });
-  await setComicCache(key, msg.blocks || [], msg.meta || {});
+  await setComicCache(key, sanitizePureCacheBlocks(msg.blocks), msg.meta || {});
   return { ok: true, key };
 }
 
@@ -785,7 +819,7 @@ chrome.runtime.onConnect.addListener((port) => {
                           outputTokens: u.outputTokens || 0,
                           quotaSnapshot: u.quotaSnapshot || null
                         });
-                        saveUsageState(snap).catch(() => {});
+                        scheduleDebouncedUsageSave(snap);
                       }
                     });
                   },
@@ -859,7 +893,7 @@ chrome.runtime.onConnect.addListener((port) => {
                           outputTokens: u.outputTokens || 0,
                           quotaSnapshot: u.quotaSnapshot || null
                         });
-                        saveUsageState(snap).catch(() => {});
+                        scheduleDebouncedUsageSave(snap);
                       }
                     });
                   }
@@ -879,7 +913,7 @@ chrome.runtime.onConnect.addListener((port) => {
                     is429: Number(err?.status) === 429,
                     quotaSnapshot: err?.quotaSnapshot || null
                   });
-                  return saveUsageState(snap);
+                  scheduleDebouncedUsageSave(snap);
                 })
                 .catch(() => {});
               throw err;

@@ -241,7 +241,8 @@ export function resolveBoxCollisions(rects = [], options = {}) {
   const minH = options.minHeight ?? 18;
   const canvasW = Number.isFinite(options.canvasW) ? options.canvasW : Infinity;
   const canvasH = Number.isFinite(options.canvasH) ? options.canvasH : Infinity;
-  const maxPasses = options.maxPasses ?? 4;
+  // Hard-capped to at most 2 deterministic passes (NEVER uses unbounded `while (changed)`!)
+  const maxPasses = Math.min(2, Math.max(1, Number(options.maxPasses) || 2));
 
   const out = rects.map((r) => ({
     ...r,

@@ -84,7 +84,6 @@ export class FloatingComicDock {
           border-radius: 999px;
           padding: 5px 8px;
           box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52);
-          backdrop-filter: blur(10px);
           user-select: none;
         }
         .dock.collapsed { padding: 0; border-radius: 50%; }
@@ -184,7 +183,6 @@ export class FloatingComicDock {
           border: 1.5px solid #ef4444; border-radius: 14px;
           padding: 12px 13px; display: none; flex-direction: column; gap: 8px;
           box-shadow: 0 18px 48px rgba(239, 68, 68, 0.38);
-          backdrop-filter: blur(8px);
         }
         .fatal-banner.open { display: flex; }
         .fatal-head {

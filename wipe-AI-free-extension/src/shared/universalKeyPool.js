@@ -493,10 +493,13 @@ export class UniversalKeyPoolManager {
     }
 
     let lastErr = null;
-    for (let round = 0; round < maxRounds; round++) {
+    let totalAttempts = 0;
+    const maxTotalAttempts = 6;
+    for (let round = 0; round < maxRounds && totalAttempts < maxTotalAttempts; round++) {
       const triedIds = new Set();
+      let burstHopCount = 0;
 
-      while (true) {
+      while (totalAttempts < maxTotalAttempts) {
         if (signal?.aborted) {
           throw Object.assign(new Error(signal.reason || "Aborted"), { name: "AbortError" });
         }
@@ -508,6 +511,13 @@ export class UniversalKeyPoolManager {
         });
         if (!entry) break;
         triedIds.add(entry.id);
+        totalAttempts++;
+        burstHopCount++;
+
+        if (burstHopCount >= 4) {
+          // Anti-spin circuit breaker: prevent tight 0ms async error loops across many misconfigured keys
+          await this._sleep(80, signal);
+        }
 
         // Gentle per-key dispatch spacing (0ms between different keys/providers!)
         if (this._minDispatchGapMs > 0 && entry.lastDispatchAt > 0) {

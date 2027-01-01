@@ -15,7 +15,7 @@
 
 export const DEFAULT_VIRTUALIZER_MARGIN = "120% 0px 180% 0px";
 export const DEFAULT_VIRTUALIZER_BAND_MULTIPLIER = 2;
-export const DEFAULT_ACTIVE_SCROLL_DEFER_MS = 120;
+export const DEFAULT_ACTIVE_SCROLL_DEFER_MS = 150;
 export const DEFAULT_FRAME_SLICE_BUDGET_MS = 4;
 
 export const SAFE_CONCURRENCY_LIMITS = Object.freeze({
@@ -91,12 +91,165 @@ export async function runChunkedWork(items, processItem, options = {}) {
   return results;
 }
 
+const INLINE_IMAGE_WORKER_SOURCE = `
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function encodeOffscreenJpeg(offscreen, quality) {
+  const blob = await offscreen.convertToBlob({ type: "image/jpeg", quality });
+  const buf = await blob.arrayBuffer();
+  return bytesToBase64(new Uint8Array(buf));
+}
+
+function detectColorFromRgba(data) {
+  if (!data || !data.length) return false;
+  let satCnt = 0;
+  let tot = 0;
+  const step = data.length > 64 * 96 * 4 ? 16 : 4;
+  for (let i = 0; i < data.length; i += step) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const sat = max > 0 ? (max - min) / max : 0;
+    if (max > 35 && sat > 0.22 && max - min > 26) satCnt++;
+    tot++;
+  }
+  return tot > 0 && satCnt / tot > 0.07;
+}
+
+self.onmessage = async (event) => {
+  const { id, type, payload } = event.data || {};
+  try {
+    if (type === "DECODE_URL_SLICE_AND_PROXY") {
+      const { imageUrl, sliceRects = [], scale = 1, quality = 0.68, proxyMaxW = 256, proxyMaxH = 1024 } = payload || {};
+      if (!imageUrl || typeof OffscreenCanvas === "undefined" || typeof createImageBitmap !== "function") {
+        throw new Error("Offscreen worker decode unavailable");
+      }
+      const res = await fetch(imageUrl, { cache: "force-cache", credentials: "include" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const blob = await res.blob();
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const natW = bitmap.width;
+        const natH = bitmap.height;
+        const pScale = Math.min(1, proxyMaxW / Math.max(1, natW), proxyMaxH / Math.max(1, natH));
+        const pw = Math.max(16, Math.round(natW * pScale));
+        const ph = Math.max(16, Math.round(natH * pScale));
+        const pCanvas = new OffscreenCanvas(pw, ph);
+        const pCtx = pCanvas.getContext("2d", { willReadFrequently: true });
+        pCtx.drawImage(bitmap, 0, 0, pw, ph);
+        const pImg = pCtx.getImageData(0, 0, pw, ph);
+        pCanvas.width = 0;
+        pCanvas.height = 0;
+
+        const isLikelyColor = detectColorFromRgba(pImg.data);
+        const slices = [];
+        for (const rect of sliceRects) {
+          const outW = Math.max(1, Math.round(rect.imageWidth * scale));
+          const outH = Math.max(1, Math.round(rect.height * scale));
+          const sCanvas = new OffscreenCanvas(outW, outH);
+          const sCtx = sCanvas.getContext("2d", { alpha: false });
+          sCtx.drawImage(bitmap, 0, rect.y, rect.imageWidth, rect.height, 0, 0, outW, outH);
+          const base64Data = await encodeOffscreenJpeg(sCanvas, quality);
+          sCanvas.width = 0;
+          sCanvas.height = 0;
+          slices.push({
+            slice: rect,
+            width: outW,
+            height: outH,
+            mimeType: "image/jpeg",
+            base64Data
+          });
+        }
+        const transferBuf = pImg.data.buffer;
+        self.postMessage(
+          {
+            id,
+            ok: true,
+            result: {
+              width: natW,
+              height: natH,
+              proxyW: pw,
+              proxyH: ph,
+              proxyBuffer: transferBuf,
+              isLikelyColor,
+              slices
+            }
+          },
+          [transferBuf]
+        );
+      } finally {
+        bitmap.close();
+      }
+      return;
+    }
+
+    if (type === "ENCODE_AND_SLICE") {
+      const { bitmap, maxWidth = 860, quality = 0.72, sliceHeight = 1300, overlap = 200, minSliceHeight = 1500 } = payload || {};
+      if (!bitmap || typeof OffscreenCanvas === "undefined") throw new Error("OffscreenCanvas unavailable");
+      try {
+        const natW = bitmap.width;
+        const natH = bitmap.height;
+        const scale = natW > maxWidth ? maxWidth / natW : 1;
+        const slices = [];
+        const step = Math.max(200, sliceHeight - overlap);
+        let y = 0;
+        let idx = 0;
+        const plans = natH <= minSliceHeight
+          ? [{ index: 0, sliceTopPx: 0, sliceHeightPx: natH, fullWidthPx: natW, fullHeightPx: natH }]
+          : (() => {
+              const arr = [];
+              while (y < natH) {
+                const h = Math.min(sliceHeight, natH - y);
+                arr.push({ index: idx++, sliceTopPx: y, sliceHeightPx: h, fullWidthPx: natW, fullHeightPx: natH });
+                if (y + h >= natH) break;
+                y += step;
+              }
+              return arr;
+            })();
+        for (const sp of plans) {
+          const sw = Math.max(1, Math.round(natW * scale));
+          const sh = Math.max(1, Math.round(sp.sliceHeightPx * scale));
+          const c = new OffscreenCanvas(sw, sh);
+          const ctx = c.getContext("2d", { alpha: false });
+          ctx.drawImage(bitmap, 0, sp.sliceTopPx, natW, sp.sliceHeightPx, 0, 0, sw, sh);
+          const base64 = await encodeOffscreenJpeg(c, quality);
+          c.width = 0;
+          c.height = 0;
+          slices.push({ ...sp, encodedWidth: sw, encodedHeight: sh, mimeType: "image/jpeg", base64 });
+        }
+        self.postMessage({
+          id,
+          ok: true,
+          result: { naturalWidth: natW, naturalHeight: natH, slices }
+        });
+      } finally {
+        bitmap.close();
+      }
+      return;
+    }
+
+    self.postMessage({ id, ok: false, error: "Unknown worker command: " + type });
+  } catch (err) {
+    self.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) });
+  }
+};
+`;
+
 /**
- * Bridge to `imageProcessor.worker.js` with transparent <= 4ms chunked fallback.
+ * Bridge to an Inline Blob `OffscreenCanvas` Web Worker (works across 100% of web origins without
+ * Chrome Extension cross-origin `SecurityError`!) with transparent <= 4ms chunked fallback.
  */
 export class OffscreenImageWorkerBridge {
   constructor(options = {}) {
     this._worker = null;
+    this._blobUrl = null;
     this._workerFailed = false;
     this._pending = new Map();
     this._nextId = 1;
@@ -111,11 +264,15 @@ export class OffscreenImageWorkerBridge {
       return null;
     }
     try {
-      const url =
-        this._workerUrl ||
-        (typeof chrome !== "undefined" && chrome.runtime?.getURL
-          ? chrome.runtime.getURL("src/shared/imageProcessor.worker.js")
-          : null);
+      let url = this._workerUrl;
+      if (!url && typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+        const blob = new Blob([INLINE_IMAGE_WORKER_SOURCE], { type: "application/javascript" });
+        this._blobUrl = URL.createObjectURL(blob);
+        url = this._blobUrl;
+      }
+      if (!url && typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+        url = chrome.runtime.getURL("src/shared/imageProcessor.worker.js");
+      }
       if (!url) {
         this._workerFailed = true;
         return null;
@@ -143,6 +300,40 @@ export class OffscreenImageWorkerBridge {
 
   get isWorkerAvailable() {
     return Boolean(this._ensureWorker());
+  }
+
+  async decodeUrlSliceAndProxy({
+    imageUrl,
+    sliceRects,
+    scale = 1,
+    quality = 0.68,
+    proxyMaxW = 256,
+    proxyMaxH = 1024
+  } = {}) {
+    const worker = this._ensureWorker();
+    if (!worker || !imageUrl) return null;
+    try {
+      const res = await this._post("DECODE_URL_SLICE_AND_PROXY", {
+        imageUrl,
+        sliceRects,
+        scale,
+        quality,
+        proxyMaxW,
+        proxyMaxH
+      });
+      if (!res?.slices?.length) return null;
+      return {
+        width: res.width,
+        height: res.height,
+        proxyW: res.proxyW,
+        proxyH: res.proxyH,
+        proxyRgba: res.proxyBuffer ? new Uint8ClampedArray(res.proxyBuffer) : null,
+        isLikelyColor: Boolean(res.isLikelyColor),
+        slices: res.slices
+      };
+    } catch {
+      return null;
+    }
   }
 
   async encodeAndSliceImage(imgOrBitmap, options = {}) {
@@ -225,6 +416,14 @@ export class OffscreenImageWorkerBridge {
       }
       this._worker = null;
     }
+    if (this._blobUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      try {
+        URL.revokeObjectURL(this._blobUrl);
+      } catch {
+        // ignore
+      }
+      this._blobUrl = null;
+    }
     for (const req of this._pending.values()) {
       req.reject(new Error(reason));
     }
@@ -288,13 +487,14 @@ export class CanvasVirtualizer {
 
   register({ id, el, canvas, getItems, onRestore }) {
     if (!id || !canvas) return;
+    const isAllocated = Number(canvas.width) > 0 && Number(canvas.height) > 0;
     const entry = {
       id,
       el: el || null,
       canvas,
       getItems: typeof getItems === "function" ? getItems : () => [],
       onRestore: typeof onRestore === "function" ? onRestore : () => {},
-      virtualized: !(Number(canvas.width) > 0 && Number(canvas.height) > 0),
+      virtualized: !isAllocated,
       lastByteSize: 0,
       lastActiveAt: this._activeSeq++
     };
@@ -307,19 +507,29 @@ export class CanvasVirtualizer {
         // non-DOM test element
       }
     }
-    this.enforceActiveCanvasCap();
+    if (isAllocated) {
+      this.enforceActiveCanvasCap(this._liveViewportCenterY(), null, id);
+    }
+  }
+
+  _liveViewportCenterY() {
+    if (typeof window === "undefined") return null;
+    const sy = Number(window.scrollY) || 0;
+    const vh = Number(window.innerHeight) || 800;
+    return sy + vh / 2;
   }
 
   /**
    * Called whenever an overlay canvas allocates GPU pixel backing so the hard VRAM cap
-   * (`<= 4` Mobile / `<= 6` PC) is ALWAYS enforced in O(N) without waiting for scroll!
+   * (`<= 4` Mobile / `<= 6` PC) is ALWAYS enforced using true distance from live viewport
+   * (NEVER evicts an on-screen image currently streaming!).
    */
   markActive(id) {
     const entry = this._entries.get(id);
     if (!entry) return;
     entry.virtualized = false;
     entry.lastActiveAt = this._activeSeq++;
-    this.enforceActiveCanvasCap(null, null, id);
+    this.enforceActiveCanvasCap(this._liveViewportCenterY(), null, id);
   }
 
   enforceActiveCanvasCap(viewportCenterY = null, getRectFn = null, protectedId = null) {
@@ -663,8 +873,78 @@ export class RenderFrameScheduler {
         : (cb) => setTimeout(cb, 16);
     this._rafId = raf(() => {
       this._rafId = null;
-      this.flushNow();
+      this.flushTimeSliced(7);
     });
+  }
+
+  /**
+   * Time-sliced rAF flush (<= 7ms per animation frame!):
+   * Prevents deferred post-scroll queues from ever creating a 700ms Long Task avalanche!
+   */
+  flushTimeSliced(budgetMs = 7) {
+    const nowFn = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    const startTs = nowFn();
+
+    if (this._measures.size > 0) {
+      const entries = [...this._measures.entries()];
+      this._measures.clear();
+      for (let i = 0; i < entries.length; i++) {
+        try {
+          entries[i][1]();
+        } catch {
+          // non-fatal
+        }
+        if (i + 1 < entries.length && nowFn() - startTs >= budgetMs) {
+          for (let j = i + 1; j < entries.length; j++) {
+            if (!this._measures.has(entries[j][0])) this._measures.set(entries[j][0], entries[j][1]);
+          }
+          this._scheduleFlush();
+          return;
+        }
+      }
+    }
+
+    if (this._mutates.size > 0) {
+      const entries = [...this._mutates.entries()];
+      this._mutates.clear();
+      let heavyDrawsThisFrame = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const keyStr = String(entries[i][0] || "");
+        const isHeavyCanvasDraw =
+          keyStr.startsWith("draw_") ||
+          keyStr.startsWith("restore_") ||
+          keyStr.startsWith("stream_draw_") ||
+          keyStr.startsWith("flush_draw_") ||
+          keyStr.startsWith("retile_");
+
+        if (isHeavyCanvasDraw && heavyDrawsThisFrame >= 1) {
+          for (let j = i; j < entries.length; j++) {
+            if (!this._mutates.has(entries[j][0])) this._mutates.set(entries[j][0], entries[j][1]);
+          }
+          this._scheduleFlush();
+          return;
+        }
+
+        const itemStart = nowFn();
+        try {
+          entries[i][1]();
+          // Only count as a heavy canvas draw if it actually painted (>= 1.2ms), NOT a 0.01ms off-screen skip!
+          if (isHeavyCanvasDraw && nowFn() - itemStart >= 1.2) {
+            heavyDrawsThisFrame++;
+          }
+        } catch {
+          // non-fatal
+        }
+
+        if (i + 1 < entries.length && (heavyDrawsThisFrame >= 1 || nowFn() - startTs >= budgetMs)) {
+          for (let j = i + 1; j < entries.length; j++) {
+            if (!this._mutates.has(entries[j][0])) this._mutates.set(entries[j][0], entries[j][1]);
+          }
+          this._scheduleFlush();
+          return;
+        }
+      }
+    }
   }
 
   flushNow() {
@@ -728,25 +1008,45 @@ export class RenderFrameScheduler {
     };
   }
 
-  createThrottledResizeObserver(callback, delayMs = 150) {
+  createThrottledResizeObserver(callback, delayMs = 200) {
     if (typeof ResizeObserver === "undefined") return null;
+    const safeDelay = Math.max(200, Number(delayMs) || 200);
+    const lastSizes = new WeakMap(); // el -> { w, h }
     let timer = null;
     const pendingTargets = new Set();
     const observer = new ResizeObserver((entries) => {
-      for (const e of entries) pendingTargets.add(e.target);
-      if (timer) return;
+      for (const e of entries) {
+        const target = e.target;
+        if (!target) continue;
+        const w = e.contentRect ? e.contentRect.width : target.clientWidth || 0;
+        const h = e.contentRect ? e.contentRect.height : target.clientHeight || 0;
+        const prev = lastSizes.get(target);
+        // Anti-Subpixel-Loop Guard: ignore tiny <= 4px jitter so layout never oscillates!
+        if (prev && Math.abs(w - prev.w) <= 4 && Math.abs(h - prev.h) <= 4) {
+          continue;
+        }
+        lastSizes.set(target, { w, h });
+        pendingTargets.add(target);
+      }
+      if (pendingTargets.size === 0 || timer) return;
       timer = setTimeout(() => {
         timer = null;
         const targets = [...pendingTargets];
         pendingTargets.clear();
-        this.scheduleMeasure("resize_batch", () => callback(targets));
-      }, delayMs);
+        this.scheduleWhenIdle("resize_batch", () => callback(targets));
+      }, safeDelay);
     });
     return {
-      observe: (el) => observer.observe(el),
+      observe: (el) => {
+        if (!el) return;
+        const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+        if (rect) lastSizes.set(el, { w: rect.width, h: rect.height });
+        observer.observe(el);
+      },
       unobserve: (el) => observer.unobserve(el),
       disconnect: () => {
         clearTimeout(timer);
+        timer = null;
         pendingTargets.clear();
         observer.disconnect();
       }

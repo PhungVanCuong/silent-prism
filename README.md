@@ -57,15 +57,15 @@
 
 ## Bảng Thông Số Kỹ Thuật Tổng Quan (Kiểm Kê 100% Từ Mã Nguồn)
 
-| Hạng mục | Thông số thực tế (`v2.5.0`) |
+| Hạng mục | Thông số thực tế (`v2.6.0`) |
 | :--- | :--- |
-| **Phiên bản đồng bộ** | `v2.5.0` (`versionCode: 250`) — quản lý tập trung tại [`version.json`](./version.json) |
+| **Phiên bản đồng bộ** | `v2.6.0` (`versionCode: 260`) — quản lý tập trung tại [`version.json`](./version.json) |
 | **Chrome Extension PC** | Thư mục [`./wipe-AI-free-extension`](./wipe-AI-free-extension) · Manifest V3 · 7 quyền (`storage`, `activeTab`, `scripting`, `contextMenus`, `unlimitedStorage`, `declarativeNetRequest`, `declarativeNetRequestWithHostAccess`) · Strict Opt-In Zero-Footprint |
-| **Ứng dụng Android APK** | Thư mục [`./android-app`](./android-app) · `com.wipegemini.reader` · Kotlin + Material 3 + Dual OkHttp (`aiClient 24/8` + `imageClient 8/4`) + Zero-Heavy-IPC `__NATIVE_IMG_REF__` + Hardware WebView · `minSdk 24` (Android 7.0+) / `targetSdk 35` / `compileSdk 35` · 3 quyền (`INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES`) |
+| **Ứng dụng Android APK** | Thư mục [`./android-app`](./android-app) · `com.wipegemini.reader` · Kotlin + Material 3 + Dual OkHttp (`aiClient 24/8` + `imageClient 8/4`) + 120ms Coalesced SSE + Zero-Heavy-IPC `__NATIVE_IMG_REF__` (`<= 1500px` Bitmap Guard) + Hardware WebView · `minSdk 24` (Android 7.0+) / `targetSdk 35` / `compileSdk 35` · 3 quyền (`INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES`) |
 | **Kho Đa Nền Tảng AI** | **18 nền tảng AI** (`4` Miễn phí hoàn toàn · `8` Freemium/Mix · `6` Trả phí/Proxy) · **62 Model tuyển chọn sẵn** (đều gắn `⭐ Đề xuất`) · **5 Smart 1-Click AI Presets** · Hỗ trợ **112 ngôn ngữ đích** (+ Auto-detect) |
 | **Nguồn Truyện & Chặn QC** | **16 nền tảng truyện & tiểu thuyết** · **6 nhóm bộ lọc AdGuard** (`6` DNR rulesets: `121` rule gộp + `39` Base / `36` VN / `22` Privacy / `15` Pop-under / `10` Annoyances · `126` domain `O(1)` Trie + **O(1) Image Fast-Path**) + Element Picker & Whitelist |
-| **Hiệu Năng & Chống Đơ** | **Zero-DOM-Mutation Passive Image Loader** · **Proxy 256px (1× `getImageData`/ảnh)** · **Batched Render `180ms`** · **Hard GPU VRAM Cap (`<= 4` Mobile / `<= 6` PC)** · **Safe Concurrency (`2` Mobile / `4` PC)** · **Zero-FOUC Theme Boot (`theme-boot.js` 0ms)** · **Options Local-First (`< 30ms`)** · Balanced Dark & Soft Paper Light đạt WCAG AA/AAA (`≥ 7:1`) |
-| **Kiểm Thử & Bảo Mật** | **9 bộ kiểm thử tự động (96 test cases PASS 100%, gồm Stress Test 150 ảnh & 2.000 URL)** · Quét lộ Key 0 lỗ hổng · Local-First BYOK (0 server trung gian) |
+| **Hiệu Năng & Chống Đơ** | **Inline Blob `OffscreenCanvas` Web Worker (Main Thread > 83% Idle)** · **WeakMap Pixel Cache + `< 11 KB` Pure JSON IPC** · **Hard Canvas Clamp `2048×4096px` + `3072px` Webtoon Tiling** · **1-Image/Frame Time-Sliced rAF (Ping `~1.07ms`, Max Long Task `83ms`, Peak V8 Heap `5.16 MB`)** · **45× O(1) Prefix-Sum Typesetter** · **Hard GPU VRAM Cap (`<= 4` Mobile / `<= 6` PC)** · **Zero-FOUC Theme Boot (`theme-boot.js` 0ms)** |
+| **Kiểm Thử & Bảo Mật** | **10 bộ kiểm thử tự động (98 test cases + Real Google Chrome CDP 20s Continuous-Scroll Benchmark PASS 100%)** · Quét lộ Key 0 lỗ hổng · Local-First BYOK (0 server trung gian) |
 
 ---
 
@@ -376,7 +376,7 @@ silent-prism/
 node scripts/sync-version.mjs
 node scripts/sync-to-android.mjs
 
-# 2. Chạy đầy đủ 8 bộ kiểm thử tự động (90 test cases PASS 100%)
+# 2. Chạy đầy đủ 10 bộ kiểm thử tự động (98 test cases + Real Google Chrome CDP Profiling PASS 100%)
 npm --prefix wipe-AI-free-extension test
 node tests/android-shim.test.mjs
 node tests/master-upgrade.test.mjs
@@ -384,6 +384,8 @@ node tests/v3-universal-upgrade.test.mjs
 node tests/fumetto-performance-4tab.test.mjs
 node tests/ai-hub-compact-rename.test.mjs
 node tests/ui-keyhub-themes.test.mjs
+node tests/perf-antifreeze-stress.test.mjs
+node tests/real-browser-hang.test.mjs
 node tests/release-and-updater.test.mjs
 ```
 

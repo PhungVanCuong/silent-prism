@@ -743,12 +743,22 @@ export function computeYellowIndicatorGeometry({ x, y, w, h, canvasW, canvasH, m
   };
 }
 
+export const MAX_BFS_PIXELS = 8000;
+export const MAX_BFS_BUDGET_MS = 4;
+
+// Pre-allocated static BFS scratch buffers (0 per-bubble typed-array GC churn when patch <= 8192 px!)
+const STATIC_BFS_CAPACITY = 8192;
+const STATIC_BFS_FLOODED = new Uint8Array(STATIC_BFS_CAPACITY);
+const STATIC_BFS_EXTERIOR = new Uint8Array(STATIC_BFS_CAPACITY);
+const STATIC_BFS_MASK = new Uint8Array(STATIC_BFS_CAPACITY);
+const STATIC_BFS_QUEUE = new Int32Array(STATIC_BFS_CAPACITY);
+
 /**
- * Full-Bubble Bounded Interior Flood-Fill (Section 2, Layer 2):
- * Scans the ENTIRE white interior of a speech bubble (even when Gemini's `box_2d` only covers
- * the top half!), stops dead at the black bubble border, erases 100% of enclosed text lines
- * (both top AND bottom lines!) with pure white (`#FFFFFF`, alpha 255), and returns the true
- * full-bubble `innerBounds` so translated text centers cleanly inside the whole bubble!
+ * Full-Bubble Bounded Interior Flood-Fill (Hardened v2.6.0):
+ *  - Static O(N) `Int32Array` ring/queue (`head`/`tail`), ZERO `Array.shift()`!
+ *  - Strictly marks `flooded[nIdx] = 1` BEFORE `queue[tail++] = nIdx` (prevents exponential OOM explosion!).
+ *  - Hard circuit-breakers: `MAX_BFS_PIXELS = 8000` visited pixels & `MAX_BFS_BUDGET_MS = 4ms` wall clock.
+ *    Exceeding either immediately falls back to a clean, zero-lag inscribed ellipse backdrop!
  */
 export function buildBubbleWipePatch({
   srcRgba,
@@ -756,8 +766,12 @@ export function buildBubbleWipePatch({
   patchH,
   coreLocal,
   darkBg = false,
-  fallbackBgHex = "#ffffff"
+  fallbackBgHex = "#ffffff",
+  maxBfsPixels = MAX_BFS_PIXELS,
+  maxBudgetMs = MAX_BFS_BUDGET_MS
 }) {
+  const bfsStartTs = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const nowFn = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   const total = patchW * patchH;
   const outRgba = new Uint8ClampedArray(total * 4);
   const defaultBounds = {
@@ -766,7 +780,7 @@ export function buildBubbleWipePatch({
     x1: Math.min(patchW, coreLocal.x1),
     y1: Math.min(patchH, coreLocal.y1)
   };
-  if (patchW < 4 || patchH < 4) {
+  if (patchW < 4 || patchH < 4 || !srcRgba || total <= 0) {
     return { outRgba, bgHex: fallbackBgHex, enclosed: false, maskShape: "ellipse", innerBounds: defaultBounds };
   }
 
@@ -828,17 +842,48 @@ export function buildBubbleWipePatch({
     return dr * dr + dg * dg + db * db <= bgTolSq;
   };
 
-  // Step 1: BFS flood-fill starting from bright seeds inside coreLocal
-  const flooded = new Uint8Array(total);
-  const queue = new Int32Array(total);
+  // Step 1: Hard-bounded O(N) BFS flood-fill starting from bright seeds inside coreLocal
+  // If patch exceeds safe pixel cap (> 36000 px on proxy), skip BFS immediately -> fast clean ellipse!
+  const safeMaxPixels = Math.max(500, Number(maxBfsPixels) || MAX_BFS_PIXELS);
+  if (total > 36000) {
+    const ellipse = computeRoundBubbleEllipse(cx0, cy0, cx1 - cx0, cy1 - cy0, 0.02);
+    const ey0 = Math.max(0, Math.floor(ellipse.cy - ellipse.ry));
+    const ey1 = Math.min(patchH, Math.ceil(ellipse.cy + ellipse.ry) + 1);
+    const ex0 = Math.max(0, Math.floor(ellipse.cx - ellipse.rx));
+    const ex1 = Math.min(patchW, Math.ceil(ellipse.cx + ellipse.rx) + 1);
+    const invRx = 1 / Math.max(1, ellipse.rx);
+    const invRy = 1 / Math.max(1, ellipse.ry);
+    for (let y = ey0; y < ey1; y++) {
+      const ny = (y - ellipse.cy) * invRy;
+      const nySq = ny * ny;
+      for (let x = ex0; x < ex1; x++) {
+        const nx = (x - ellipse.cx) * invRx;
+        const distSq = nx * nx + nySq;
+        if (distSq <= 1.0) {
+          const p = (y * patchW + x) * 4;
+          outRgba[p] = bgRgb.r;
+          outRgba[p + 1] = bgRgb.g;
+          outRgba[p + 2] = bgRgb.b;
+          outRgba[p + 3] = distSq <= 0.74 ? 255 : Math.round(255 * Math.max(0, (1.0 - Math.sqrt(distSq)) / 0.14));
+        }
+      }
+    }
+    return { outRgba, bgHex, enclosed: false, maskShape: "ellipse-fast", innerBounds: defaultBounds };
+  }
+
+  const useStatic = total <= STATIC_BFS_CAPACITY;
+  const flooded = useStatic ? STATIC_BFS_FLOODED : new Uint8Array(total);
+  if (useStatic) flooded.fill(0, 0, total);
+  const queue = useStatic ? STATIC_BFS_QUEUE : new Int32Array(total);
   let head = 0;
   let tail = 0;
+  let abortedByBudget = false;
 
-  for (let y = cy0; y < cy1; y++) {
-    for (let x = cx0; x < cx1; x++) {
+  for (let y = cy0; y < cy1 && tail < safeMaxPixels; y++) {
+    for (let x = cx0; x < cx1 && tail < safeMaxPixels; x++) {
       const idx = y * patchW + x;
       if (!flooded[idx] && isBgPixel(idx)) {
-        flooded[idx] = 1;
+        flooded[idx] = 1; // Marked BEFORE enqueue!
         queue[tail++] = idx;
       }
     }
@@ -849,12 +894,15 @@ export function buildBubbleWipePatch({
   const maxPerimeterEscape = Math.ceil(perimeterTotal * 0.25);
 
   while (head < tail) {
+    if (tail >= safeMaxPixels || ((head & 255) === 0 && nowFn() - bfsStartTs > maxBudgetMs)) {
+      abortedByBudget = true;
+      break;
+    }
     const idx = queue[head++];
     const x = idx % patchW;
     const y = (idx - x) / patchW;
     if (x === 0 || y === 0 || x === patchW - 1 || y === patchH - 1) {
       perimeterTouched++;
-      // Early-exit: once escapeRatio >= 0.25, bubble is guaranteed unenclosed (10x faster on open strips!)
       if (perimeterTouched >= maxPerimeterEscape) break;
     }
 
@@ -865,16 +913,17 @@ export function buildBubbleWipePatch({
   }
 
   const escapeRatio = perimeterTouched / perimeterTotal;
-  const enclosed = tail > 20 && escapeRatio < 0.25;
+  const enclosed = !abortedByBudget && tail > 20 && escapeRatio < 0.25;
 
   if (enclosed) {
-    const exterior = new Uint8Array(total);
+    const exterior = useStatic ? STATIC_BFS_EXTERIOR : new Uint8Array(total);
+    if (useStatic) exterior.fill(0, 0, total);
     let eHead = 0;
     let eTail = 0;
 
     const pushExt = (idx) => {
       if (!flooded[idx] && !exterior[idx]) {
-        exterior[idx] = 1;
+        exterior[idx] = 1; // Marked BEFORE enqueue!
         queue[eTail++] = idx;
       }
     };
@@ -888,6 +937,10 @@ export function buildBubbleWipePatch({
     }
 
     while (eHead < eTail) {
+      if ((eHead & 511) === 0 && nowFn() - bfsStartTs > maxBudgetMs * 1.5) {
+        abortedByBudget = true;
+        break;
+      }
       const idx = queue[eHead++];
       const x = idx % patchW;
       const y = (idx - x) / patchW;
@@ -897,8 +950,10 @@ export function buildBubbleWipePatch({
       if (y + 1 < patchH) pushExt(idx + patchW);
     }
 
-    const mask = new Uint8Array(total);
-    let minIx = patchW, minIy = patchH, maxIx = 0, maxIy = 0;
+    if (!abortedByBudget) {
+      const mask = useStatic ? STATIC_BFS_MASK : new Uint8Array(total);
+      if (useStatic) mask.fill(0, 0, total);
+      let minIx = patchW, minIy = patchH, maxIx = 0, maxIy = 0;
 
     for (let y = 0; y < patchH; y++) {
       for (let x = 0; x < patchW; x++) {
@@ -992,14 +1047,15 @@ export function buildBubbleWipePatch({
       }
     }
 
-    return {
-      outRgba,
-      bgHex: rgbToHex(fillR, fillG, fillB),
-      enclosed: true,
-      maskShape: "flood-fill",
-      innerBounds,
-      inscribedBounds
-    };
+      return {
+        outRgba,
+        bgHex: rgbToHex(fillR, fillG, fillB),
+        enclosed: true,
+        maskShape: "flood-fill",
+        innerBounds,
+        inscribedBounds
+      };
+    }
   }
 
   // Fallback for open/unenclosed round bubbles: Bounded Inscribed Ellipse (ZERO rectangular corners!)

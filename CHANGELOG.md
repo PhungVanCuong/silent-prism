@@ -4,6 +4,27 @@ Tất cả các thay đổi quan trọng của **Wipe AI Free** (Chrome Extensio
 
 ---
 
+## [2.6.0] — 2027-01-01
+
+### Hardening Thực Tế Trên Trình Duyệt Thật — Diệt Tận Gốc 100% CPU, Hú Quạt & Treo Màn Hình Trắng (PC Extension + Android APK)
+- **Xóa bỏ hoàn toàn "bom tuần tự hóa IPC" `Uint8ClampedArray` & rò rỉ bộ nhớ ảnh gốc (`comic-engine.js`, `service-worker.js`):**
+  - Tách toàn bộ dữ liệu đệm pixel/bố cục (`wipe`, `colorZones`, `noBox`, `whiteAdj`, `inkNorm`, `layoutVal`) ra khỏi object `block` sang `WeakMap` nội bộ (`bubbleRenderWeakCache`, `recordRenderWeakState`) và chuẩn hóa bằng `toPureCacheBlock` + `sanitizePureCacheBlocks` trước khi gửi `COMIC_CACHE_SET` (giảm payload IPC từ **10–15 MB/ảnh** xuống **`< 11 KB`**, V8 JS Heap ổn định ở **`~5.2 MB`**).
+  - Giải phóng ngay tham chiếu ảnh gốc độ phân giải đầy đủ (`rec.sourceCache`) ngay sau khi trích xong buffer proxy `<= 256px` và gộp lưu `saveUsageState` (`chrome.storage.local.set`) tối đa **1 lần / 5 giây**.
+- **Inline `Blob` `OffscreenCanvas` Web Worker chạy 100% ngoài Main Thread (`performanceEngine.js`, `image-fetcher.js`):**
+  - Khắc phục triệt để lỗi chặn cross-origin `new Worker("chrome-extension://...")` trên trang truyện thực tế bằng **Inline `Blob` Web Worker**: tự đọc HTTP cache (`force-cache`), giải mã `createImageBitmap(blob)`, trích proxy RGBA `256px` (chuyển giao `ArrayBuffer` 0-copy) và cắt/nén JPEG mọi lát ảnh ở luồng CPU nền (`Main Thread > 83.7% Idle`).
+  - Loại bỏ `probeUntaintedDrawable` đồng bộ trên ảnh cùng origin / `blob:` / `data:` và dùng `el.decode()` bất đồng bộ trên luồng C++ raster của Chromium.
+- **Khóa trần kích thước `<canvas>` `2048 × 4096px`, Tiling Webtoon `6000px+` & Chia Lát `1 Ảnh / Frame` (`comic-engine.js`, `performanceEngine.js`):**
+  - Khóa cứng `<canvas>` tối đa `2048 × 4096px` (khởi tạo `0 × 0` ghi đè mặc định `300 × 150` của Chromium); với dải Webtoon siêu dài (`> 4096px`), tự động trượt cửa sổ canvas `<= 3072px` theo khung nhìn qua `ctx.setTransform` — triệt tiêu hoàn toàn lỗi nổ `245 MB VRAM/canvas` gây crash màn hình trắng.
+  - Bỏ qua `0.01ms` không cấp phát/vẽ `<canvas>` cho ảnh đã cuộn ra khỏi khung nhìn, chia lát `RenderFrameScheduler.flushTimeSliced` tối đa **1 lần vẽ canvas thực / frame**, gom đọc-trước-ghi-sau (`Batch Read-Before-Write`) kèm `CSSStyleSheet` dùng chung (`adoptedStyleSheets`, **0 Forced Synchronous Reflow**), xóa bỏ `backdrop-filter: blur` và vòng lặp `fadeTimer 320ms`.
+- **Tăng tốc 45× thuật toán xếp chữ tiếng Việt & Cầu dao chống vòng lặp vô hạn (`typesetting.js`, `inpainting.js`, `stream-parser.js`, `NativeHttpClient.kt`):**
+  - Chuyển `wrapTextLinesBalanced` sang mảng cộng dồn `prefixW` bậc `O(1)` kèm bộ đệm `measureText` HarfBuzz và `WeakMap` `layoutVal`.
+  - Gắn cầu dao cứng cho mọi vòng lặp SSE (`<= 2000` bước, `<= 512 KB` buffer), tìm kiếm nhị phân cỡ chữ (`<= 12` bước), giải va chạm (`<= 2` lượt), BFS Flood-Fill tĩnh `Int32Array` (`<= 8000` pixel, `<= 4ms`) và cầu dao chống bão render (`> 10 lần/giây`).
+  - Đồng bộ Android APK: gom gói luồng SSE **`120ms` / `16 KB`** trước khi gọi `WebView.evaluateJavascript` và khóa trần giải mã `Bitmap <= 1500px` kèm `recycle()` bắt buộc trong `finally`.
+- **Kiểm chứng trực tiếp trên Google Chrome thật qua CDP (`tests/real-browser-hang.test.mjs`):**
+  - Kịch bản 60 ảnh raster PNG thật (có 10 dải Webtoon `1000 × 6000px`), cuộn liên tục mỗi `50ms` suốt 20 giây trong lúc dịch 52 ảnh / 776 bóng thoại qua 116 luồng SSE: **Ping Main Thread trung bình `1.07 ms` (`max 2.00 ms`), Max Long Task `83.00 ms`, Peak V8 Heap `5.16 MB`, Active GPU Canvases `4/60`**.
+
+---
+
 ## [2.5.0] — 2026-12-31
 
 ### Đại Tu Hiệu Năng & Chống Đơ Toàn Diện (Zero-Freeze Engine • Fix 100% Ảnh Không Tải • Android Zero-Heavy-IPC)

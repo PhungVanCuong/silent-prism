@@ -85,16 +85,19 @@
   }
 
   // ============================================================================
-  // 1. chrome.storage.local -> Kotlin SharedPreferences (with in-memory fallback)
+  // 1. chrome.storage.local -> Kotlin SharedPreferences (with O(1) memory cache)
   // ============================================================================
   const memStorageFallback = new Map();
+  let cachedStorageObj = null;
 
   function readAllStorageMap() {
+    if (cachedStorageObj) return cachedStorageObj;
     const b = getBridge();
     if (b && typeof b.storageGetAll === "function") {
       const raw = b.storageGetAll();
       const parsed = safeParseJson(raw, {});
-      return parsed && typeof parsed === "object" ? parsed : {};
+      cachedStorageObj = parsed && typeof parsed === "object" ? parsed : {};
+      return cachedStorageObj;
     }
     const obj = {};
     for (const [k, v] of memStorageFallback.entries()) obj[k] = v;
@@ -103,7 +106,7 @@
 
   function resolveStorageGet(keys) {
     const all = readAllStorageMap();
-    if (keys === null || keys === undefined) return all;
+    if (keys === null || keys === undefined) return cloneVal(all);
     if (typeof keys === "string") {
       return Object.prototype.hasOwnProperty.call(all, keys) ? { [keys]: cloneVal(all[keys]) } : {};
     }
@@ -153,6 +156,9 @@
       }
       const b = getBridge();
       if (b && typeof b.storageSet === "function") {
+        if (cachedStorageObj) {
+          for (const [k, v] of Object.entries(obj)) cachedStorageObj[k] = cloneVal(v);
+        }
         b.storageSet(JSON.stringify(obj));
       } else {
         for (const [k, v] of Object.entries(obj)) {
@@ -177,6 +183,9 @@
       }
       const b = getBridge();
       if (b && typeof b.storageRemove === "function") {
+        if (cachedStorageObj) {
+          for (const k of list) delete cachedStorageObj[k];
+        }
         b.storageRemove(JSON.stringify(list));
       } else {
         for (const k of list) memStorageFallback.delete(k);
@@ -196,6 +205,7 @@
       }
       const b = getBridge();
       if (b && typeof b.storageClear === "function") {
+        cachedStorageObj = JSON.parse("{}");
         b.storageClear();
       } else {
         memStorageFallback.clear();
@@ -481,7 +491,18 @@
 
   globalObj.__androidBridgeOnStorageChanged = function (changesJson) {
     const changes = safeParseJson(changesJson, null);
-    if (changes) emitStorageChanged(changes, "local");
+    if (changes) {
+      if (cachedStorageObj) {
+        for (const [k, diff] of Object.entries(changes)) {
+          if (diff && Object.prototype.hasOwnProperty.call(diff, "newValue") && diff.newValue !== undefined) {
+            cachedStorageObj[k] = cloneVal(diff.newValue);
+          } else {
+            delete cachedStorageObj[k];
+          }
+        }
+      }
+      emitStorageChanged(changes, "local");
+    }
   };
 
   // --- Background Host server-side handlers (called by Kotlin router into HiddenExtensionHost) ---

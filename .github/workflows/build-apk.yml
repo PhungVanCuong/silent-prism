@@ -26,10 +26,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Read Single Source of Truth (version.json) & Sync Version
         id: meta
@@ -92,6 +92,9 @@ jobs:
 
       - name: Run v2.5.0 Anti-Freeze & 150-Image Performance Stress tests
         run: node tests/perf-antifreeze-stress.test.mjs
+
+      - name: Run v2.6.0 Real Chromium Headless CDP Anti-Hang & 6000px Webtoon OOM Profiling tests
+        run: node tests/real-browser-hang.test.mjs
 
       - name: Run Release, SemVer Auto-Updater & Markdown Integrity tests
         run: node tests/release-and-updater.test.mjs

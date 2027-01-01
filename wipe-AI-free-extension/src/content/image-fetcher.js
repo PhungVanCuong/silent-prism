@@ -187,15 +187,47 @@ function createDrawCanvas(width, height) {
   return canvas;
 }
 
+/**
+ * Off-Main-Thread Image Crop + Resize via Chromium's `createImageBitmap` worker pool!
+ * Decodes & downscales huge 1000x6000+ Webtoon images off the UI thread and immediately
+ * calls `bmp.close()` to release native Skia memory in 0ms (falls back gracefully to `ctx.drawImage`).
+ */
+export async function drawScaledOffThreadAsync(ctx, source, sx, sy, sw, sh, dx, dy, dw, dh) {
+  if (typeof globalThis !== "undefined" && typeof globalThis.createImageBitmap === "function") {
+    try {
+      const bmp = await globalThis.createImageBitmap(source, sx, sy, sw, sh, {
+        resizeWidth: Math.max(1, Math.round(dw)),
+        resizeHeight: Math.max(1, Math.round(dh)),
+        resizeQuality: "low"
+      });
+      try {
+        ctx.drawImage(bmp, dx, dy, dw, dh);
+        return;
+      } finally {
+        bmp.close?.();
+      }
+    } catch {
+      // Fallback to standard drawImage (e.g. SVG without intrinsic raster or mock test objects)
+    }
+  }
+  ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
 function probeUntaintedDrawable(source, width, height) {
   if (width < 50 || height < 50) {
     throw new Error(`Ảnh quá nhỏ (${width}x${height}).`);
   }
   const probe = createDrawCanvas(1, 1);
   try {
-    const pctx = probe.getContext("2d");
-    pctx.drawImage(source, 0, 0, Math.max(1, width), Math.max(1, height), 0, 0, 1, 1);
-    probe.toDataURL("image/jpeg", 0.5);
+    const pctx = probe.getContext("2d", { willReadFrequently: true });
+    // Sample only a tiny 8x8 corner instead of rasterizing an entire 1000x6000 image,
+    // and test CORS taint via 1x1 getImageData (0.01ms, ZERO synchronous libjpeg toDataURL)!
+    pctx.drawImage(source, 0, 0, Math.min(8, width), Math.min(8, height), 0, 0, 1, 1);
+    if (typeof pctx.getImageData === "function") {
+      pctx.getImageData(0, 0, 1, 1);
+    } else {
+      probe.toDataURL("image/jpeg", 0.5);
+    }
     return true;
   } finally {
     releaseCanvasMemory(probe);
@@ -318,8 +350,25 @@ export async function acquireUntaintedImage(el, imageUrl, deps = {}) {
   let sawSecurityError = false;
 
   if (el?.tagName === "IMG" && el.complete && el.naturalWidth >= 50 && el.naturalHeight >= 50) {
+    let guaranteedSameOrigin = false;
+    if (!deps.probeUntainted) {
+      if (isBlobOrData) {
+        guaranteedSameOrigin = true;
+      } else if (isHttp && typeof location !== "undefined" && location.origin) {
+        try {
+          guaranteedSameOrigin = new URL(imageUrl, location.href).origin === location.origin;
+        } catch {
+          guaranteedSameOrigin = false;
+        }
+      }
+    }
     try {
-      probe(el, el.naturalWidth, el.naturalHeight);
+      if (!guaranteedSameOrigin) {
+        probe(el, el.naturalWidth, el.naturalHeight);
+      } else if (typeof el.decode === "function") {
+        // Let Chromium's C++ raster thread pool decode the image asynchronously (0ms Main Thread!)
+        await el.decode().catch(() => {});
+      }
       return {
         source: el,
         width: el.naturalWidth,
@@ -501,6 +550,23 @@ export function sampleFastSkipThumbnail(source, width, height) {
   }
 }
 
+export function detectColorComicFromRgba(data) {
+  if (!data || !data.length) return false;
+  let saturatedPixels = 0;
+  let totalPixels = 0;
+  // Stride every 4 pixels when proxy buffer is larger than 64x64 for <0.03ms execution
+  const step = data.length > 64 * 96 * 4 ? 16 : 4;
+  for (let i = 0; i < data.length; i += step) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const sat = max > 0 ? (max - min) / max : 0;
+    if (max > 35 && sat > 0.22 && max - min > 26) saturatedPixels++;
+    totalPixels++;
+  }
+  return totalPixels > 0 && saturatedPixels / totalPixels > 0.07;
+}
+
 /**
  * True HSV saturation detector: B&W manga returns false (Auto -> Wipe),
  * colored Manhwa/Webtoon returns true (Auto -> Cổ điển).
@@ -514,17 +580,7 @@ export function detectColorComic(source, width, height) {
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(source, 0, 0, sampleW, sampleH);
     const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
-    let saturatedPixels = 0;
-    let totalPixels = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      const max = Math.max(r, g, b);
-      const min = Math.min(r, g, b);
-      const sat = max > 0 ? (max - min) / max : 0;
-      if (max > 35 && sat > 0.22 && max - min > 26) saturatedPixels++;
-      totalPixels++;
-    }
-    return totalPixels > 0 && saturatedPixels / totalPixels > 0.07;
+    return detectColorComicFromRgba(data);
   } catch {
     return false;
   } finally {
@@ -532,7 +588,7 @@ export function detectColorComic(source, width, height) {
   }
 }
 
-function resolveTargetEncodeProfile(width, height, settings = {}, options = {}) {
+export function resolveTargetEncodeProfile(width, height, settings = {}, options = {}) {
   const mobile = isMobileRuntime();
   const profile = mobile ? SAFE_CONCURRENCY_LIMITS.mobile : SAFE_CONCURRENCY_LIMITS.pc;
   const isSpread = width / Math.max(1, height) > 1.15;
@@ -586,19 +642,27 @@ export function buildCompressedSlices(source, width, height, settings = {}, opti
  */
 export async function buildCompressedSlicesAsync(source, width, height, settings = {}, options = {}) {
   return withEncodeSlot(async () => {
-    const isLikelyColor = detectColorComic(source, width, height);
+    const isLikelyColor =
+      typeof options.precomputedIsColor === "boolean"
+        ? options.precomputedIsColor
+        : detectColorComic(source, width, height);
     const { maxWidth, quality } = resolveTargetEncodeProfile(width, height, settings, options);
     const sliceRects = computeSlices(width, height);
     const scaled = computeScaledDimensions(width, height, maxWidth);
 
     const slices = [];
-    for (const rect of sliceRects) {
+    for (let i = 0; i < sliceRects.length; i++) {
+      if (i > 0) {
+        // Yield to browser event loop between slices so tall 6000px+ strips never block >50ms!
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const rect = sliceRects[i];
       const outW = Math.max(1, Math.round(rect.imageWidth * scaled.scale));
       const outH = Math.max(1, Math.round(rect.height * scaled.scale));
       const canvas = createDrawCanvas(outW, outH);
       try {
         const ctx = canvas.getContext("2d", { alpha: false });
-        ctx.drawImage(source, 0, rect.y, rect.imageWidth, rect.height, 0, 0, outW, outH);
+        await drawScaledOffThreadAsync(ctx, source, 0, rect.y, rect.imageWidth, rect.height, 0, 0, outW, outH);
         const encoded = await encodeOptimizedSliceAsync(canvas, { quality });
         slices.push({
           slice: rect,
@@ -613,6 +677,56 @@ export async function buildCompressedSlicesAsync(source, width, height, settings
     }
 
     return { slices, isLikelyColor };
+  });
+}
+
+/**
+ * Async Off-Main-Thread Turbo Manhwa Batch Renderer (`canvas.toBlob` instead of blocking `toDataURL`!).
+ */
+export async function renderTurboManhwaBatchAsync(batch, sourceMap, settings = {}) {
+  return withEncodeSlot(async () => {
+    const canvas = createDrawCanvas(batch.stitchedWidth, batch.stitchedHeight);
+    try {
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      let anyColor = false;
+      for (const seg of batch.segments) {
+        const srcObj = sourceMap.get(seg.imgId);
+        if (!srcObj?.source) continue;
+        await drawScaledOffThreadAsync(
+          ctx,
+          srcObj.source,
+          0,
+          0,
+          seg.origWidth,
+          seg.origHeight,
+          0,
+          seg.yOffset,
+          seg.width,
+          seg.height
+        );
+        if (srcObj.isLikelyColor) anyColor = true;
+      }
+
+      const maxChars = Math.floor(((batch.segments.length >= 3 ? 280 : 200) * 1024 * 4) / 3);
+      const quality = Math.max(0.58, Math.min(0.72, Number(settings.jpegQuality) || 0.68));
+      const encoded = await encodeOptimizedSliceAsync(canvas, {
+        quality,
+        maxBase64Chars: maxChars
+      });
+
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        mimeType: encoded.mimeType,
+        base64Data: encoded.base64Data,
+        isLikelyColor: anyColor
+      };
+    } finally {
+      releaseCanvasMemory(canvas);
+    }
   });
 }
 

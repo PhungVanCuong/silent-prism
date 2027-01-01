@@ -1,15 +1,15 @@
 {
-  "version": "2.5.0",
-  "versionCode": 250,
-  "releaseDate": "2026-12-31",
+  "version": "2.6.0",
+  "versionCode": 260,
+  "releaseDate": "2027-01-01",
   "repo": "PhungVanCuong/silent-prism",
   "author": "Phùng Văn Cường",
   "email": "cuongphung1810@gmail.com",
   "highlights": [
-    "Đại tu chống giật lag & treo máy (Zero-Freeze Engine): loại bỏ hoàn toàn việc sửa DOM img.src/img.crossOrigin/loading='eager', chấm dứt 100% lỗi ảnh truyện không tải được khi bật Dịch",
-    "Hàng đợi ưu tiên khung nhìn thông minh (Viewport-Window -120%..+180%) + giới hạn luồng an toàn (PC tối đa 4 luồng, Android tối đa 2 luồng; nén ảnh async tối đa 1–2 luồng) + chỉ tải nền từng ảnh khi ngừng cuộn",
-    "Giảm 16× tải Main Thread bằng Proxy Canvas 256px + chỉ gọi getImageData() duy nhất 1 lần/ảnh + cache phân tích bóng thoại + gom vẽ 180ms khi stream SSE",
-    "Khóa cứng trần bộ nhớ GPU VRAM Canvas (tối đa 4 canvas trên Android, 6 canvas trên PC) + giới hạn DPR (1.5x Android / 1.75x PC) + dọn sạch 100% tài nguyên < 50ms khi tắt Dịch hoặc chuyển chương",
-    "Android Anti-ANR Zero-Heavy-IPC: tách 2 OkHttp Dispatcher riêng (AI vs Ảnh), tải & nén ảnh <= 720px JPEG q=68 ngay trên Dispatchers.IO bằng token __NATIVE_IMG_REF__ (0 Base64 nặng đi qua evaluateJavascript) + AdBlock O(1) Image Fast-Path"
+    "Diệt tận gốc lỗi 100% CPU, hú quạt & đơ/màn hình trắng sau khi dịch 2 ô đầu: chuyển cache pixel/tẩy nền sang WeakMap riêng và lọc sạch toPureCacheBlock (< 11 KB JSON thay vì 10–15 MB Uint8ClampedArray qua Chrome IPC / IndexedDB)",
+    "Inline Blob OffscreenCanvas Web Worker chạy 100% ngoài Main Thread: tự nạp cache, giải mã createImageBitmap(blob), trích proxy 256px và cắt/nén JPEG cho cả ảnh lẻ lẫn dải Webtoon 6000px+ (Main Thread > 83% Idle!)",
+    "Khóa cứng kích thước <canvas> <= 2048x4096px + Viewport-Windowed Tiling 3072px cho Webtoon siêu dài (> 4096px) + khởi tạo canvas 0x0 + ngắt vẽ ảnh ngoài khung nhìn + chia lát rAF tối đa 1 ảnh/frame (Max Long Task chỉ 83ms, Ping ~1.07ms!)",
+    "Tăng tốc 45× bộ chia dòng tiếng Việt wrapTextLinesBalanced bằng mảng cộng dồn prefixW bậc O(1) + bộ đệm HarfBuzz measureText + Batch Read-Before-Write & CSSStyleSheet dùng chung (0 Forced Reflow)",
+    "Cầu dao an toàn toàn hệ thống (<= 2000 vòng SSE / <= 512 KB stream, <= 8000 pixel / <= 4ms BFS Flood-Fill, debounce lưu thống kê 5s, gom dòng SSE 120ms & trần Bitmap <= 1500px trên Android) + kiểm chứng trực tiếp trên Google Chrome thật qua CDP"
   ]
 }

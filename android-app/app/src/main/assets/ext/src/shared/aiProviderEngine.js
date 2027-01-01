@@ -172,12 +172,17 @@ export async function callOpenAICompatibleStream({
     const decoder = new TextDecoder("utf-8");
     let sseBuf = "";
     try {
-      while (true) {
+      let readGuard = 0;
+      while (++readGuard < 10000) {
         const { value, done } = await reader.read();
         if (done) break;
         sseBuf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        if (sseBuf.length > 512 * 1024) {
+          sseBuf = sseBuf.slice(-512 * 1024);
+        }
         let idx;
-        while ((idx = sseBuf.indexOf("\n\n")) !== -1) {
+        let guard = 0;
+        while ((idx = sseBuf.indexOf("\n\n")) !== -1 && ++guard < 2000) {
           processEventBlock(sseBuf.slice(0, idx));
           sseBuf = sseBuf.slice(idx + 2);
         }
@@ -317,12 +322,17 @@ export async function callAnthropicClaudeStream({
     const decoder = new TextDecoder("utf-8");
     let buf = "";
     try {
-      while (true) {
+      let readGuard = 0;
+      while (++readGuard < 10000) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        if (buf.length > 512 * 1024) {
+          buf = buf.slice(-512 * 1024);
+        }
         let idx;
-        while ((idx = buf.indexOf("\n\n")) !== -1) {
+        let guard = 0;
+        while ((idx = buf.indexOf("\n\n")) !== -1 && ++guard < 2000) {
           processBlock(buf.slice(0, idx));
           buf = buf.slice(idx + 2);
         }

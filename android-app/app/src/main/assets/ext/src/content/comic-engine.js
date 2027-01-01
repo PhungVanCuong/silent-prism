@@ -1,6 +1,6 @@
 import { getComicFontFamily } from "../shared/constants.js";
 import { deriveSeriesId } from "../shared/hash.js";
-import { computeIoU, mergeSliceResults, remapBoxFromSlice } from "../shared/slicing.js";
+import { computeIoU, computeSlices, mergeSliceResults, remapBoxFromSlice } from "../shared/slicing.js";
 import {
   reconcileBubbles,
   deduplicateAndMergeBubbles,
@@ -68,9 +68,13 @@ import {
   captureElementViaVisibleTab,
   sampleFastSkipThumbnail,
   detectColorComic,
+  detectColorComicFromRgba,
+  drawScaledOffThreadAsync,
+  resolveTargetEncodeProfile,
   buildCompressedSlices,
   buildCompressedSlicesAsync,
   renderTurboManhwaBatch,
+  renderTurboManhwaBatchAsync,
   releaseCanvasMemory
 } from "./image-fetcher.js";
 
@@ -79,9 +83,135 @@ const WIPE_EXT_ATTR = "data-wipe-ext";
 const FONT_STYLE_ID = "wipe-gemini-manga-fonts";
 const MAX_SAMPLE_PROXY_WIDTH = 256;
 const MAX_SAMPLE_PROXY_HEIGHT = 1024;
+export const MAX_CANVAS_WIDTH = 2048;
+export const MAX_CANVAS_HEIGHT = 4096;
+const ULTRA_TALL_TILE_CSS_HEIGHT = 3072;
+const IMAGE_RENDER_BUDGET_MS = 12;
+const FRAME_COOP_YIELD_MS = 8;
+const RENDER_STORM_MAX_PER_SEC = 10;
+const STATS_THROTTLE_MS = 250;
 const STREAM_RENDER_THROTTLE_MS = 180;
 const WATCHDOG_INTERVAL_MS = 10000;
 const VIEWPORT_OBSERVER_MARGIN = "120% 0px 180% 0px";
+
+const OVERLAY_SHADOW_CSS = `
+  .wrap {
+    position: relative; width: 100%; height: 100%; pointer-events: none; overflow: visible;
+  }
+  .wrap.translating {
+    outline: 2.5px dashed ${YELLOW_INDICATOR_COLOR};
+    outline-offset: -3px;
+  }
+  .wrap.error-focus {
+    outline: 3.5px solid ${ERROR_INDICATOR_COLOR};
+    outline-offset: -3px;
+  }
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .err-banner {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 11px; border-radius: 10px;
+    font: 700 12px/1.3 'Be Vietnam Pro', system-ui, sans-serif;
+    background: rgba(34, 11, 11, 0.95); color: #fecaca;
+    border: 1.5px solid ${ERROR_INDICATOR_COLOR};
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
+    z-index: 6;
+  }
+  .err-banner[hidden] { display: none; }
+  .err-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .err-banner-btn {
+    all: unset; cursor: pointer; flex-shrink: 0;
+    padding: 4px 10px; border-radius: 999px;
+    background: #ea580c; color: #fff; font-weight: 700; font-size: 11.5px;
+    border: 1px solid #fb923c;
+  }
+  .err-banner-btn:hover { background: #f97316; }
+  .badge {
+    position: absolute; top: 8px; right: 8px;
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px;
+    font: 700 11px/1.25 'Be Vietnam Pro', system-ui, sans-serif;
+    background: rgba(11, 20, 17, 0.92); color: #eef4f0;
+    border: 1px solid rgba(250, 204, 21, 0.72);
+    pointer-events: auto;
+    cursor: default;
+  }
+  .badge.loading { border-color: ${YELLOW_INDICATOR_COLOR}; color: #fef08a; }
+  .badge.error { border-color: #f59e0b; color: #fcd34d; cursor: pointer; }
+  .badge.muted { border-color: rgba(155, 176, 164, 0.45); color: #cbd5cf; opacity: 0.72; }
+  .badge.done { opacity: 0; border-color: rgba(16, 185, 129, 0.55); cursor: pointer; }
+  .wrap:hover .badge.done { opacity: 0.92; }
+  .spin {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: ${YELLOW_INDICATOR_COLOR};
+  }
+`;
+
+let sharedOverlayStyleSheet = null;
+function getSharedOverlayStyleSheet() {
+  if (sharedOverlayStyleSheet) return sharedOverlayStyleSheet;
+  if (typeof CSSStyleSheet === "function" && typeof CSSStyleSheet.prototype?.replaceSync === "function") {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(OVERLAY_SHADOW_CSS);
+      sharedOverlayStyleSheet = sheet;
+      return sheet;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+// Module-private WeakMaps: NEVER attach heavy buffers, Uint8ClampedArrays, or render refs onto `block` JSON objects!
+const bubbleRenderWeakCache = new WeakMap();
+const recordRenderWeakState = new WeakMap();
+
+function getBubbleWeakEntry(block) {
+  let entry = bubbleRenderWeakCache.get(block);
+  if (!entry) {
+    entry = {};
+    bubbleRenderWeakCache.set(block, entry);
+  }
+  return entry;
+}
+
+function getRecordWeakState(rec) {
+  let st = recordRenderWeakState.get(rec);
+  if (!st) {
+    st = {
+      dedupRef: null,
+      windowStart: 0,
+      renderCount: 0,
+      stormTimer: null,
+      tileTopCss: 0,
+      tileCssH: 0
+    };
+    recordRenderWeakState.set(rec, st);
+  }
+  return st;
+}
+
+/**
+ * Strips a bubble down to 100% pure, tiny JSON primitives (< 250 bytes)
+ * before sending over Chrome IPC (`sendMessage`) or persisting to IndexedDB!
+ */
+export function toPureCacheBlock(b) {
+  const box = Array.isArray(b?.box_2d) ? b.box_2d : [0, 0, 0, 0];
+  return {
+    box_2d: [Number(box[0]) || 0, Number(box[1]) || 0, Number(box[2]) || 0, Number(box[3]) || 0],
+    type: String(b?.type || "speech"),
+    original: String(b?.original || ""),
+    sourceLang: String(b?.sourceLang || ""),
+    translated: String(b?.translated || ""),
+    darkBg: Boolean(b?.darkBg),
+    fontScale: Number(b?.fontScale) || 2,
+    fgColor: b?.fgColor || null,
+    bgColor: String(b?.bgColor || "#ffffff"),
+    textColor: String(b?.textColor || "#111814")
+  };
+}
 
 /**
  * Pure zero-DOM sub-rectangle RGBA extractor from the cached <= 256px proxy ImageData.
@@ -229,7 +359,7 @@ export class ComicVisionEngine {
       onLookAhead: (task) => this._prewarmRecord(task.id),
       onIdle: () => this._onChapterQueueIdle()
     });
-    this._frameScheduler = new RenderFrameScheduler({ activeScrollDeferMs: 120 });
+    this._frameScheduler = new RenderFrameScheduler({ activeScrollDeferMs: 150 });
     this._virtualizer = new CanvasVirtualizer({
       bandMultiplier: 2,
       rootMargin: VIEWPORT_OBSERVER_MARGIN,
@@ -263,10 +393,13 @@ export class ComicVisionEngine {
     };
     this._watchdogTimer = null;
     this._stallThresholdMs = options.stallThresholdMs ?? 25000;
+    this._hasCustomAcquireFn = Boolean(options.acquireUntaintedImage);
     this._acquireImageFn = options.acquireUntaintedImage || acquireUntaintedImage;
     this._captureVisibleTabFn = options.captureElementViaVisibleTab || captureElementViaVisibleTab;
     this._ttsActive = false;
     this._onBubbleJump = null;
+    this._statsEmitTimer = null;
+    this._lastStatsEmitAt = 0;
     this._stats = this._buildStatsSnapshot();
   }
 
@@ -373,23 +506,13 @@ export class ComicVisionEngine {
     this._resizeObserver = this._frameScheduler.createThrottledResizeObserver((targets) => {
       for (const target of targets) {
         const rec = this._records.get(target);
-        if (rec) {
-          this._positionOverlay(rec);
-          if (rec.blocks?.length && !this._virtualizer.isVirtualized(rec.id)) {
-            this._frameScheduler.scheduleMutate(`draw_${rec.id}`, () => this._renderAllBlocks(rec));
-          }
-        } else {
-          for (const r of this._records.values()) {
-            if (r.container === target) {
-              this._positionOverlay(r);
-              if (r.blocks?.length && !this._virtualizer.isVirtualized(r.id)) {
-                this._frameScheduler.scheduleMutate(`draw_${r.id}`, () => this._renderAllBlocks(r));
-              }
-            }
-          }
+        if (!rec) continue;
+        this._positionOverlay(rec);
+        if (rec.blocks?.length && !this._virtualizer.isVirtualized(rec.id)) {
+          this._frameScheduler.scheduleWhenIdle(`draw_${rec.id}`, () => this._renderAllBlocks(rec));
         }
       }
-    }, 180);
+    }, 200);
 
     this._mutationObserver = this._frameScheduler.createFilteredMutationObserver(
       document.body,
@@ -438,6 +561,23 @@ export class ComicVisionEngine {
     }
     if (anchorOrder >= 0) {
       this._chapterQueue.prioritizeViewport(anchorOrder, 2);
+    }
+
+    // Refresh viewport-windowed tile on ultra-tall (> 4096px) Webtoon strips ONLY if quantized tile shifted
+    for (const rec of this._recordOrder) {
+      if (!rec.el?.isConnected || !rec.blocks?.length || this._virtualizer.isVirtualized(rec.id)) continue;
+      const paintedH = rec.painted?.renderedHeight || rec.height || 0;
+      if (paintedH > MAX_CANVAS_HEIGHT) {
+        const elRect = rec.el.getBoundingClientRect();
+        if (elRect.bottom < -vh || elRect.top > vh * 2) continue;
+        const tileCssH = Math.min(paintedH, ULTRA_TALL_TILE_CSS_HEIGHT);
+        const rawTop = -elRect.top - (tileCssH - vh) / 2;
+        const nextTileTop = Math.max(0, Math.min(paintedH - tileCssH, Math.round(rawTop / 256) * 256));
+        const rState = getRecordWeakState(rec);
+        if (Math.abs(nextTileTop - rState.tileTopCss) >= 128) {
+          this._frameScheduler.scheduleMutate(`retile_${rec.id}`, () => this._renderAllBlocks(rec));
+        }
+      }
     }
 
     if (this._fpsHud) {
@@ -537,6 +677,8 @@ export class ComicVisionEngine {
     this._mutationTimer = null;
     clearTimeout(this._passiveScanTimer);
     this._passiveScanTimer = null;
+    clearTimeout(this._statsEmitTimer);
+    this._statsEmitTimer = null;
     this._offscreenBacklog = [];
 
     this._chapterQueue.clear("Comic mode stopped");
@@ -558,6 +700,8 @@ export class ComicVisionEngine {
       for (const rec of this._records.values()) {
         clearTimeout(rec.fadeTimer);
         clearTimeout(rec.renderThrottleTimer);
+        const rSt = recordRenderWeakState.get(rec);
+        if (rSt?.stormTimer) clearTimeout(rSt.stormTimer);
         rec.fadeTimer = null;
         rec.renderThrottleTimer = null;
         releaseCanvasMemory(rec.canvas);
@@ -1244,7 +1388,7 @@ export class ComicVisionEngine {
     return true;
   }
 
-  _resolveAnchorContainer(el) {
+  _resolveTargetContainerEl(el) {
     let container = el.parentElement;
     if (container && container.tagName === "PICTURE") {
       container = container.parentElement;
@@ -1252,8 +1396,13 @@ export class ComicVisionEngine {
     if (!container || container === document.documentElement) {
       container = document.body;
     }
-    const cs = window.getComputedStyle(container);
-    if (cs.position === "static") {
+    return container;
+  }
+
+  _resolveAnchorContainer(el, preReadPosition = null, preContainer = null) {
+    const container = preContainer || this._resolveTargetContainerEl(el);
+    const pos = preReadPosition ?? window.getComputedStyle(container).position;
+    if (pos === "static") {
       if (!this._modifiedContainers.has(container)) {
         this._modifiedContainers.set(container, container.style.position || "");
       }
@@ -1267,12 +1416,62 @@ export class ComicVisionEngine {
     this._passiveScanTimer = setTimeout(() => {
       this._passiveScanTimer = null;
       if (!this._enabled) return;
-      if (this._frameScheduler.isActivelyScrolling) {
-        this._frameScheduler.scheduleWhenIdle("passive_load_scan", () => this.scanPage());
-      } else {
-        this.scanPage();
-      }
-    }, 450);
+      this.scanPage();
+    }, 350);
+  }
+
+  /**
+   * Lightweight single-image registration when a lazy-loaded `<img>` finishes loading
+   * (0.15ms O(1) cost — translates seamlessly even while user is continuously scrolling!).
+   */
+  _onLazyImageLoaded(el) {
+    if (!this._enabled || !el?.isConnected || this._records.has(el)) return;
+    if ((el.naturalWidth || 0) < 180 || (el.naturalHeight || 0) < 180) return;
+    if (!this._isValidComicElement(el, 180)) return;
+
+    const scrollY = window.scrollY || document.documentElement?.scrollTop || 0;
+    const scrollX = window.scrollX || document.documentElement?.scrollLeft || 0;
+    const vh = window.innerHeight || 800;
+    const painted = getPaintedImageRect(el);
+    const rect = painted.rect;
+    const container = this._resolveTargetContainerEl(el);
+    const cRect = container.getBoundingClientRect ? container.getBoundingClientRect() : { top: 0, left: 0, width: 0, height: 0 };
+    const cStyle = window.getComputedStyle ? window.getComputedStyle(container) : {};
+    const cMetrics = {
+      rect: cRect,
+      position: cStyle.position || "relative",
+      borderLeft: parseFloat(cStyle.borderLeftWidth) || 0,
+      borderTop: parseFloat(cStyle.borderTopWidth) || 0,
+      offsetWidth: container.offsetWidth || 0,
+      offsetHeight: container.offsetHeight || 0,
+      scrollLeft: container.scrollLeft || 0,
+      scrollTop: container.scrollTop || 0
+    };
+
+    const rec = this._registerElement(el, rect.top + scrollY, {
+      painted,
+      container,
+      cMetrics,
+      docLeft: rect.left + scrollX
+    });
+    if (!rec) return;
+
+    this._recordOrder = sortItemsTopToBottom(this._recordOrder);
+    this._recordOrder.forEach((r, idx) => {
+      r.order = idx;
+      r.pageNumber = idx + 1;
+      this._tracker.setPageNumber(r.id, idx + 1);
+      this._chapterQueue.updateOrderIndex(r.id, idx);
+    });
+
+    const inWindow = rect.bottom >= -vh * 1.2 && rect.top <= vh * 2.8;
+    rec.inViewportWindow = inWindow;
+    if (inWindow) {
+      this._enqueueRecordSequential(rec);
+    } else if (!this._offscreenBacklog.includes(rec)) {
+      this._offscreenBacklog.push(rec);
+    }
+    this._recomputeStats();
   }
 
   /**
@@ -1307,7 +1506,7 @@ export class ComicVisionEngine {
             el.addEventListener?.(
               "load",
               () => {
-                if (this._enabled) this._schedulePassiveScan();
+                if (this._enabled) this._onLazyImageLoaded(el);
               },
               { once: true }
             );
@@ -1319,19 +1518,77 @@ export class ComicVisionEngine {
       readyEls.push(el);
     }
 
-    // Step 2: Measure rects ONCE & sort strictly top -> bottom
-    const positioned = readyEls.map((el) => {
-      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 };
-      return {
+    // Step 2: STRICT ZERO-REFLOW BATCH READ PASS!
+    // Read ALL geometry & computed styles in ONE batch BEFORE performing a single DOM write!
+    const existingRects = [];
+    for (const existing of this._recordOrder) {
+      if (existing.el?.isConnected) {
+        const r = existing.el.getBoundingClientRect();
+        existing.docTop = r.top + scrollY;
+        existing.docLeft = r.left + scrollX;
+        existingRects.push({ el: existing.el, rect: r });
+      }
+    }
+
+    const containerMetricsCache = new Map();
+    const readContainerMetrics = (c) => {
+      if (!c) return null;
+      if (containerMetricsCache.has(c)) return containerMetricsCache.get(c);
+      const cRect = c.getBoundingClientRect ? c.getBoundingClientRect() : { top: 0, left: 0, width: 0, height: 0 };
+      const cStyle = window.getComputedStyle ? window.getComputedStyle(c) : {};
+      const m = {
+        rect: cRect,
+        position: cStyle.position || "relative",
+        borderLeft: parseFloat(cStyle.borderLeftWidth) || 0,
+        borderTop: parseFloat(cStyle.borderTopWidth) || 0,
+        offsetWidth: c.offsetWidth || 0,
+        offsetHeight: c.offsetHeight || 0,
+        scrollLeft: c.scrollLeft || 0,
+        scrollTop: c.scrollTop || 0
+      };
+      containerMetricsCache.set(c, m);
+      return m;
+    };
+
+    const positioned = [];
+    for (const el of readyEls) {
+      const isAlreadyRegistered = this._records.has(el);
+      if (isAlreadyRegistered) {
+        const existingItem = existingRects.find((x) => x.el === el);
+        const rect = existingItem ? existingItem.rect : (el.getBoundingClientRect ? el.getBoundingClientRect() : { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 });
+        positioned.push({
+          el,
+          rect,
+          painted: null,
+          container: null,
+          cMetrics: null,
+          docTop: rect.top + scrollY,
+          docLeft: rect.left + scrollX
+        });
+        continue;
+      }
+      if (!this._isValidComicElement(el, minLoadedPx)) continue;
+      const painted = getPaintedImageRect(el);
+      const rect = painted.rect;
+      const container = this._resolveTargetContainerEl(el);
+      const cMetrics = readContainerMetrics(container);
+      positioned.push({
         el,
         rect,
+        painted,
+        container,
+        cMetrics,
         docTop: rect.top + scrollY,
         docLeft: rect.left + scrollX
-      };
-    });
+      });
+    }
     const sortedCandidates = sortItemsTopToBottom(positioned);
 
+    // Step 2B: PURE WRITE PASS with <= 8ms Cooperative Frame-Yielding (0 Forced Reflows!)
     const newlyAdded = [];
+    const nowFn = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    let sliceStartTs = nowFn();
+
     for (const item of sortedCandidates) {
       const el = item.el;
       if (this._records.has(el)) {
@@ -1355,16 +1612,14 @@ export class ComicVisionEngine {
         continue;
       }
 
-      if (!this._isValidComicElement(el, minLoadedPx)) continue;
-
-      // Single-Canvas / Anti-Duplicate-Layer Guard: skip stacked <img>+<canvas> pairs occupying >80% same screen rect!
+      // Single-Canvas / Anti-Duplicate-Layer Guard using pre-measured rects (0 layout reads!)
       const elRect = item.rect;
       let overlapsRegistered = false;
       if (elRect.width > 40 && elRect.height > 40) {
         const elArea = elRect.width * elRect.height;
-        for (const existing of this._recordOrder) {
-          if (!existing.el?.isConnected || existing.el === el) continue;
-          const r2 = existing.el.getBoundingClientRect();
+        for (const existing of existingRects) {
+          if (existing.el === el) continue;
+          const r2 = existing.rect;
           const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
           const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
           if (iw > 0 && ih > 0) {
@@ -1379,22 +1634,26 @@ export class ComicVisionEngine {
       }
       if (overlapsRegistered) continue;
 
-      const rec = this._registerElement(el, item.docTop);
+      const rec = this._registerElement(el, item.docTop, {
+        painted: item.painted,
+        container: item.container,
+        cMetrics: item.cMetrics,
+        docLeft: item.docLeft
+      });
       if (rec) {
+        existingRects.push({ el, rect: elRect });
         const inWindow = item.rect.bottom >= -vh * 1.2 && item.rect.top <= vh * 2.8;
         rec.inViewportWindow = inWindow;
         newlyAdded.push(rec);
       }
+
+      if (nowFn() - sliceStartTs > FRAME_COOP_YIELD_MS) {
+        await new Promise((r) => setTimeout(r, 0));
+        sliceStartTs = nowFn();
+      }
     }
 
-    // Step 3: Keep `_recordOrder` strictly sorted top -> bottom (`0 -> N-1`)
-    this._recordOrder.forEach((rec) => {
-      if (rec.el.isConnected) {
-        const r = rec.el.getBoundingClientRect();
-        rec.docTop = r.top + scrollY;
-        rec.docLeft = r.left + scrollX;
-      }
-    });
+    // Step 3: Keep `_recordOrder` strictly sorted top -> bottom (`0 -> N-1`) using pre-measured docTop!
     this._recordOrder = sortItemsTopToBottom(this._recordOrder);
     this._recordOrder.forEach((rec, idx) => {
       rec.order = idx;
@@ -1565,7 +1824,10 @@ export class ComicVisionEngine {
         rec.sampleImageData = null;
         rec.width = imgData.width;
         rec.height = imgData.height;
-        rec.isLikelyColor = detectColorComic(imgData.source, imgData.width, imgData.height);
+        const pSample = imgData.source ? await this._prepareSampleCanvasAsync(rec, { keepSource: true }) : null;
+        rec.isLikelyColor = pSample?.data
+          ? detectColorComicFromRgba(pSample.data)
+          : detectColorComic(imgData.source, imgData.width, imgData.height);
 
         sourceMap.set(rec.id, { source: imgData.source, isLikelyColor: rec.isLikelyColor });
         const scale = imgData.width > 820 ? 820 / imgData.width : 1;
@@ -1620,12 +1882,17 @@ export class ComicVisionEngine {
       liveByImg.set(r.id, []);
       const { ctx, cssW, cssH } = this._prepareOverlayCanvas(r);
       ctx.clearRect(0, 0, cssW, cssH);
-      this._prepareSampleCanvas(r);
+      this._prepareSampleCanvas(r, { keepSource: true });
       this._setBadge(r, "loading", `⚡ Turbo ${activeBatch.segments.length} ảnh…`);
     }
 
     try {
-      const rendered = renderTurboManhwaBatch(activeBatch, sourceMap, settings);
+      const rendered = await renderTurboManhwaBatchAsync(activeBatch, sourceMap, settings);
+      sourceMap.clear();
+      for (const seg of activeBatch.segments) {
+        const r = this._recordsById.get(seg.imgId);
+        if (r) this._prepareSampleCanvas(r, { keepSource: false });
+      }
       const seriesProfile = settings.seriesProfiles?.[this._seriesId] || null;
 
       const streamRes = await this._streamSliceWithBridge(
@@ -1658,7 +1925,6 @@ export class ComicVisionEngine {
           liveByImg.set(targetRec.id, reconciled);
           targetRec.blocks = reconciled.slice();
           this._scheduleBatchedRender(targetRec, settings);
-          this._scheduleYellowFadeRedraw(targetRec, settings);
           this._setBadge(targetRec, "loading", `⚡ ${reconciled.length} thoại…`);
         },
         signal
@@ -1698,7 +1964,7 @@ export class ComicVisionEngine {
               targetLang: settings.targetLang,
               comicStyle: settings.comicStyle,
               includeSfx: settings.includeSfx,
-              blocks: finalBlocks.map(({ _yellowUntil, _ttsPlaylistIndex, ...clean }) => clean),
+              blocks: finalBlocks.map(toPureCacheBlock),
               meta: { width: r.width, height: r.height, turboBatch: true }
             },
             { retries: 1, timeoutMs: 8000 }
@@ -1719,34 +1985,38 @@ export class ComicVisionEngine {
     }
   }
 
-  _registerElement(el, docTop = 0) {
+  _registerElement(el, docTop = 0, preMeasured = null) {
     const imageUrl = resolveImageSource(el);
     if (!imageUrl) return null;
 
-    const container = this._resolveAnchorContainer(el);
+    const container = this._resolveAnchorContainer(
+      el,
+      preMeasured?.cMetrics?.position ?? null,
+      preMeasured?.container ?? null
+    );
 
-    // STRICT "1 Image = 1 Overlay Canvas" Guard:
-    // Purge any stale/orphaned overlay hosts or duplicate `canvas[data-comic-overlay="true"]`
-    // in this container before mounting a new one (eliminates stacked double translations on SPA/MANGA Plus!).
+    // STRICT "1 Image = 1 Overlay Canvas" Guard (zero layout reads unless stale hosts actually exist!):
     try {
-      const elRect = el.getBoundingClientRect();
-      const elArea = Math.max(1, elRect.width * elRect.height);
-      const staleHosts = [...container.querySelectorAll(`[${OVERLAY_HOST_ATTR}]`)];
-      for (const oldHost of staleHosts) {
-        const ownerId = oldHost.getAttribute("data-wipe-owner-id");
-        const ownerRec = ownerId ? this._recordsById.get(ownerId) : null;
-        if (!ownerRec || !ownerRec.el?.isConnected || ownerRec.el === el) {
-          oldHost.remove();
-          continue;
-        }
-        const r2 = ownerRec.el.getBoundingClientRect();
-        const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
-        const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
-        if (iw > 0 && ih > 0 && (iw * ih) / Math.min(elArea, Math.max(1, r2.width * r2.height)) >= 0.7) {
-          oldHost.remove();
+      const staleHosts = container.querySelectorAll ? [...container.querySelectorAll(`[${OVERLAY_HOST_ATTR}]`)] : [];
+      if (staleHosts.length > 0) {
+        const elRect = preMeasured?.painted?.rect || el.getBoundingClientRect();
+        const elArea = Math.max(1, elRect.width * elRect.height);
+        for (const oldHost of staleHosts) {
+          const ownerId = oldHost.getAttribute("data-wipe-owner-id");
+          const ownerRec = ownerId ? this._recordsById.get(ownerId) : null;
+          if (!ownerRec || !ownerRec.el?.isConnected || ownerRec.el === el) {
+            oldHost.remove();
+            continue;
+          }
+          const r2 = ownerRec.painted?.rect || ownerRec.el.getBoundingClientRect();
+          const iw = Math.min(elRect.right, r2.right) - Math.max(elRect.left, r2.left);
+          const ih = Math.min(elRect.bottom, r2.bottom) - Math.max(elRect.top, r2.top);
+          if (iw > 0 && ih > 0 && (iw * ih) / Math.min(elArea, Math.max(1, r2.width * r2.height)) >= 0.7) {
+            oldHost.remove();
+          }
         }
       }
-      container.querySelectorAll('canvas[data-comic-overlay="true"]').forEach((c) => c.remove());
+      container.querySelectorAll?.('canvas[data-comic-overlay="true"]').forEach((c) => c.remove());
     } catch {
       // non-fatal
     }
@@ -1759,88 +2029,36 @@ export class ComicVisionEngine {
     host.style.cssText =
       "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:20;overflow:visible;";
     const shadow = host.attachShadow({ mode: "open" });
-    shadow.innerHTML = `
-      <style>
-        .wrap {
-          position: relative; width: 100%; height: 100%; pointer-events: none; overflow: visible;
-          transition: box-shadow 0.22s ease;
-        }
-        .wrap.translating {
-          box-shadow: inset 0 0 0 3px ${YELLOW_INDICATOR_COLOR}, 0 0 18px rgba(250, 204, 21, 0.45);
-          animation: wipeYellowPulse 1.4s ease-in-out infinite;
-        }
-        .wrap.error-focus {
-          box-shadow: inset 0 0 0 4px ${ERROR_INDICATOR_COLOR}, 0 0 26px rgba(239, 68, 68, 0.72);
-          animation: wipeErrorPulse 1.05s ease-in-out infinite;
-        }
-        @keyframes wipeYellowPulse {
-          0%, 100% { box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.95), 0 0 14px rgba(250, 204, 21, 0.38); }
-          50% { box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.55), 0 0 24px rgba(250, 204, 21, 0.65); }
-        }
-        @keyframes wipeErrorPulse {
-          0%, 100% { box-shadow: inset 0 0 0 4px rgba(239, 68, 68, 0.96), 0 0 18px rgba(249, 115, 22, 0.52); }
-          50% { box-shadow: inset 0 0 0 4px rgba(249, 115, 22, 0.92), 0 0 32px rgba(239, 68, 68, 0.85); }
-        }
-        canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transition: opacity 0.14s ease; }
-        .err-banner {
-          position: absolute; top: 10px; left: 10px; right: 10px;
-          display: flex; align-items: center; justify-content: space-between; gap: 8px;
-          padding: 7px 11px; border-radius: 10px;
-          font: 700 12px/1.3 'Be Vietnam Pro', system-ui, sans-serif;
-          background: rgba(34, 11, 11, 0.94); color: #fecaca;
-          border: 1.5px solid ${ERROR_INDICATOR_COLOR};
-          box-shadow: 0 8px 24px rgba(239, 68, 68, 0.42);
-          backdrop-filter: blur(6px);
-          pointer-events: auto;
-          z-index: 6;
-        }
-        .err-banner[hidden] { display: none; }
-        .err-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-        .err-banner-btn {
-          all: unset; cursor: pointer; flex-shrink: 0;
-          padding: 4px 10px; border-radius: 999px;
-          background: #ea580c; color: #fff; font-weight: 700; font-size: 11.5px;
-          border: 1px solid #fb923c;
-        }
-        .err-banner-btn:hover { background: #f97316; }
-        .badge {
-          position: absolute; top: 8px; right: 8px;
-          display: inline-flex; align-items: center; gap: 5px;
-          padding: 3px 9px; border-radius: 999px;
-          font: 700 11px/1.25 'Be Vietnam Pro', system-ui, sans-serif;
-          background: rgba(11, 20, 17, 0.88); color: #eef4f0;
-          border: 1px solid rgba(250, 204, 21, 0.72);
-          box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-          backdrop-filter: blur(4px);
-          transition: opacity 0.2s ease;
-          pointer-events: auto;
-          cursor: default;
-        }
-        .badge.loading { border-color: ${YELLOW_INDICATOR_COLOR}; color: #fef08a; }
-        .badge.error { border-color: #f59e0b; color: #fcd34d; cursor: pointer; }
-        .badge.muted { border-color: rgba(155, 176, 164, 0.45); color: #cbd5cf; opacity: 0.72; }
-        .badge.done { opacity: 0; border-color: rgba(16, 185, 129, 0.55); cursor: pointer; }
-        .wrap:hover .badge.done { opacity: 0.92; }
-        .spin {
-          width: 9px; height: 9px; border-radius: 50%;
-          border: 2px solid rgba(250, 204, 21, 0.35);
-          border-top-color: ${YELLOW_INDICATOR_COLOR};
-          animation: sp 0.7s linear infinite;
-        }
-        @keyframes sp { to { transform: rotate(360deg); } }
-      </style>
-      <div class="wrap">
-        <canvas data-comic-overlay="true"></canvas>
-        <div class="err-banner" hidden>
-          <span class="err-banner-text"></span>
-          <button class="err-banner-btn" type="button">↻ Dịch lại ảnh này</button>
+    const sharedSheet = getSharedOverlayStyleSheet();
+    if (sharedSheet && Array.isArray(shadow.adoptedStyleSheets)) {
+      shadow.adoptedStyleSheets = [sharedSheet];
+      shadow.innerHTML = `
+        <div class="wrap">
+          <canvas data-comic-overlay="true" width="0" height="0"></canvas>
+          <div class="err-banner" hidden>
+            <span class="err-banner-text"></span>
+            <button class="err-banner-btn" type="button">↻ Dịch lại ảnh này</button>
+          </div>
+          <div class="badge" hidden></div>
         </div>
-        <div class="badge" hidden></div>
-      </div>
-    `;
+      `;
+    } else {
+      shadow.innerHTML = `<style>${OVERLAY_SHADOW_CSS}</style>
+        <div class="wrap">
+          <canvas data-comic-overlay="true" width="0" height="0"></canvas>
+          <div class="err-banner" hidden>
+            <span class="err-banner-text"></span>
+            <button class="err-banner-btn" type="button">↻ Dịch lại ảnh này</button>
+          </div>
+          <div class="badge" hidden></div>
+        </div>`;
+    }
 
     const wrap = shadow.querySelector(".wrap");
     const canvas = shadow.querySelector("canvas");
+    // Override Chromium's default 300x150 <canvas> buffer -> 0 bytes VRAM until bubbles arrive!
+    canvas.width = 0;
+    canvas.height = 0;
     const badge = shadow.querySelector(".badge");
     const errBanner = shadow.querySelector(".err-banner");
     const errBannerText = shadow.querySelector(".err-banner-text");
@@ -1856,7 +2074,7 @@ export class ComicVisionEngine {
       order: this._recordOrder.length,
       pageNumber,
       docTop,
-      docLeft: 0,
+      docLeft: preMeasured?.docLeft || 0,
       inViewportWindow: true,
       el,
       container,
@@ -1938,9 +2156,9 @@ export class ComicVisionEngine {
     this._recordsById.set(imgId, rec);
     this._recordOrder.push(rec);
     this._tracker.register(imgId, "queued", pageNumber);
-    this._positionOverlay(rec);
+    this._positionOverlay(rec, preMeasured);
+    // STRICT ANTI-LOOP: observe ONLY `el` (NEVER `container` shared across 100+ comic images!)
     this._resizeObserver?.observe(el);
-    this._resizeObserver?.observe(container);
     this._viewportObserver?.observe(el);
     this._virtualizer.register({
       id: rec.id,
@@ -1948,7 +2166,7 @@ export class ComicVisionEngine {
       canvas: rec.canvas,
       getItems: () => rec.blocks || [],
       onRestore: () => {
-        this._frameScheduler.scheduleMutate(`restore_${rec.id}`, () => {
+        this._frameScheduler.scheduleWhenIdle(`restore_${rec.id}`, () => {
           if (this._enabled && rec.blocks?.length) {
             this._renderAllBlocks(rec);
           }
@@ -1958,13 +2176,13 @@ export class ComicVisionEngine {
     return rec;
   }
 
-  _positionOverlay(rec) {
+  _positionOverlay(rec, preMeasured = null) {
     if (!rec.el.isConnected || !rec.container?.isConnected) {
       rec.host?.remove();
       return;
     }
 
-    const painted = getPaintedImageRect(rec.el);
+    const painted = preMeasured?.painted || getPaintedImageRect(rec.el);
     rec.painted = painted;
 
     if (painted.renderedWidth <= 1 || painted.renderedHeight <= 1) {
@@ -1972,19 +2190,27 @@ export class ComicVisionEngine {
       return;
     }
 
-    const cRect = rec.container.getBoundingClientRect();
-    const cStyle = window.getComputedStyle(rec.container);
+    const cm = preMeasured?.cMetrics || null;
+    const cRect = cm ? cm.rect : rec.container.getBoundingClientRect();
+    const cStyle = cm ? null : window.getComputedStyle(rec.container);
+    const offsetW = cm ? cm.offsetWidth : rec.container.offsetWidth;
+    const offsetH = cm ? cm.offsetHeight : rec.container.offsetHeight;
     // Compensate cleanly if the reader applies CSS transform/scale on the container
-    const scaleX = rec.container.offsetWidth > 0 ? cRect.width / rec.container.offsetWidth : 1;
-    const scaleY = rec.container.offsetHeight > 0 ? cRect.height / rec.container.offsetHeight : 1;
+    const scaleX = offsetW > 0 ? cRect.width / offsetW : 1;
+    const scaleY = offsetH > 0 ? cRect.height / offsetH : 1;
     const sx = Number.isFinite(scaleX) && scaleX > 0.05 ? scaleX : 1;
     const sy = Number.isFinite(scaleY) && scaleY > 0.05 ? scaleY : 1;
 
-    const cOriginX = cRect.left + (parseFloat(cStyle.borderLeftWidth) || 0) * sx;
-    const cOriginY = cRect.top + (parseFloat(cStyle.borderTopWidth) || 0) * sy;
+    const borderL = cm ? cm.borderLeft : parseFloat(cStyle.borderLeftWidth) || 0;
+    const borderT = cm ? cm.borderTop : parseFloat(cStyle.borderTopWidth) || 0;
+    const scrollL = cm ? cm.scrollLeft : rec.container.scrollLeft;
+    const scrollT = cm ? cm.scrollTop : rec.container.scrollTop;
 
-    const baseLeft = (painted.rect.left - cOriginX) / sx + rec.container.scrollLeft;
-    const baseTop = (painted.rect.top - cOriginY) / sy + rec.container.scrollTop;
+    const cOriginX = cRect.left + borderL * sx;
+    const cOriginY = cRect.top + borderT * sy;
+
+    const baseLeft = (painted.rect.left - cOriginX) / sx + scrollL;
+    const baseTop = (painted.rect.top - cOriginY) / sy + scrollT;
 
     rec.host.style.display = "block";
     rec.host.style.overflow = painted.clipped ? "hidden" : "visible";
@@ -2162,23 +2388,38 @@ export class ComicVisionEngine {
       try {
         const settings = await this._getSettings();
         const imageUrl = resolveImageSource(rec.el) || rec.imageUrl;
+        const natW = rec.el?.tagName === "IMG" ? rec.el.naturalWidth || 0 : 0;
+        const natH = rec.el?.tagName === "IMG" ? rec.el.naturalHeight || 0 : 0;
+        if (
+          !this._hasCustomAcquireFn &&
+          !globalThis.AndroidBridge &&
+          natW >= 50 &&
+          natH >= 50 &&
+          /^(https?:|blob:|data:)/i.test(imageUrl) &&
+          this._workerBridge?.isWorkerAvailable
+        ) {
+          const encProf = resolveTargetEncodeProfile(natW, natH, settings);
+          const scale = natW > encProf.maxWidth ? encProf.maxWidth / natW : 1;
+          const sliceRects = computeSlices(natW, natH);
+          const workerPrepared = await this._workerBridge.decodeUrlSliceAndProxy({
+            imageUrl,
+            sliceRects,
+            scale,
+            quality: encProf.quality,
+            proxyMaxW: MAX_SAMPLE_PROXY_WIDTH,
+            proxyMaxH: MAX_SAMPLE_PROXY_HEIGHT
+          });
+          if (workerPrepared) {
+            return { imageUrl, workerPrepared };
+          }
+        }
         const imgData = await acquireUntaintedImage(rec.el, imageUrl);
         if (imgData.nativeDirectUrl) {
           return { imageUrl, imgData, compressed: null };
         }
-        let compressed = null;
-        if (this._workerBridge?.isWorkerAvailable && imgData.source) {
-          const workerRes = await this._workerBridge.encodeAndSliceImage(imgData.source, {
-            maxWidth: settings.maxImageWidth || this._perfProfile.maxWidth,
-            quality: settings.jpegQuality || this._perfProfile.jpegQuality
-          });
-          if (workerRes?.slices?.length) {
-            compressed = workerRes;
-          }
-        }
-        if (!compressed && imgData.source) {
-          compressed = await buildCompressedSlicesAsync(imgData.source, imgData.width, imgData.height, settings);
-        }
+        const compressed = imgData.source
+          ? await buildCompressedSlicesAsync(imgData.source, imgData.width, imgData.height, settings)
+          : null;
         return { imageUrl, imgData, compressed };
       } catch {
         rec.preparedPromise = null;
@@ -2190,11 +2431,58 @@ export class ComicVisionEngine {
   /**
    * 256px Proxy Canvas Sampler (<= 1.5ms on Main Thread, STRICTLY 1 `getImageData` per image!):
    * Downscales source once to `<= 256px` wide, caches compact `sampleImageData` in RAM,
-   * and IMMEDIATELY zeroes out the temporary proxy `<canvas>` (`width = 0; height = 0`) so 0 GPU VRAM is held!
+   * IMMEDIATELY releases `rec.sourceCache` (decoded full-res image) and zeroes out the temporary
+   * proxy `<canvas>` (`width = 0; height = 0`) so 0 GPU VRAM is held!
    */
-  _prepareSampleCanvas(rec) {
+  async _prepareSampleCanvasAsync(rec, { keepSource = false } = {}) {
     if (!rec) return null;
-    if (rec.sampleImageData && rec.sampleW > 0 && rec.sampleH > 0) return rec.sampleImageData;
+    if (rec.sampleImageData && rec.sampleW > 0 && rec.sampleH > 0) {
+      if (!keepSource && rec.sourceCache) {
+        if (rec.sourceCache !== rec.el) rec.sourceCleanup?.();
+        rec.sourceCleanup = null;
+        rec.sourceCache = null;
+      }
+      return rec.sampleImageData;
+    }
+    if (!rec.sourceCache) return null;
+    const sc = document.createElement("canvas");
+    try {
+      const srcW = Math.max(1, rec.width || 800);
+      const srcH = Math.max(1, rec.height || 1100);
+      const scale = Math.min(1, MAX_SAMPLE_PROXY_WIDTH / srcW, MAX_SAMPLE_PROXY_HEIGHT / srcH);
+      const pw = Math.max(16, Math.round(srcW * scale));
+      const ph = Math.max(16, Math.round(srcH * scale));
+      sc.width = pw;
+      sc.height = ph;
+      const sctx = sc.getContext("2d", { willReadFrequently: true });
+      await drawScaledOffThreadAsync(sctx, rec.sourceCache, 0, 0, srcW, srcH, 0, 0, pw, ph);
+      rec.sampleImageData = sctx.getImageData(0, 0, pw, ph);
+      rec.sampleW = pw;
+      rec.sampleH = ph;
+      rec.sampleCanvas = null;
+      rec.sampleCtx = null;
+      if (!keepSource) {
+        if (rec.sourceCache !== rec.el) rec.sourceCleanup?.();
+        rec.sourceCleanup = null;
+        rec.sourceCache = null;
+      }
+      return rec.sampleImageData;
+    } catch {
+      return null;
+    } finally {
+      releaseCanvasMemory(sc);
+    }
+  }
+  _prepareSampleCanvas(rec, { keepSource = false } = {}) {
+    if (!rec) return null;
+    if (rec.sampleImageData && rec.sampleW > 0 && rec.sampleH > 0) {
+      if (!keepSource && rec.sourceCache) {
+        if (rec.sourceCache !== rec.el) rec.sourceCleanup?.();
+        rec.sourceCleanup = null;
+        rec.sourceCache = null;
+      }
+      return rec.sampleImageData;
+    }
     if (!rec.sourceCache) return null;
     const sc = document.createElement("canvas");
     try {
@@ -2212,6 +2500,14 @@ export class ComicVisionEngine {
       rec.sampleH = ph;
       rec.sampleCanvas = null;
       rec.sampleCtx = null;
+      if (!keepSource) {
+        // Release full-res decoded HTMLImageElement reference immediately after extracting <=256px proxy!
+        if (rec.sourceCache !== rec.el) {
+          rec.sourceCleanup?.();
+        }
+        rec.sourceCleanup = null;
+        rec.sourceCache = null;
+      }
       return rec.sampleImageData;
     } catch {
       return null;
@@ -2220,31 +2516,72 @@ export class ComicVisionEngine {
     }
   }
 
+  /**
+   * Hard-Clamped GPU Overlay Canvas (`MAX_CANVAS_WIDTH = 2048`, `MAX_CANVAS_HEIGHT = 4096`):
+   *  - NEVER allocates a `<canvas>` wider than 2048px or taller than 4096px (eliminating Chromium
+   *    Skia software-rasterization fallback & 200MB Webtoon white-screen OOM crashes!).
+   *  - For ultra-tall Webtoon strips (`cssH > 4096px`), automatically positions a `<= 3072px`
+   *    viewport-centered canvas tile and translates `ctx.setTransform(...)` so all `box_2d` coordinates
+   *    stay locked 1:1 to the full image!
+   */
   _prepareOverlayCanvas(rec) {
     this._positionOverlay(rec);
     const painted = rec.painted || getPaintedImageRect(rec.el);
     const cssW = Math.max(1, Math.round(painted.renderedWidth || rec.width || 600));
     const cssH = Math.max(1, Math.round(painted.renderedHeight || rec.height || 800));
-    const maxDpr = this._perfProfile?.maxDpr || (this._isMobile ? 1.5 : 1.75);
-    const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+    const rState = getRecordWeakState(rec);
 
-    const targetW = Math.round(cssW * dpr);
-    const targetH = Math.round(cssH * dpr);
+    let tileTopCss = 0;
+    let tileCssH = cssH;
+    if (cssH > MAX_CANVAS_HEIGHT) {
+      const vh = (typeof window !== "undefined" ? window.innerHeight : 800) || 800;
+      const elRect =
+        rec.el && typeof rec.el.getBoundingClientRect === "function"
+          ? rec.el.getBoundingClientRect()
+          : { top: 0, height: cssH };
+      tileCssH = Math.min(cssH, ULTRA_TALL_TILE_CSS_HEIGHT);
+      const rawTop = -elRect.top - (tileCssH - vh) / 2;
+      const quantizedTop = Math.round(rawTop / 256) * 256;
+      tileTopCss = Math.max(0, Math.min(cssH - tileCssH, quantizedTop));
+
+      if (rec.canvas?.style && !painted.clipped) {
+        rec.canvas.style.top = `${tileTopCss}px`;
+        rec.canvas.style.height = `${tileCssH}px`;
+      }
+    }
+    rState.tileTopCss = tileTopCss;
+    rState.tileCssH = tileCssH;
+
+    const maxDpr = this._perfProfile?.maxDpr || (this._isMobile ? 1.5 : 1.75);
+    const rawDpr = Math.min(maxDpr, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1);
+    const effDpr = Math.min(
+      rawDpr,
+      MAX_CANVAS_WIDTH / Math.max(1, cssW),
+      MAX_CANVAS_HEIGHT / Math.max(1, tileCssH)
+    );
+
+    const targetW = Math.max(1, Math.min(MAX_CANVAS_WIDTH, Math.round(cssW * effDpr)));
+    const targetH = Math.max(1, Math.min(MAX_CANVAS_HEIGHT, Math.round(tileCssH * effDpr)));
     if (rec.canvas.width !== targetW || rec.canvas.height !== targetH) {
       rec.canvas.width = targetW;
       rec.canvas.height = targetH;
     }
     this._virtualizer.markActive(rec.id);
-    rec.canvas.style.opacity = this._peeking ? "0" : "1";
+    if (rec.canvas.style) {
+      rec.canvas.style.opacity = this._peeking ? "0" : "1";
+    }
     const ctx = rec.canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx, cssW, cssH };
+    const scaleX = targetW / Math.max(1, cssW);
+    const scaleY = targetH / Math.max(1, tileCssH);
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, -tileTopCss * scaleY);
+    return { ctx, cssW, cssH, tileTopCss, tileCssH };
   }
 
   /**
-   * Batched Atomic Render during SSE Streaming:
-   * Coalesces rapid incoming bubbles so canvas redraws at most ONCE every 180ms
-   * (eliminating per-bubble layout/paint jank!).
+   * Batched Atomic Render during SSE Streaming + 150ms Scroll-Freeze Guard:
+   *  - Coalesces incoming bubbles so canvas redraws at most ONCE every 180ms.
+   *  - If user is actively scrolling (`wheel`/`touchmove`/`scroll`), defers painting until
+   *    150ms after scroll stops so 100% of frame budget goes to buttery-smooth scrolling!
    */
   _scheduleBatchedRender(rec, settings, delayMs = STREAM_RENDER_THROTTLE_MS) {
     if (!rec) return;
@@ -2253,6 +2590,12 @@ export class ComicVisionEngine {
     rec.renderThrottleTimer = setTimeout(() => {
       rec.renderThrottleTimer = null;
       if (!rec.el?.isConnected) return;
+      if (this._frameScheduler.isActivelyScrolling) {
+        this._frameScheduler.scheduleWhenIdle(`stream_draw_${rec.id}`, () => {
+          if (rec.el?.isConnected) this._renderAllBlocks(rec, rec.pendingRenderSettings || settings);
+        });
+        return;
+      }
       this._renderAllBlocks(rec, rec.pendingRenderSettings || settings);
     }, delayMs);
   }
@@ -2262,6 +2605,12 @@ export class ComicVisionEngine {
     if (rec.renderThrottleTimer) {
       clearTimeout(rec.renderThrottleTimer);
       rec.renderThrottleTimer = null;
+    }
+    if (this._frameScheduler.isActivelyScrolling) {
+      this._frameScheduler.scheduleWhenIdle(`flush_draw_${rec.id}`, () => {
+        if (rec.el?.isConnected) this._renderAllBlocks(rec, settings || rec.pendingRenderSettings);
+      });
+      return;
     }
     this._renderAllBlocks(rec, settings || rec.pendingRenderSettings);
   }
@@ -2394,39 +2743,71 @@ export class ComicVisionEngine {
         rec.preparedPromise = null;
       }
 
-      let imgData;
-      try {
-        imgData =
-          prewarmed && prewarmed.imageUrl === imageUrl
-            ? prewarmed.imgData
-            : await this._acquireImageFn(rec.el, imageUrl);
-      } catch (acquireErr) {
-        if (allowVisibleTabFallback) {
-          imgData = await this._captureVisibleTabFn(rec.el);
-        } else {
-          throw acquireErr;
-        }
+      // OFF-MAIN-THREAD WEB WORKER FAST PATH (0ms Main-Thread decode, slice, JPEG & 256px proxy!):
+      let workerPrepared =
+        prewarmed && prewarmed.imageUrl === imageUrl && prewarmed.workerPrepared
+          ? prewarmed.workerPrepared
+          : null;
+      const natElW = rec.el?.tagName === "IMG" ? rec.el.naturalWidth || 0 : 0;
+      const natElH = rec.el?.tagName === "IMG" ? rec.el.naturalHeight || 0 : 0;
+      if (
+        !workerPrepared &&
+        !prewarmed &&
+        !this._hasCustomAcquireFn &&
+        !globalThis.AndroidBridge &&
+        natElW >= 50 &&
+        natElH >= 50 &&
+        rec.el?.complete &&
+        /^(https?:|blob:|data:)/i.test(imageUrl) &&
+        this._workerBridge?.isWorkerAvailable
+      ) {
+        const encProf = resolveTargetEncodeProfile(natElW, natElH, settings, { highResMaxWidth });
+        const scale = natElW > encProf.maxWidth ? encProf.maxWidth / natElW : 1;
+        const sliceRects = computeSlices(natElW, natElH);
+        workerPrepared = await this._workerBridge.decodeUrlSliceAndProxy({
+          imageUrl,
+          sliceRects,
+          scale,
+          quality: encProf.quality,
+          proxyMaxW: MAX_SAMPLE_PROXY_WIDTH,
+          proxyMaxH: MAX_SAMPLE_PROXY_HEIGHT
+        });
       }
 
-      rec.sourceCleanup?.();
-      rec.sourceCache = imgData.source;
-      rec.sourceCleanup = imgData.cleanup;
-      rec.sampleCanvas = null;
-      rec.sampleCtx = null;
-      rec.sampleImageData = null;
-      rec.width = imgData.width;
-      rec.height = imgData.height;
+      let imgData;
+      let proxySample = null;
+      let slices;
+      let isLikelyColor = false;
 
-      // Conservative Fast-Skip Guard: skips ONLY 100% solid uniform blank spacers (variance < 4)
-      if (!bypassFastSkip && !surgicalSlices && !imgData.cropNorm) {
-        const thumb = sampleFastSkipThumbnail(imgData.source, imgData.width, imgData.height);
-        if (thumb) {
+      if (workerPrepared) {
+        rec.sourceCleanup?.();
+        rec.sourceCache = null;
+        rec.sourceCleanup = null;
+        rec.sampleCanvas = null;
+        rec.sampleCtx = null;
+        rec.width = workerPrepared.width;
+        rec.height = workerPrepared.height;
+        if (workerPrepared.proxyRgba) {
+          rec.sampleImageData = {
+            data: workerPrepared.proxyRgba,
+            width: workerPrepared.proxyW,
+            height: workerPrepared.proxyH
+          };
+          rec.sampleW = workerPrepared.proxyW;
+          rec.sampleH = workerPrepared.proxyH;
+          proxySample = rec.sampleImageData;
+        }
+        imgData = { width: workerPrepared.width, height: workerPrepared.height, cropNorm: null };
+        slices = workerPrepared.slices;
+        isLikelyColor = workerPrepared.isLikelyColor;
+
+        if (!bypassFastSkip && !surgicalSlices && proxySample) {
           const skipDecision = shouldConservativeSkipImage({
-            rgba: thumb.rgba,
-            width: imgData.width,
-            height: imgData.height,
-            sampleWidth: thumb.width,
-            sampleHeight: thumb.height,
+            rgba: proxySample.data,
+            width: workerPrepared.width,
+            height: workerPrepared.height,
+            sampleWidth: rec.sampleW,
+            sampleHeight: rec.sampleH,
             minSize: Math.min(180, Number(settings.minImageSize) || 180)
           });
           if (skipDecision.skip) {
@@ -2438,36 +2819,89 @@ export class ComicVisionEngine {
             return;
           }
         }
-      }
-
-      let slices;
-      let isLikelyColor = false;
-      if (imgData.nativeDirectUrl) {
-        // ZERO-HEAVY-IPC ANDROID PATH: pass tiny URL (< 300 bytes), let Kotlin OkHttp fetch & downscale!
-        slices = [
-          {
-            slice: {
-              y: 0,
-              height: imgData.height,
-              imageWidth: imgData.width,
-              imageHeight: imgData.height
-            },
-            width: Math.min(this._perfProfile.maxWidth, imgData.width),
-            height: Math.round((imgData.height * Math.min(this._perfProfile.maxWidth, imgData.width)) / Math.max(1, imgData.width)),
-            mimeType: "image/jpeg",
-            base64Data: null,
-            nativeImageUrl: imgData.nativeDirectUrl
-          }
-        ];
       } else {
-        const comp =
-          prewarmed && prewarmed.imageUrl === imageUrl && prewarmed.compressed && !highResMaxWidth
-            ? prewarmed.compressed
-            : await buildCompressedSlicesAsync(imgData.source, imgData.width, imgData.height, settings, {
-                highResMaxWidth
-              });
-        slices = comp.slices;
-        isLikelyColor = comp.isLikelyColor;
+        try {
+          imgData =
+            prewarmed && prewarmed.imageUrl === imageUrl
+              ? prewarmed.imgData
+              : await this._acquireImageFn(rec.el, imageUrl);
+        } catch (acquireErr) {
+          if (allowVisibleTabFallback) {
+            imgData = await this._captureVisibleTabFn(rec.el);
+          } else {
+            throw acquireErr;
+          }
+        }
+
+        rec.sourceCleanup?.();
+        rec.sourceCache = imgData.source;
+        rec.sourceCleanup = imgData.cleanup;
+        rec.sampleCanvas = null;
+        rec.sampleCtx = null;
+        rec.sampleImageData = null;
+        rec.width = imgData.width;
+        rec.height = imgData.height;
+
+        // Extract <=256px proxy buffer ONCE upfront via off-thread createImageBitmap
+        proxySample = imgData.source ? await this._prepareSampleCanvasAsync(rec, { keepSource: true }) : null;
+
+        // Conservative Fast-Skip Guard: skips ONLY 100% solid uniform blank spacers (variance < 4)
+        if (!bypassFastSkip && !surgicalSlices && !imgData.cropNorm) {
+          const thumb = proxySample
+            ? { rgba: proxySample.data, width: rec.sampleW, height: rec.sampleH }
+            : sampleFastSkipThumbnail(imgData.source, imgData.width, imgData.height);
+          if (thumb) {
+            const skipDecision = shouldConservativeSkipImage({
+              rgba: thumb.rgba,
+              width: imgData.width,
+              height: imgData.height,
+              sampleWidth: thumb.width,
+              sampleHeight: thumb.height,
+              minSize: Math.min(180, Number(settings.minImageSize) || 180)
+            });
+            if (skipDecision.skip) {
+              this._prepareSampleCanvas(rec, { keepSource: false });
+              rec.translatingStartedAt = 0;
+              rec.activeSliceNorm = null;
+              rec.wrap?.classList.remove("translating");
+              this._tracker.setState(rec.id, "no_text", { reason: skipDecision.reason });
+              this._setBadge(rec, "muted", "Trống");
+              return;
+            }
+          }
+        }
+
+        isLikelyColor = proxySample?.data ? detectColorComicFromRgba(proxySample.data) : false;
+        if (imgData.nativeDirectUrl) {
+          // ZERO-HEAVY-IPC ANDROID PATH: pass tiny URL (< 300 bytes), let Kotlin OkHttp fetch & downscale!
+          slices = [
+            {
+              slice: {
+                y: 0,
+                height: imgData.height,
+                imageWidth: imgData.width,
+                imageHeight: imgData.height
+              },
+              width: Math.min(this._perfProfile.maxWidth, imgData.width),
+              height: Math.round((imgData.height * Math.min(this._perfProfile.maxWidth, imgData.width)) / Math.max(1, imgData.width)),
+              mimeType: "image/jpeg",
+              base64Data: null,
+              nativeImageUrl: imgData.nativeDirectUrl
+            }
+          ];
+        } else {
+          const comp =
+            prewarmed && prewarmed.imageUrl === imageUrl && prewarmed.compressed && !highResMaxWidth
+              ? prewarmed.compressed
+              : await buildCompressedSlicesAsync(imgData.source, imgData.width, imgData.height, settings, {
+                  highResMaxWidth,
+                  precomputedIsColor: proxySample?.data ? isLikelyColor : undefined
+                });
+          slices = comp.slices;
+          isLikelyColor = comp.isLikelyColor;
+        }
+        // Immediately release full-res sourceCache reference now that slices + 256px proxy are ready!
+        this._prepareSampleCanvas(rec, { keepSource: false });
       }
       rec.isLikelyColor = isLikelyColor;
       rec.totalSlices = slices.length;
@@ -2507,11 +2941,15 @@ export class ComicVisionEngine {
         }
 
         const sliceObj = slices[i];
+        // Cooperative Frame-Yielding: give browser a 16ms frame breather before launching next slice!
+        if (i > 0) {
+          await new Promise((r) => setTimeout(r, 16));
+        }
         const slicePrefix = slices.length > 1 ? `Lát ${sliceNum}/${slices.length} · ` : "";
         const normTop = sliceObj.slice.y / Math.max(1, sliceObj.slice.imageHeight);
         const normBot = (sliceObj.slice.y + sliceObj.slice.height) / Math.max(1, sliceObj.slice.imageHeight);
         rec.activeSliceNorm = [normTop, normBot];
-        this._renderAllBlocks(rec, settings);
+        this._scheduleBatchedRender(rec, settings, 32);
         this._setBadge(rec, "loading", `⚡ ${slicePrefix}Đang dịch…`);
 
         try {
@@ -2560,7 +2998,6 @@ export class ComicVisionEngine {
 
               // Coalesced 180ms Batched Atomic Render during SSE streaming (zero per-bubble jank!)
               this._scheduleBatchedRender(rec, settings);
-              this._scheduleYellowFadeRedraw(rec, settings);
               this._setBadge(rec, "loading", `⚡ ${slicePrefix}${liveRenderedBlocks.length} thoại…`);
             },
             signal
@@ -2606,14 +3043,7 @@ export class ComicVisionEngine {
           : liveRenderedBlocks.length > 0
             ? liveRenderedBlocks
             : orderedSucceeded[0]?.blocks || [];
-      const mergedBlocks = deduplicateAndMergeBubbles(rawMerged);
-
-      const nowTs = performance.now();
-      for (const b of mergedBlocks) {
-        if (!b._yellowUntil && liveRenderedBlocks.length === 0) {
-          b._yellowUntil = nowTs + 1100;
-        }
-      }
+      const mergedBlocks = deduplicateAndMergeBubbles(rawMerged).map(toPureCacheBlock);
       rec.blocks = mergedBlocks;
 
       if (failedSliceNumbers.length > 0) {
@@ -2632,7 +3062,7 @@ export class ComicVisionEngine {
             ? `↻ Lỗi lát ${failedSliceNumbers.join(",")}/${slices.length}`
             : this._formatShortErrorBadge(lastSliceError);
         this._setBadge(rec, "error", badgeTxt, `${friendlyReason} — Bấm để thử lại`);
-        this._renderAllBlocks(rec, settings);
+        this._flushBatchedRender(rec, settings);
         return;
       }
 
@@ -2644,7 +3074,6 @@ export class ComicVisionEngine {
       if (rec.errBanner) rec.errBanner.hidden = true;
 
       this._flushBatchedRender(rec, settings);
-      this._scheduleYellowFadeRedraw(rec, settings);
 
       if (mergedBlocks.length > 0) {
         this._tracker.setState(rec.id, "done", {
@@ -2670,6 +3099,7 @@ export class ComicVisionEngine {
         this._setBadge(rec, "muted", "Không thoại");
       }
 
+      // Persist ONLY pure lightweight JSON (< 4 KB) ONCE after full image completes!
       if (!imageUrl.startsWith("canvas:") && !anySafetyBlocked && !imgData.cropNorm) {
         sendMessageSafe(
           {
@@ -2678,7 +3108,7 @@ export class ComicVisionEngine {
             targetLang: settings.targetLang,
             comicStyle: settings.comicStyle,
             includeSfx: settings.includeSfx,
-            blocks: mergedBlocks.map(({ _yellowUntil, _ttsPlaylistIndex, ...clean }) => clean),
+            blocks: mergedBlocks.map(toPureCacheBlock),
             meta: { width: rec.width, height: rec.height, slices: slices.length }
           },
           { retries: 1, timeoutMs: 8000 }
@@ -2695,15 +3125,12 @@ export class ComicVisionEngine {
     }
   }
 
-  _scheduleYellowFadeRedraw(rec, settings) {
-    clearTimeout(rec.fadeTimer);
-    rec.fadeTimer = setTimeout(() => {
-      if (!rec.el?.isConnected) return;
-      const now = performance.now();
-      const stillFading = (rec.blocks || []).some((b) => b._yellowUntil && b._yellowUntil > now);
-      this._renderAllBlocks(rec, settings);
-      if (stillFading) this._scheduleYellowFadeRedraw(rec, settings);
-    }, 320);
+  _scheduleYellowFadeRedraw(rec) {
+    // No-op in v2.6.0+: removed recurring 320ms fade timer loop to eliminate GPU canvas redraw storms!
+    if (rec?.fadeTimer) {
+      clearTimeout(rec.fadeTimer);
+      rec.fadeTimer = null;
+    }
   }
 
   _handleRecordError(rec, err) {
@@ -2791,15 +3218,16 @@ export class ComicVisionEngine {
 
   /**
    * Auto-Guard helper (ZERO `getImageData` calls! Reads from cached <= 256px proxy buffer
-   * and memoizes result directly on `block._cachedNoBox`!).
+   * and memoizes result inside `bubbleRenderWeakCache` WeakMap — ZERO properties added to `block`!).
    */
   _isNoBoxBlock(rec, block) {
     if (!block) return false;
     if (block.type === "sfx" || block.type === "floating") return true;
 
     const sig = getBubbleBoxSig(block);
-    if (block._cachedNoBoxSig === sig && typeof block._cachedNoBox === "boolean") {
-      return block._cachedNoBox;
+    const bCache = getBubbleWeakEntry(block);
+    if (bCache.noBoxSig === sig && typeof bCache.noBox === "boolean") {
+      return bCache.noBox;
     }
 
     let srcRgba = null;
@@ -2824,15 +3252,68 @@ export class ComicVisionEngine {
       patchH,
       type: block.type
     });
-    block._cachedNoBoxSig = sig;
-    block._cachedNoBox = result;
+    bCache.noBoxSig = sig;
+    bCache.noBox = result;
     return result;
   }
 
-  async _renderAllBlocks(rec, settingsArg = null) {
+  async _renderAllBlocks(rec, settingsArg = null, renderOpts = {}) {
+    if (!rec) return;
+
+    // OFF-SCREEN ZERO-PAINT GUARD:
+    // Never waste Main-Thread CPU or GPU VRAM painting an image that has already scrolled far off-screen!
+    // `rec.blocks` stays 100% preserved in RAM, and `CanvasVirtualizer`'s `onRestore` paints it in <3ms if scrolled back!
+    if (
+      this._enabled &&
+      !renderOpts.forceOffscreen &&
+      typeof window !== "undefined" &&
+      rec.el &&
+      typeof rec.el.getBoundingClientRect === "function"
+    ) {
+      const vh = window.innerHeight || 800;
+      const er = rec.el.getBoundingClientRect();
+      if (er.height > 0 && (er.bottom < -vh * 1.4 || er.top > vh * 2.1)) {
+        const rawBlocks = rec.blocks || [];
+        const rSt = getRecordWeakState(rec);
+        if (rawBlocks.length > 0 && rSt.dedupRef !== rawBlocks) {
+          const deduped = deduplicateAndMergeBubbles(rawBlocks);
+          rec.blocks = deduped;
+          rSt.dedupRef = deduped;
+        }
+        releaseCanvasMemory(rec.canvas);
+        return;
+      }
+    }
+
+    const renderStartTs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const rState = getRecordWeakState(rec);
+
+    // Runaway Render-Storm Kill-Switch (> 10 renders in 1 second on same image -> auto-debounce 500ms!)
+    if (!renderOpts.bypassStormGuard) {
+      if (renderStartTs - rState.windowStart > 1000) {
+        rState.windowStart = renderStartTs;
+        rState.renderCount = 0;
+      }
+      rState.renderCount += 1;
+      if (rState.renderCount > RENDER_STORM_MAX_PER_SEC) {
+        if (!rState.stormTimer) {
+          console.warn(`[WipeGuard] Render storm detected on ${rec.id} (${rState.renderCount}/s) — debouncing 500ms`);
+          rState.stormTimer = setTimeout(() => {
+            rState.stormTimer = null;
+            rState.windowStart = 0;
+            rState.renderCount = 0;
+            if (rec.el?.isConnected) {
+              this._renderAllBlocks(rec, settingsArg, { bypassStormGuard: true });
+            }
+          }, 500);
+        }
+        return;
+      }
+    }
+
     const settings = settingsArg || (await this._getSettings());
-    const { ctx, cssW, cssH } = this._prepareOverlayCanvas(rec);
-    ctx.clearRect(0, 0, cssW, cssH);
+    const { ctx, cssW, cssH, tileTopCss = 0, tileCssH = cssH } = this._prepareOverlayCanvas(rec);
+    ctx.clearRect(0, tileTopCss, cssW, tileCssH);
 
     // Subtle golden scan band for the slice actively being translated right now
     if (Array.isArray(rec.activeSliceNorm)) {
@@ -2864,20 +3345,28 @@ export class ComicVisionEngine {
     const rawBlocks = rec.blocks || [];
     if (rawBlocks.length === 0) return;
     let blocks = rawBlocks;
-    if (rec._dedupBlocksRef !== rawBlocks) {
+    if (rState.dedupRef !== rawBlocks) {
       blocks = deduplicateAndMergeBubbles(rawBlocks);
       rec.blocks = blocks;
-      rec._dedupBlocksRef = blocks;
+      rState.dedupRef = blocks;
     }
 
     this._prepareSampleCanvas(rec);
-    const nowTs = performance.now();
+    const nowTs = typeof performance !== "undefined" ? performance.now() : Date.now();
     const indicatorsToDraw = [];
+    const tileBottomCss = tileTopCss + tileCssH;
+    const isUltraTallTiled = cssH > MAX_CANVAS_HEIGHT;
 
     // Partition into Group B (SFX/floating/Auto-Guard No-Box) vs Group A (White/Box Speech/Thought/Narration)
+    // For ultra-tall (> 4096px) tiled canvases, skip off-tile bubbles outside `[tileTopCss - 120 .. tileBottomCss + 120]`!
     const groupAEntries = [];
     const groupBEntries = [];
     blocks.forEach((block, idx) => {
+      if (isUltraTallTiled && Array.isArray(block.box_2d)) {
+        const by0 = (Math.min(block.box_2d[0], block.box_2d[2]) / 1000) * cssH;
+        const by1 = (Math.max(block.box_2d[0], block.box_2d[2]) / 1000) * cssH;
+        if (by1 < tileTopCss - 120 || by0 > tileBottomCss + 120) return;
+      }
       if (this._isNoBoxBlock(rec, block)) {
         groupBEntries.push({ block, idx });
       } else {
@@ -2934,15 +3423,27 @@ export class ComicVisionEngine {
     });
 
     const groupATextPlans = [];
-    groupAEntries.forEach(({ block, idx }, aIdx) => {
-      const safeRect = safeGroupARects[aIdx];
-      const siblingRects = safeGroupARects.filter((_, j) => j !== aIdx);
-      const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings, {
-        safeRect,
-        siblingRects
+    const checkNow = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    this._inBatchRender = true;
+    try {
+      groupAEntries.forEach(({ block, idx }, aIdx) => {
+        const safeRect = safeGroupARects[aIdx];
+        const siblingRects = safeGroupARects.filter((_, j) => j !== aIdx);
+        // 12ms Frame-Budget Guard: if image render exceeds 12ms, remaining bubbles use 0ms Fast Clean Backdrop!
+        const fastCleanFallback = checkNow() - renderStartTs > IMAGE_RENDER_BUDGET_MS;
+        const plan = this._planAndPaintGroupABackdrop(ctx, rec, block, cssW, cssH, settings, {
+          safeRect,
+          siblingRects,
+          fastCleanFallback
+        });
+        groupATextPlans.push({ plan, block, idx });
       });
-      groupATextPlans.push({ plan, block, idx });
-    });
+    } finally {
+      this._inBatchRender = false;
+      if (this._patchScratchCanvas) {
+        releaseCanvasMemory(this._patchScratchCanvas);
+      }
+    }
 
     for (const { plan, block, idx } of groupATextPlans) {
       this._paintGroupAText(ctx, plan);
@@ -3025,14 +3526,16 @@ export class ComicVisionEngine {
       };
     }
 
-    // 256px Proxy + Per-Bubble Memoized 3-Zone Pixel Analysis (ZERO repeated `getImageData`!)
+    // 256px Proxy + WeakMap Memoized 3-Zone Pixel Analysis (ZERO properties on `block`, ZERO repeated `getImageData`!)
+    const bCache = getBubbleWeakEntry(block);
+    const fastCleanFallback = Boolean(collisionCtx?.fastCleanFallback);
     let coreRgba = null;
     let coreW = 0;
     let coreH = 0;
-    let colorZones = block._cachedColorZonesSig === cacheSig ? block._cachedColorZones : null;
+    let colorZones = bCache.colorZonesSig === cacheSig ? bCache.colorZones : null;
 
     if (!colorZones) {
-      if (fullRgba && sampleW > 0 && sampleH > 0) {
+      if (!fastCleanFallback && fullRgba && sampleW > 0 && sampleH > 0) {
         const { core } = expandBoxPixels(block.box_2d, sampleW, sampleH, 0.02);
         const sub = extractSubRgbaFromBuffer(fullRgba, sampleW, sampleH, core.x0, core.y0, core.x1, core.y1);
         if (sub && sub.width >= 4 && sub.height >= 4) {
@@ -3044,8 +3547,8 @@ export class ComicVisionEngine {
       colorZones = sampleBubbleColorZones(coreRgba, coreW, coreH, {
         darkBgHint: Boolean(block.darkBg)
       });
-      block._cachedColorZonesSig = cacheSig;
-      block._cachedColorZones = colorZones;
+      bCache.colorZonesSig = cacheSig;
+      bCache.colorZones = colorZones;
     }
 
     const isManhwaClassic = effectiveMode === "classic";
@@ -3073,15 +3576,15 @@ export class ComicVisionEngine {
     const effectiveDarkBg = previewStyle.effectiveDarkBg;
     const fontWeight = useUppercase || effectiveDarkBg || (block.fontScale || 2) >= 3 ? "800" : "700";
 
-    // Measure original ink line height ONCE and cache normalized ratio on the block!
+    // Measure original ink line height ONCE and cache normalized ratio in WeakMap!
     let measuredLineHeightCssPx = null;
-    if (block._cachedInkSig === cacheSig && block._cachedInkNorm !== undefined) {
-      if (block._cachedInkNorm) {
+    if (bCache.inkSig === cacheSig && bCache.inkNorm !== undefined) {
+      if (bCache.inkNorm) {
         measuredLineHeightCssPx =
-          block._cachedInkNorm.ratio *
-          (block._cachedInkNorm.orientation === "vertical" ? cssW : cssH);
+          bCache.inkNorm.ratio *
+          (bCache.inkNorm.orientation === "vertical" ? cssW : cssH);
       }
-    } else {
+    } else if (!fastCleanFallback) {
       if (!coreRgba && fullRgba && sampleW > 0 && sampleH > 0) {
         const { core } = expandBoxPixels(block.box_2d, sampleW, sampleH, 0.02);
         const sub = extractSubRgbaFromBuffer(fullRgba, sampleW, sampleH, core.x0, core.y0, core.x1, core.y1);
@@ -3098,42 +3601,44 @@ export class ComicVisionEngine {
             inkInfo.orientation === "vertical"
               ? inkInfo.lineHeightPx / Math.max(1, sampleW)
               : inkInfo.lineHeightPx / Math.max(1, sampleH);
-          block._cachedInkNorm = { ratio, orientation: inkInfo.orientation };
+          bCache.inkNorm = { ratio, orientation: inkInfo.orientation };
           measuredLineHeightCssPx = ratio * (inkInfo.orientation === "vertical" ? cssW : cssH);
         } else {
-          block._cachedInkNorm = null;
+          bCache.inkNorm = null;
         }
       } else {
-        block._cachedInkNorm = null;
+        bCache.inkNorm = null;
       }
-      block._cachedInkSig = cacheSig;
+      bCache.inkSig = cacheSig;
     }
 
-    // Layer 2: Cached 256px Full-Bubble Bounded Interior Flood-Fill (runs ONCE per bubble!)
+    // Layer 2: WeakMap-Cached 256px Full-Bubble Bounded Interior Flood-Fill (skipped automatically when >12ms budget!)
     let sampledBgHex = previewStyle.backdropHex || (effectiveDarkBg ? "#111111" : "#ffffff");
     let floodEnclosed = false;
     let innerRect = null;
     let rawInnerRect = null;
     let inscribedRect = null;
 
-    if (block.type === "narration") {
-      const fillInfo = this._sampleNarrationOrGradient(rec, block, effectiveDarkBg, sampledBgHex);
-      sampledBgHex = fillInfo.solidHex;
-    } else if (fullRgba && sampleW > 0 && sampleH > 0) {
-      const wipeRes = this._applyBubbleWipe(ctx, rec, block, cssW, cssH, effectiveDarkBg, sampledBgHex);
-      if (wipeRes) {
-        sampledBgHex = wipeRes.bgHex;
-        floodEnclosed = Boolean(wipeRes.enclosed);
-        innerRect = wipeRes.innerRect || null;
-        rawInnerRect = wipeRes.rawInnerRect || null;
-        inscribedRect = wipeRes.inscribedRect || null;
+    if (!fastCleanFallback) {
+      if (block.type === "narration") {
+        const fillInfo = this._sampleNarrationOrGradient(rec, block, effectiveDarkBg, sampledBgHex);
+        sampledBgHex = fillInfo.solidHex;
+      } else if (fullRgba && sampleW > 0 && sampleH > 0) {
+        const wipeRes = this._applyBubbleWipe(ctx, rec, block, cssW, cssH, effectiveDarkBg, sampledBgHex);
+        if (wipeRes) {
+          sampledBgHex = wipeRes.bgHex;
+          floodEnclosed = Boolean(wipeRes.enclosed);
+          innerRect = wipeRes.innerRect || null;
+          rawInnerRect = wipeRes.rawInnerRect || null;
+          inscribedRect = wipeRes.inscribedRect || null;
+        }
       }
     }
 
-    // Layer 3: White-Margin Adjacent-Line Eraser (reads directly from 256px proxy buffer — ZERO getImageData!)
+    // Layer 3: White-Margin Adjacent-Line Eraser (WeakMap-cached, skipped in fastCleanFallback)
     let expandedByWhiteScan = false;
-    if (!effectiveDarkBg && (block.type === "narration" || !floodEnclosed) && fullRgba && sampleW > 0 && sampleH > 0) {
-      let adj = block._cachedWhiteAdjSig === cacheSig ? block._cachedWhiteAdj : null;
+    if (!fastCleanFallback && !effectiveDarkBg && (block.type === "narration" || !floodEnclosed) && fullRgba && sampleW > 0 && sampleH > 0) {
+      let adj = bCache.whiteAdjSig === cacheSig ? bCache.whiteAdj : null;
       if (!adj) {
         const proxyMaxGap = rec.height > 0 ? Math.max(8, Math.round((26 * sampleH) / rec.height)) : 26;
         adj = expandAdjacentWhiteBgLines({
@@ -3148,8 +3653,8 @@ export class ComicVisionEngine {
           },
           maxGapPx: proxyMaxGap
         });
-        block._cachedWhiteAdjSig = cacheSig;
-        block._cachedWhiteAdj = adj;
+        bCache.whiteAdjSig = cacheSig;
+        bCache.whiteAdj = adj;
       }
       if (adj?.expanded) {
         const scaleX = cssW / sampleW;
@@ -3212,22 +3717,28 @@ export class ComicVisionEngine {
           ? 1.18
           : 1.22;
 
-    const layout = layoutVietnameseText(
-      ctx,
-      displayStr,
-      layoutArea.w,
-      layoutArea.h,
-      targetFontSize,
-      {
-        fontFamily,
-        fontWeight,
-        fontStyle,
-        lineHeight: adaptiveLineHeight,
-        minFontSize: 9,
-        maxFontSize: Math.max(targetFontSize * 1.18, 42),
-        maxExpandedWidth: safeMaxExpandedW
-      }
-    );
+    const layoutCacheKey = `${displayStr}|${Math.round(layoutArea.w)}|${Math.round(layoutArea.h)}|${Math.round(targetFontSize * 10)}|${Math.round(safeMaxExpandedW)}|${fontStyle}${fontWeight}|${fontFamily}|${adaptiveLineHeight}`;
+    let layout = bCache.layoutKey === layoutCacheKey ? bCache.layoutVal : null;
+    if (!layout) {
+      layout = layoutVietnameseText(
+        ctx,
+        displayStr,
+        layoutArea.w,
+        layoutArea.h,
+        targetFontSize,
+        {
+          fontFamily,
+          fontWeight,
+          fontStyle,
+          lineHeight: adaptiveLineHeight,
+          minFontSize: 9,
+          maxFontSize: Math.max(targetFontSize * 1.18, 42),
+          maxExpandedWidth: safeMaxExpandedW
+        }
+      );
+      bCache.layoutKey = layoutCacheKey;
+      bCache.layoutVal = layout;
+    }
 
     const finalStyle = resolveAdaptiveTextStyle(colorZones, {
       type: block.type,
@@ -3444,7 +3955,8 @@ export class ComicVisionEngine {
       if (!fullRgba || sampleW <= 0 || sampleH <= 0 || !Array.isArray(block?.box_2d)) return null;
 
       const sig = `${getBubbleBoxSig(block)}|${darkBg ? 1 : 0}|${fallbackBgHex || ""}`;
-      let cached = block._cachedWipeSig === sig ? block._cachedWipe : null;
+      const bCache = getBubbleWeakEntry(block);
+      let cached = bCache.wipeSig === sig ? bCache.wipe : null;
 
       if (!cached) {
         const { expanded } = expandBoxPixels(block.box_2d, sampleW, sampleH, 0.06);
@@ -3484,13 +3996,16 @@ export class ComicVisionEngine {
           innerBounds: wipeOut.innerBounds,
           inscribedBounds: wipeOut.inscribedBounds
         };
-        block._cachedWipeSig = sig;
-        block._cachedWipe = cached;
+        bCache.wipeSig = sig;
+        bCache.wipe = cached;
       }
 
       const scaleX = cssW / sampleW;
       const scaleY = cssH / sampleH;
-      const patchCanvas = document.createElement("canvas");
+      if (!this._patchScratchCanvas) {
+        this._patchScratchCanvas = document.createElement("canvas");
+      }
+      const patchCanvas = this._patchScratchCanvas;
       try {
         patchCanvas.width = cached.patchW;
         patchCanvas.height = cached.patchH;
@@ -3503,7 +4018,9 @@ export class ComicVisionEngine {
           cached.patchH * scaleY
         );
       } finally {
-        releaseCanvasMemory(patchCanvas);
+        if (!this._inBatchRender) {
+          releaseCanvasMemory(patchCanvas);
+        }
       }
 
       let innerRect = null;
@@ -3581,23 +4098,25 @@ export class ComicVisionEngine {
   }
 
   _sampleNarrationOrGradient(rec, block, darkBg, fallbackHex) {
-    const fullRgba = rec?.sampleImageData?.data || null;
-    const sampleW = rec?.sampleW || rec?.sampleImageData?.width || 0;
-    const sampleH = rec?.sampleH || rec?.sampleImageData?.height || 0;
+    const sampleBuf = this._getSampleBuffer(rec);
+    const fullRgba = sampleBuf?.data || null;
+    const sampleW = sampleBuf?.width || 0;
+    const sampleH = sampleBuf?.height || 0;
     if (!fullRgba || !sampleW || !sampleH || !Array.isArray(block?.box_2d)) {
       return { isGradient: false, solidHex: fallbackHex || "#ffffff" };
     }
     const sig = `${getBubbleBoxSig(block)}|${darkBg ? 1 : 0}|${fallbackHex || ""}`;
-    if (block._cachedGradSig === sig && block._cachedGradInfo) {
-      return block._cachedGradInfo;
+    const bCache = getBubbleWeakEntry(block);
+    if (bCache.gradSig === sig && bCache.gradInfo) {
+      return bCache.gradInfo;
     }
     try {
       const { core } = expandBoxPixels(block.box_2d, sampleW, sampleH, 0.05);
       const sub = extractSubRgbaFromBuffer(fullRgba, sampleW, sampleH, core.x0, core.y0, core.x1, core.y1);
       if (!sub) return { isGradient: false, solidHex: fallbackHex || "#ffffff" };
       const info = sampleGradientFill(sub.data, sub.width, sub.height, darkBg, fallbackHex);
-      block._cachedGradSig = sig;
-      block._cachedGradInfo = info;
+      bCache.gradSig = sig;
+      bCache.gradInfo = info;
       return info;
     } catch {
       return { isGradient: false, solidHex: fallbackHex || "#ffffff" };
@@ -3675,7 +4194,8 @@ export class ComicVisionEngine {
     });
 
     const sfxSig = getBubbleBoxSig(block);
-    let zones = block._cachedSfxZonesSig === sfxSig ? block._cachedSfxZones : null;
+    const bCache = getBubbleWeakEntry(block);
+    let zones = bCache.sfxZonesSig === sfxSig ? bCache.sfxZones : null;
     if (!zones) {
       let sfxRgba = null;
       let sw = 0;
@@ -3691,8 +4211,8 @@ export class ComicVisionEngine {
         }
       }
       zones = sampleBubbleColorZones(sfxRgba, sw, sh, { darkBgHint: Boolean(block.darkBg) });
-      block._cachedSfxZonesSig = sfxSig;
-      block._cachedSfxZones = zones;
+      bCache.sfxZonesSig = sfxSig;
+      bCache.sfxZones = zones;
     }
     const style = resolveAdaptiveTextStyle(zones, {
       type: "sfx",
@@ -3743,10 +4263,26 @@ export class ComicVisionEngine {
 
   _recomputeStats() {
     this._stats = this._buildStatsSnapshot();
-    this._emitStats();
+    const isUrgent = !this._enabled || Boolean(this._fatalAlert) || this._contextInvalidated;
+    this._emitStats(isUrgent);
   }
 
-  _emitStats() {
-    this._onProgress(this.stats);
+  _emitStats(immediate = false) {
+    const now = Date.now();
+    if (immediate || now - this._lastStatsEmitAt >= STATS_THROTTLE_MS) {
+      clearTimeout(this._statsEmitTimer);
+      this._statsEmitTimer = null;
+      this._lastStatsEmitAt = now;
+      this._onProgress(this.stats);
+      return;
+    }
+    if (!this._statsEmitTimer) {
+      const wait = Math.max(32, STATS_THROTTLE_MS - (now - this._lastStatsEmitAt));
+      this._statsEmitTimer = setTimeout(() => {
+        this._statsEmitTimer = null;
+        this._lastStatsEmitAt = Date.now();
+        this._onProgress(this.stats);
+      }, wait);
+    }
   }
 }

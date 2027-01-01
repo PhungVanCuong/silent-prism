@@ -207,7 +207,7 @@ export function normalizeVisionBlocks(parsed, includeSfx = true) {
     const type = validTypes.has(mapped) ? mapped : "speech";
     if (type === "sfx" && !includeSfx) continue;
 
-    const box = item.b ?? item.box_2d;
+    const box = item.b ?? item.box_2d ?? item.box ?? item.bbox;
     if (!Array.isArray(box) || box.length !== 4) continue;
     const nums = box.map((n) => Number(n));
     if (nums.some((n) => !Number.isFinite(n))) continue;

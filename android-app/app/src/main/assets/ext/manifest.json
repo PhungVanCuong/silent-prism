@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Wipe AI Free — Dịch Truyện Tranh Đa AI Siêu Tốc",
   "short_name": "Wipe AI Free",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Chuyên dịch truyện tranh (Manga, Manhwa, Manhua, Webtoon, Comic) siêu tốc 60–120fps bằng 18+ nền tảng AI miễn phí & trả phí (Gemini, Groq, OpenRouter, ChatGPT, Claude, DeepSeek, Proxy...) + Chặn quảng cáo O(1) AdGuard + Audio Chị Google 1x–3x. 100% Zero-Footprint trên web thường.",
   "icons": {
     "16": "icons/icon16.png",
